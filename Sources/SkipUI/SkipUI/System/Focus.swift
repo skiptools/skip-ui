@@ -8,6 +8,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 #endif
 
+#if SKIP
+/// How many frames in a row a failed focus request schedules another.
+///
+/// A request fails while the field has no text layout, and layout follows composition in the same
+/// frame, so the first retry is the one that lands. The cap bounds a field that gets no layout at
+/// all, such as one with zero size, which would otherwise recompose on every frame. Past the cap
+/// the request is still made whenever the view recomposes for another reason.
+let maxFocusRequestRetries = 10
+#endif
+
 extension View {
     public func focused<Value>(_ binding: Binding<Value>, equals value: Value) -> any View {
         #if SKIP
@@ -15,6 +25,7 @@ extension View {
             let focusRequester = remember { FocusRequester() }
             let focusManager = LocalFocusManager.current
             let isFocused = remember { mutableStateOf(false) }
+            let failedFocusRequests = remember { mutableStateOf(0) }
             var context = context
             context.modifier = context.modifier
                 .focusRequester(focusRequester)
@@ -30,7 +41,19 @@ extension View {
                         }
                     }
                 }
+            if value != binding.wrappedValue {
+                // Reset while this view isn't the focus target, so the next request gets every retry.
+                SideEffect {
+                    failedFocusRequests.value = 0
+                }
+            }
             if value == binding.wrappedValue {
+                // A text field focused in its first frame has no text layout yet, and Compose
+                // throws from requestFocus (offset out of bounds). Counting the failure in state
+                // this view reads recomposes it on the next frame, after layout, which requests
+                // focus again.
+                let _ = failedFocusRequests.value
+                // SKIP REPLACE: SideEffect { if (!isFocused.value) { try { focusRequester.requestFocus(); failedFocusRequests.value = 0 } catch (_: IllegalArgumentException) { if (failedFocusRequests.value < maxFocusRequestRetries) { failedFocusRequests.value += 1 } } } }
                 SideEffect {
                     if !isFocused.value {
                         focusRequester.requestFocus()
