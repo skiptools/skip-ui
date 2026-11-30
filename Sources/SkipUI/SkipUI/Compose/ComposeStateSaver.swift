@@ -2,8 +2,20 @@
 #if SKIP
 import android.os.Parcel
 import android.os.Parcelable
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.SaverScope
+import androidx.compose.runtime.saveable.rememberSaveable
+
+@Composable func rememberNavigationState<Value>(stateSaver: Saver<Any?, Any>, initialValue: @escaping () -> Value) -> MutableState<Value> {
+    // Compose can restore the state holder even when the saved value is missing.
+    // SKIP INSERT: @Suppress("UNCHECKED_CAST")
+    // SKIP INSERT: val saver = Saver<Value, Any>(save = { value -> with(stateSaver) { save(value) } }, restore = { saved -> (stateSaver.restore(saved) as Value?) ?: initialValue() })
+    return rememberSaveable(stateSaver: saver) { mutableStateOf(initialValue()) }
+}
+
 
 /// Use to make a Bundle-saveable string from a SwiftUI value.
 ///
