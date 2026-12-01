@@ -379,7 +379,20 @@ public final class List : View, Renderable {
 
             var implicitSectionIndex = 0
             var currentSectionKey: String? = nil
-            var currentSectionExpansion: ListSectionExpansion? = nil // Set while producing a collapsible section
+            // The expansion of each enclosing section, indexed by the collector's section depth
+            var sectionExpansions: [ListSectionExpansion?] = []
+            // Footers emitted per section key. A nested section's footer leaves its parent's footer with the same current key.
+            var footerCounts: [String: Int] = [:]
+            // The expansions that collapse content at the given section depth, outermost first
+            let enclosingExpansions: (Int) -> [ListSectionExpansion] = { depth in
+                var expansions: [ListSectionExpansion] = []
+                for index in 0..<min(depth, sectionExpansions.count) {
+                    if let expansion = sectionExpansions[index] {
+                        expansions.append(expansion)
+                    }
+                }
+                return expansions
+            }
             var startItemIndex = hasHeader ? 1 : 0 // Header inset
             if isSearchable {
                 startItemIndex += 1 // Search field
@@ -389,7 +402,7 @@ public final class List : View, Renderable {
                 startItemIndex: startItemIndex,
                 item: { renderable, level in
                     let itemIndex = startItemIndex + itemCollector.value.count
-                    let expansion = currentSectionExpansion
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     item(key: itemKey(renderable, level)) {
                         let textInputFocused = remember { mutableStateOf(false) }
                         let suppressTextInputAnimation = remember { mutableStateOf(false) }
@@ -402,7 +415,7 @@ public final class List : View, Renderable {
                             suppressAnimation: suppressTextInputAnimation,
                             animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                         ) { itemModifier, decorationModifier in
-                            RenderCollapsible(expansion: expansion, modifier: itemModifier) { rowModifier in
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { rowModifier in
                                 EnvironmentValues.shared.setValues {
                                     $0.set_listItemTextInputFocused(textInputFocused)
                                     return ComposeResult.ok
@@ -415,7 +428,7 @@ public final class List : View, Renderable {
                 },
                 indexedItems: { range, identifier, offset, onDelete, onMove, level, factory in
                     let count = range.endExclusive - range.start
-                    let expansion = currentSectionExpansion
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     let key: ((Int) -> String)? = identifier == nil ? nil : { composeBundleString(for: identifier!(range.start + itemCollector.value.remapIndex($0, from: offset))) }
                     items(count: count, key: key) { index in
                         let keyValue = key?(index) // Key closure already remaps index
@@ -435,7 +448,7 @@ public final class List : View, Renderable {
                             suppressAnimation: suppressTextInputAnimation,
                             animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                         ) { itemModifier, decorationModifier in
-                            RenderCollapsible(expansion: expansion, modifier: itemModifier) { rowModifier in
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { rowModifier in
                                 EnvironmentValues.shared.setValues {
                                     $0.set_listItemTextInputFocused(textInputFocused)
                                     return ComposeResult.ok
@@ -447,7 +460,7 @@ public final class List : View, Renderable {
                     }
                 },
                 objectItems: { objects, identifier, offset, onDelete, onMove, level, factory in
-                    let expansion = currentSectionExpansion
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     let key: (Int) -> String = { composeBundleString(for: identifier(objects[itemCollector.value.remapIndex($0, from: offset)])) }
                     items(count: objects.count, key: key) { index in
                         let keyValue = key(index) // Key closure already remaps index
@@ -467,7 +480,7 @@ public final class List : View, Renderable {
                             suppressAnimation: suppressTextInputAnimation,
                             animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                         ) { itemModifier, decorationModifier in
-                            RenderCollapsible(expansion: expansion, modifier: itemModifier) { rowModifier in
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { rowModifier in
                                 EnvironmentValues.shared.setValues {
                                     $0.set_listItemTextInputFocused(textInputFocused)
                                     return ComposeResult.ok
@@ -479,7 +492,7 @@ public final class List : View, Renderable {
                     }
                 },
                 objectBindingItems: { objectsBinding, identifier, offset, editActions, onDelete, onMove, level, factory in
-                    let expansion = currentSectionExpansion
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     let key: (Int) -> String = { composeBundleString(for: identifier(objectsBinding.wrappedValue[itemCollector.value.remapIndex($0, from: offset)])) }
                     items(count: objectsBinding.wrappedValue.count, key: key) { index in
                         let keyValue = key(index) // Key closure already remaps index
@@ -499,7 +512,7 @@ public final class List : View, Renderable {
                             suppressAnimation: suppressTextInputAnimation,
                             animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                         ) { itemModifier, decorationModifier in
-                            RenderCollapsible(expansion: expansion, modifier: itemModifier) { rowModifier in
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { rowModifier in
                                 EnvironmentValues.shared.setValues {
                                     $0.set_listItemTextInputFocused(textInputFocused)
                                     return ComposeResult.ok
@@ -522,8 +535,18 @@ public final class List : View, Renderable {
                     // TODO: iOS shows no chevron on a sidebar Section without isExpanded that follows a Section(isExpanded:),
                     // so that section does not collapse there. Here it still shows the chevron and collapses.
                     let hasToggle = styling.style == .sidebar && content.size > 0
-                    currentSectionExpansion = (binding != nil || hasToggle) ? ListSectionExpansion(key: sectionKey, binding: binding, collapsedKeys: collapsedSectionKeys) : nil
-                    let headerExpansion = hasToggle ? currentSectionExpansion : nil
+                    let sectionExpansion = (binding != nil || hasToggle) ? ListSectionExpansion(key: sectionKey, binding: binding, collapsedKeys: collapsedSectionKeys) : nil
+                    let headerExpansion = hasToggle ? sectionExpansion : nil
+                    // The header collapses with any enclosing section. The section is not entered until after its header.
+                    let depth = itemCollector.value.sectionDepth
+                    let ancestorExpansions = enclosingExpansions(depth)
+                    while sectionExpansions.count > depth {
+                        sectionExpansions.removeLast()
+                    }
+                    while sectionExpansions.count < depth {
+                        sectionExpansions.append(nil)
+                    }
+                    sectionExpansions.append(sectionExpansion)
                     let headerRenderables = content.size == 0 ? listOf(EmptyView()) : content
                     let firstRenderable = (renderables.firstOrNull() as? LazySectionHeader)?.content.firstOrNull()
                     let isTop = firstRenderable === headerRenderables.firstOrNull()
@@ -532,7 +555,9 @@ public final class List : View, Renderable {
                         let renderable = headerRenderables[renderableIndex]
                         if styling.style == .plain {
                             stickyHeader { _ in
-                                RenderSectionHeader(content: renderable, context: itemContext, styling: styling, isTop: isTop, expansion: headerExpansion)
+                                RenderCollapsible(expansions: ancestorExpansions, modifier: Modifier) { headerModifier in
+                                    RenderSectionHeader(content: renderable, context: itemContext, modifier: headerModifier, styling: styling, isTop: isTop, expansion: headerExpansion)
+                                }
                             }
                         } else {
                             if !isTop && renderableIndex == 0 {
@@ -545,7 +570,9 @@ public final class List : View, Renderable {
                                     } else {
                                         itemModifier = (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                                     }
-                                    RenderFooter(styling: styling, modifier: itemModifier, safeAreaHeight: 0.dp, hasBottomSection: true)
+                                    RenderCollapsible(expansions: ancestorExpansions, modifier: itemModifier) { gapModifier in
+                                        RenderFooter(styling: styling, modifier: gapModifier, safeAreaHeight: 0.dp, hasBottomSection: true)
+                                    }
                                 }
                                 renderedCount = renderedCount + 1
                             }
@@ -557,7 +584,9 @@ public final class List : View, Renderable {
                                 } else {
                                     itemModifier = (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                                 }
-                                RenderSectionHeader(content: renderable, context: itemContext, modifier: itemModifier, styling: styling, isTop: isTop, expansion: headerExpansion)
+                                RenderCollapsible(expansions: ancestorExpansions, modifier: itemModifier) { headerModifier in
+                                    RenderSectionHeader(content: renderable, context: itemContext, modifier: headerModifier, styling: styling, isTop: isTop, expansion: headerExpansion)
+                                }
                             }
                         }
                         renderedCount = renderedCount + 1
@@ -570,20 +599,23 @@ public final class List : View, Renderable {
                         implicitSectionIndex += 1
                         currentSectionKey = sectionKey
                     }
-                    let expansion = currentSectionExpansion
-                    currentSectionExpansion = nil
+                    let footerCount = footerCounts[sectionKey] ?? 0
+                    footerCounts[sectionKey] = footerCount + 1
+                    let footerKey = footerCount == 0 ? sectionKey : "\(sectionKey)#\(footerCount)"
+                    // The section is left after its footer, so the footer collapses with its own section too
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     let footerRenderables = content.size == 0 ? listOf(EmptyView()) : content
                     var renderedCount = 0
                     for renderableIndex in 0..<footerRenderables.size {
                         let renderable = footerRenderables[renderableIndex]
-                        item(key: "section-\(sectionKey)-footer-\(renderableIndex)") {
+                        item(key: "section-\(footerKey)-footer-\(renderableIndex)") {
                             let itemModifier: Modifier
                             if itemCollector.value.hasActiveMove || forceUnanimatedItems.value {
                                 itemModifier = Modifier
                             } else {
                                 itemModifier = (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                             }
-                            RenderCollapsible(expansion: expansion, modifier: itemModifier) { footerModifier in
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { footerModifier in
                                 RenderSectionFooter(content: renderable, context: itemContext, modifier: footerModifier, styling: styling)
                             }
                         }
@@ -1456,18 +1488,25 @@ public final class List : View, Renderable {
         }
     }
 
-    /// Render a section's row or footer, which collapses with its section.
+    /// Render section content that collapses when any of its enclosing sections collapses.
     ///
     /// Collapsed rows stay in the lazy list with no height, so item indices, scrolling to an ID, and moves are unaffected.
-    /// - Parameter modifier: The lazy item's placement modifier, which must stay on the item's root layout.
-    @Composable private func RenderCollapsible(expansion: ListSectionExpansion?, modifier: Modifier, content: @Composable (Modifier) -> Void) {
-        guard let expansion else {
+    /// - Parameters:
+    ///   - expansions: The expansions of the enclosing collapsible sections. Empty if the content never collapses.
+    ///   - modifier: The lazy item's placement modifier, which must stay on the item's root layout.
+    @Composable private func RenderCollapsible(expansions: [ListSectionExpansion], modifier: Modifier, content: @Composable (Modifier) -> Void) {
+        guard !expansions.isEmpty else {
             content(modifier)
             return
         }
+        var isExpanded = true
+        for expansion in expansions {
+            // Read every expansion so the content observes each enclosing section
+            isExpanded = expansion.isExpanded && isExpanded
+        }
         // Expand and collapse only within an animation, as on iOS
         let isAnimated = Animation.current(isAnimating: false) != nil
-        AnimatedVisibility(visible: expansion.isExpanded, modifier: modifier, enter: isAnimated ? expandVertically() : EnterTransition.None, exit: isAnimated ? shrinkVertically() : ExitTransition.None) {
+        AnimatedVisibility(visible: isExpanded, modifier: modifier, enter: isAnimated ? expandVertically() : EnterTransition.None, exit: isAnimated ? shrinkVertically() : ExitTransition.None) {
             content(Modifier)
         }
     }

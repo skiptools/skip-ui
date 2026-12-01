@@ -92,6 +92,7 @@ final class LazySectionHeader: Renderable, LazyItemFactory {
     override func produceLazyItems(collector: LazyItemCollector, modifiers: kotlin.collections.List<ModifierProtocol>, level: Int) {
         let modified = content.map { ModifiedContent.apply(modifiers: modifiers, to: $0) }
         collector.sectionHeader(modified, LazyItemCollector.sectionIdentity(from: modifiers), isExpanded)
+        collector.beginSection(isExpanded: isExpanded)
     }
 }
 
@@ -110,6 +111,7 @@ final class LazySectionFooter: Renderable, LazyItemFactory {
     override func produceLazyItems(collector: LazyItemCollector, modifiers: kotlin.collections.List<ModifierProtocol>, level: Int) {
         let modified = content.map { ModifiedContent.apply(modifiers: modifiers, to: $0) }
         collector.sectionFooter(modified, LazyItemCollector.sectionIdentity(from: modifiers))
+        collector.endSection()
     }
 }
 
@@ -132,10 +134,43 @@ public final class LazyItemCollector {
     /// Takes the header content, the section identity, and the section's `Section(isExpanded:)` binding, if any.
     private(set) var sectionHeader: (kotlin.collections.List<Renderable>, Any?, Binding<Bool>?) -> Int = { _, _, _ in 0 }
     private(set) var sectionFooter: (kotlin.collections.List<Renderable>, Any?) -> Int = { _, _ in 0 }
-    /// Whether the container renders collapsed sections itself, or the collector drops their items and footer.
+    /// Whether the container renders collapsed sections itself, or the collector drops their content.
     private var keepsCollapsedSections = false
-    /// Whether items are being collected for a section whose `Section(isExpanded:)` binding is false.
-    private var isInCollapsedSection = false
+    /// The `Section(isExpanded:)` binding, if any, of each enclosing `Section`, outermost first.
+    ///
+    /// Sections can nest, while the header and footer callbacks are flat, so this tracks only real sections and not the
+    /// section chrome the collector adds around loose items.
+    private var sectionExpansions: [Binding<Bool>?] = []
+
+    /// The number of `Section`s enclosing the content being collected.
+    var sectionDepth: Int {
+        return sectionExpansions.count
+    }
+
+    /// Whether any enclosing section is collapsed, for containers that do not keep collapsed sections.
+    private var isInCollapsedSection: Bool {
+        guard !keepsCollapsedSections else {
+            return false
+        }
+        for expansion in sectionExpansions {
+            if expansion?.wrappedValue == false {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Enter a `Section`, after producing its header.
+    func beginSection(isExpanded: Binding<Bool>?) {
+        sectionExpansions.append(isExpanded)
+    }
+
+    /// Leave the current `Section`, after producing its footer.
+    func endSection() {
+        if !sectionExpansions.isEmpty {
+            sectionExpansions.removeLast()
+        }
+    }
     private var currentSectionItemCount: Int? = nil
     private let emptyItemIndices = mutableStateMapOf<Int, Bool>()
     private var currentSectionFirstItemIndex: Int? = nil
@@ -178,7 +213,7 @@ public final class LazyItemCollector {
     ) {
         self.startItemIndex = startItemIndex
         self.keepsCollapsedSections = keepsCollapsedSections
-        isInCollapsedSection = false
+        sectionExpansions = []
 
         content.clear()
         collectedItemCount = 0
@@ -248,9 +283,10 @@ public final class LazyItemCollector {
             default:
                 _ = self.sectionFooter(listOf(), nil)
             }
-            let renderedCount = max(1, sectionHeader(renderables, sectionIdentity, isExpanded))
+            // A collapsed enclosing section hides a nested section's header
+            let headerRenderables = isInCollapsedSection ? listOf<Renderable>() : renderables
+            let renderedCount = max(1, sectionHeader(headerRenderables, sectionIdentity, isExpanded))
             content.add(Content.sectionHeader(renderedCount))
-            isInCollapsedSection = !keepsCollapsedSections && isExpanded?.wrappedValue == false
             collectedItemCount += renderedCount
             currentSectionItemCount = 0
             currentSectionFirstItemIndex = nil
@@ -267,7 +303,6 @@ public final class LazyItemCollector {
             }
             currentSectionLastItemIndex = nil
             let footerRenderables = isInCollapsedSection ? listOf<Renderable>() : renderables
-            isInCollapsedSection = false
             let renderedCount = max(1, sectionFooter(footerRenderables, sectionIdentity, currentSectionItemCount))
             content.add(Content.sectionFooter(renderedCount))
             collectedItemCount += renderedCount
