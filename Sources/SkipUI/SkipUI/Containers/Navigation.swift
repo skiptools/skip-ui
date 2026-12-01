@@ -142,18 +142,18 @@ public struct NavigationStack : View, Renderable {
     #if SKIP
     @Composable public override func Render(context: ComposeContext) {
         // Have to use rememberSaveable for e.g. a nav stack in each tab
-        let destinations = rememberNavigationState(stateSaver: context.stateSaver) { Preference<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self)
+        let destinations = rememberSaveableState(stateSaver: context.stateSaver) { Preference<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self)
         }
         // Make this collector non-erasable so that destinations defined at e.g. the root nav stack layer don't disappear when you push
         let destinationsCollector = PreferenceCollector<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self, state: destinations, isErasable: false)
-        let destinationLayoutHints = rememberNavigationState(stateSaver: context.stateSaver) { Preference<NavigationDestinationLayoutHintsMap>(key: NavigationDestinationLayoutHintsPreferenceKey.self)
+        let destinationLayoutHints = rememberSaveableState(stateSaver: context.stateSaver) { Preference<NavigationDestinationLayoutHintsMap>(key: NavigationDestinationLayoutHintsPreferenceKey.self)
         }
         let destinationLayoutHintsCollector = PreferenceCollector<NavigationDestinationLayoutHintsMap>(key: NavigationDestinationLayoutHintsPreferenceKey.self, state: destinationLayoutHints, isErasable: false)
         let reducedDestinations = destinations.value.reduced
         let reducedDestinationLayoutHints = destinationLayoutHints.value.reduced
         let mergedDestinations = mergeNavigationDestinationsWithLayoutHints(reducedDestinations, layoutHints: reducedDestinationLayoutHints)
         let navBackStack = rememberNavBackStack(SkipNavigationStackRootKey.root)
-        let navigator = rememberNavigationState(stateSaver: context.stateSaver) { Navigator(navBackStack: navBackStack, destinations: mergedDestinations, destinationKeyTransformer: destinationKeyTransformer) }
+        let navigator = rememberSaveableState(stateSaver: context.stateSaver) { Navigator(navBackStack: navBackStack, destinations: mergedDestinations, destinationKeyTransformer: destinationKeyTransformer) }
         navigator.value.didCompose(navBackStack: navBackStack, destinations: mergedDestinations, path: path, navigationPath: navigationPath, keyboardController: LocalSoftwareKeyboardController.current)
 
         // SKIP INSERT: val providedNavigator = LocalNavigator provides navigator.value
@@ -173,11 +173,11 @@ public struct NavigationStack : View, Renderable {
                             }
                             // These preferences are per-entry, but if we put them in RenderEntry then their initial values don't show
                             // during the navigation animation. We have to collect them here
-                            let title = rememberNavigationState(stateSaver: state.stateSaver) { Preference<Text>(key: NavigationTitlePreferenceKey.self) }
+                            let title = rememberSaveableState(stateSaver: state.stateSaver) { Preference<Text>(key: NavigationTitlePreferenceKey.self) }
                             let titleCollector = PreferenceCollector<Text>(key: NavigationTitlePreferenceKey.self, state: title)
-                            let toolbarPreferences = rememberNavigationState(stateSaver: state.stateSaver) { Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self) }
+                            let toolbarPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self) }
                             let toolbarPreferencesCollector = PreferenceCollector<ToolbarPreferences>(key: ToolbarPreferenceKey.self, state: toolbarPreferences)
-                            let toolbarContentPreferences = rememberNavigationState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
+                            let toolbarContentPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
                             let toolbarContentPreferencesCollector = PreferenceCollector<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self, state: toolbarContentPreferences)
                             let arguments = NavigationEntryArguments(isRoot: true, state: state, safeArea: safeArea, ignoresSafeAreaEdges: ignoresSafeAreaEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
                             PreferenceValues.shared.collectPreferences([titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
@@ -192,11 +192,11 @@ public struct NavigationStack : View, Renderable {
                             }
                             // These preferences are per-entry, but if we put them in RenderEntry then their initial values don't show
                             // during the navigation animation. We have to collect them here
-                            let title = rememberNavigationState(stateSaver: state.stateSaver) { Preference<Text>(key: NavigationTitlePreferenceKey.self) }
+                            let title = rememberSaveableState(stateSaver: state.stateSaver) { Preference<Text>(key: NavigationTitlePreferenceKey.self) }
                             let titleCollector = PreferenceCollector<Text>(key: NavigationTitlePreferenceKey.self, state: title)
-                            let toolbarPreferences = rememberNavigationState(stateSaver: state.stateSaver) { Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self) }
+                            let toolbarPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self) }
                             let toolbarPreferencesCollector = PreferenceCollector<ToolbarPreferences>(key: ToolbarPreferenceKey.self, state: toolbarPreferences)
-                            let toolbarContentPreferences = rememberNavigationState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
+                            let toolbarContentPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
                             let toolbarContentPreferencesCollector = PreferenceCollector<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self, state: toolbarContentPreferences)
                             EnvironmentValues.shared.setValues {
                                 $0.setdismiss(DismissAction(action: { navigator.value.navigateBack() }))
@@ -286,10 +286,10 @@ public struct NavigationStack : View, Renderable {
         let searchFieldOffsetPx = rememberSaveable(stateSaver: context.stateSaver as! Saver<Float, Any>) { mutableStateOf(Float(0.0)) }
         let searchFieldScrollConnection = remember { SearchFieldScrollConnection(heightPx: searchFieldHeightPx, offsetPx: searchFieldOffsetPx) }
 
-        let searchableStatePreference = rememberNavigationState(stateSaver: context.stateSaver) { Preference<SearchableState?>(key: SearchableStatePreferenceKey.self) }
+        let searchableStatePreference = rememberSaveableState(stateSaver: context.stateSaver) { Preference<SearchableState?>(key: SearchableStatePreferenceKey.self) }
         let searchableStateCollector = PreferenceCollector<SearchableState?>(key: SearchableStatePreferenceKey.self, state: searchableStatePreference)
 
-        let scrollToTop = rememberNavigationState(stateSaver: context.stateSaver) { Preference<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self) }
+        let scrollToTop = rememberSaveableState(stateSaver: context.stateSaver) { Preference<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self) }
         let scrollToTopCollector = PreferenceCollector<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self, state: scrollToTop)
 
         let initialScrollBehavior = isInlineTitleDisplayMode ? TopAppBarDefaults.pinnedScrollBehavior() : TopAppBarDefaults.exitUntilCollapsedScrollBehavior()

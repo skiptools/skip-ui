@@ -53,7 +53,7 @@ public struct ScrollView : View, Renderable {
     // SKIP INSERT: @OptIn(ExperimentalMaterialApi::class)
     @Composable override func Render(context: ComposeContext) {
         // Some components in Compose have their own scrolling built in
-        let builtinScrollAxisSet = rememberNavigationState(stateSaver: context.stateSaver) { Preference<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self) }
+        let builtinScrollAxisSet = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self) }
         let builtinScrollAxisSetCollector = PreferenceCollector<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self, state: builtinScrollAxisSet)
 
         let scrollState = rememberScrollState()
@@ -191,7 +191,7 @@ public struct ScrollViewReader : View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        let scrollToID = rememberNavigationState(stateSaver: context.stateSaver) { Preference<ScrollToIDAction>(key: ScrollToIDPreferenceKey.self) }
+        let scrollToID = rememberSaveableState(stateSaver: context.stateSaver) { Preference<ScrollToIDAction>(key: ScrollToIDPreferenceKey.self) }
         let scrollToIDCollector = PreferenceCollector<ScrollToIDAction>(key: ScrollToIDPreferenceKey.self, state: scrollToID)
         let scrollProxy = ScrollViewProxy(scrollToID: scrollToID.value.reduced.action)
         PreferenceValues.shared.collectPreferences([scrollToIDCollector]) {
