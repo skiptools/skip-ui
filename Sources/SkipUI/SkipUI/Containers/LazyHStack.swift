@@ -120,7 +120,7 @@ public struct LazyHStack : View, Renderable {
                                 factory(objectsBinding, index, context.content(scope: self)).Render(context: context.content(scope: self))
                             }
                         },
-                        sectionHeader: { content, _ in
+                        sectionHeader: { content, _, _ in
                             for renderable in content {
                                 item {
                                     renderable.Render(context: context.content(scope: self))

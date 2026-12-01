@@ -75,6 +75,49 @@ final class ListSectionExpansionTests: SkipUITestCase {
         composeRule.onNodeWithText("Toggle").performClick()
         composeRule.onNodeWithTag("row-a1").assertDoesNotExist()
     }
+
+    func testIsExpandedInLazyVStackHidesContent() throws {
+        composeRule.setContent { SectionExpansionFixture(style: .automatic, usesBinding: true, isInList: false, isLazy: true).Compose() }
+        composeRule.onNodeWithTag("row-a1").assertExists()
+
+        composeRule.onNodeWithText("Toggle").performClick()
+        composeRule.onNodeWithTag("row-a1").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-b").assertExists()
+
+        composeRule.onNodeWithText("Toggle").performClick()
+        composeRule.onNodeWithTag("row-a1").assertExists()
+    }
+
+    func testIsExpandedInLazyVStackHidesNestedSection() throws {
+        composeRule.setContent { SectionExpansionFixture(style: .automatic, usesBinding: true, isInList: false, isLazy: true, isNested: true).Compose() }
+        composeRule.onNodeWithTag("row-n").assertExists()
+
+        composeRule.onNodeWithText("Toggle").performClick()
+        composeRule.onNodeWithTag("row-a1").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-n").assertDoesNotExist()
+        composeRule.onNodeWithText("Header N").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-b").assertExists()
+
+        composeRule.onNodeWithText("Toggle").performClick()
+        composeRule.onNodeWithTag("row-n").assertExists()
+    }
+
+    // A nested section's footer and its parent's footer must not share a lazy item key
+    func testNestedSectionInList() throws {
+        composeRule.setContent { SectionExpansionFixture(style: .insetGrouped, isNested: true).Compose() }
+        composeRule.onNodeWithTag("row-n").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-b").assertIsDisplayed()
+    }
+
+    func testIsExpandedInListHidesNestedSection() throws {
+        composeRule.setContent { SectionExpansionFixture(style: .insetGrouped, usesBinding: true, isNested: true).Compose() }
+        composeRule.onNodeWithTag("row-n").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Toggle").performClick()
+        composeRule.onNodeWithTag("row-a1").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-n").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-b").assertIsDisplayed()
+    }
 }
 
 private extension ListSectionExpansionTests {
@@ -118,6 +161,8 @@ struct SectionExpansionFixture: View {
     let style: ListStyle
     var usesBinding = false
     var isInList = true
+    var isLazy = false
+    var isNested = false
     @State var isExpanded = true
 
     var body: some View {
@@ -132,6 +177,13 @@ struct SectionExpansionFixture: View {
                     }
                 }
                 .listStyle(style)
+            } else if isLazy {
+                LazyVStack {
+                    sectionA
+                    Section {
+                        Text("Row B").accessibilityIdentifier("row-b")
+                    }
+                }
             } else {
                 sectionA
             }
@@ -159,6 +211,13 @@ struct SectionExpansionFixture: View {
     @ViewBuilder private var rowsA: some View {
         Text("Row A1").accessibilityIdentifier("row-a1")
         Text("Row A2").accessibilityIdentifier("row-a2")
+        if isNested {
+            Section {
+                Text("Row N").accessibilityIdentifier("row-n")
+            } header: {
+                Text("Header N")
+            }
+        }
     }
 }
 #endif
