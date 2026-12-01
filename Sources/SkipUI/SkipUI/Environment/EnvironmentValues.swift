@@ -376,7 +376,9 @@ extension EnvironmentValues {
         case "isSearching":
             return false
         case "horizontalSizeClass":
-            return false
+            let rawValue = value?.builtinValue as? Int
+            sethorizontalSizeClass(rawValue == nil ? nil : UserInterfaceSizeClass(rawValue: rawValue!))
+            return true
         case "layoutDirection":
             let rawValue = value?.builtinValue as? Int
             let layoutDirection: LayoutDirection = rawValue == nil ? .leftToRight : LayoutDirection(rawValue: rawValue!) ?? .leftToRight
@@ -415,7 +417,9 @@ extension EnvironmentValues {
             }
             return true
         case "verticalSizeClass":
-            return false
+            let rawValue = value?.builtinValue as? Int
+            setverticalSizeClass(rawValue == nil ? nil : UserInterfaceSizeClass(rawValue: rawValue!))
+            return true
         default:
             return false
         }
@@ -451,8 +455,10 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "font", value: newValue, defaultValue: { nil }) }
     }
 
+    /// The window's unless set. As on iOS, a set value also decides whether a `NavigationSplitView` collapses.
     public var horizontalSizeClass: UserInterfaceSizeClass? {
-        UserInterfaceSizeClass.fromWindowWidthSizeClass(currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass)
+        get { builtinValue(key: "horizontalSizeClass", defaultValue: { nil }) as! UserInterfaceSizeClass? ?? UserInterfaceSizeClass.fromWindowWidthSizeClass(currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass) }
+        set { setBuiltinValue(key: "horizontalSizeClass", value: newValue, defaultValue: { nil }) }
     }
 
     public var isEnabled: Bool {
@@ -537,8 +543,10 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "truncationMode", value: newValue, defaultValue: { nil }) }
     }
 
+    /// The window's unless set.
     public var verticalSizeClass: UserInterfaceSizeClass? {
-        UserInterfaceSizeClass.fromWindowHeightSizeClass(currentWindowAdaptiveInfo().windowSizeClass.windowHeightSizeClass)
+        get { builtinValue(key: "verticalSizeClass", defaultValue: { nil }) as! UserInterfaceSizeClass? ?? UserInterfaceSizeClass.fromWindowHeightSizeClass(currentWindowAdaptiveInfo().windowSizeClass.windowHeightSizeClass) }
+        set { setBuiltinValue(key: "verticalSizeClass", value: newValue, defaultValue: { nil }) }
     }
 
     public var accessibilityEnabled: Bool {
