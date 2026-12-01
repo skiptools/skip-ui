@@ -223,7 +223,7 @@ public final class List : View, Renderable {
         }
 
         var modifier = context.modifier
-        if styling.style != .plain && styling.style != .grouped {
+        if styling.hasInsetRows {
             modifier = modifier.padding(start: Self.horizontalInset.dp, end: Self.horizontalInset.dp)
         }
         modifier = modifier.fillMaxSize()
@@ -397,8 +397,8 @@ public final class List : View, Renderable {
                         Self.RenderItemAnimation(
                             cornerRadius: styling.cornerRadius,
                             forceUnanimatedItems: forceUnanimatedItems,
-                            isFirstInSection: styling.style != .plain && styling.style != .grouped && itemCollector.value.isFirstInSection(itemIndex),
-                            isLastInSection: styling.style != .plain && styling.style != .grouped && itemCollector.value.isLastInSection(itemIndex),
+                            isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(itemIndex),
+                            isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(itemIndex),
                             suppressAnimation: suppressTextInputAnimation,
                             animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                         ) { itemModifier, decorationModifier in
@@ -430,8 +430,8 @@ public final class List : View, Renderable {
                             cornerRadius: styling.cornerRadius,
                             forceUnanimatedItems: forceUnanimatedItems,
                             isDragging: keyValue != nil && reorderableState.draggingItemKey == keyValue,
-                            isFirstInSection: styling.style != .plain && styling.style != .grouped && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
-                            isLastInSection: styling.style != .plain && styling.style != .grouped && itemCollector.value.isLastInSection(startItemIndex + offset + index),
+                            isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
+                            isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(startItemIndex + offset + index),
                             suppressAnimation: suppressTextInputAnimation,
                             animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                         ) { itemModifier, decorationModifier in
@@ -462,8 +462,8 @@ public final class List : View, Renderable {
                             cornerRadius: styling.cornerRadius,
                             forceUnanimatedItems: forceUnanimatedItems,
                             isDragging: reorderableState.draggingItemKey == keyValue,
-                            isFirstInSection: styling.style != .plain && styling.style != .grouped && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
-                            isLastInSection: styling.style != .plain && styling.style != .grouped && itemCollector.value.isLastInSection(startItemIndex + offset + index),
+                            isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
+                            isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(startItemIndex + offset + index),
                             suppressAnimation: suppressTextInputAnimation,
                             animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                         ) { itemModifier, decorationModifier in
@@ -494,8 +494,8 @@ public final class List : View, Renderable {
                             cornerRadius: styling.cornerRadius,
                             forceUnanimatedItems: forceUnanimatedItems,
                             isDragging: reorderableState.draggingItemKey == keyValue,
-                            isFirstInSection: styling.style != .plain && styling.style != .grouped && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
-                            isLastInSection: styling.style != .plain && styling.style != .grouped && itemCollector.value.isLastInSection(startItemIndex + offset + index),
+                            isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
+                            isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(startItemIndex + offset + index),
                             suppressAnimation: suppressTextInputAnimation,
                             animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                         ) { itemModifier, decorationModifier in
@@ -510,7 +510,7 @@ public final class List : View, Renderable {
                         }
                     }
                 },
-                sectionHeader: { content, sectionIdentity in
+                sectionHeader: { content, sectionIdentity, binding in
                     // Anonymous sections keep their identity when explicit ForEach sections change.
                     let sectionKey = Self.sectionKey(for: sectionIdentity, fallbackIndex: implicitSectionIndex)
                     if sectionIdentity == nil {
@@ -519,7 +519,6 @@ public final class List : View, Renderable {
                     currentSectionKey = sectionKey
                     // A Section(isExpanded:) binding collapses its section in any style. As on iOS, only sidebar headers
                     // toggle their section, so a sidebar section needs a header to collapse without a binding.
-                    let binding = itemCollector.value.sectionExpansion
                     // TODO: iOS shows no chevron on a sidebar Section without isExpanded that follows a Section(isExpanded:),
                     // so that section does not collapse there. Here it still shows the chevron and collapses.
                     let hasToggle = styling.style == .sidebar && content.size > 0
@@ -591,7 +590,8 @@ public final class List : View, Renderable {
                         renderedCount = renderedCount + 1
                     }
                     return renderedCount
-                }
+                },
+                keepsCollapsedSections: true // Collapsed rows stay in the list with zero height
             )
 
             if isSearchable {
@@ -833,7 +833,7 @@ public final class List : View, Renderable {
                     let leadingGuide = row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorLeading, isRtl: isRtl)]
                     let trailingGuide = row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorTrailing, isRtl: isRtl)]
                     let leading = leadingGuide == AlignmentLine.Unspecified ? (isRtl ? row.width - inset : inset) : leadingGuide
-                    let trailingInset = styling.style != .plain && styling.style != .grouped ? Self.horizontalItemInset.dp.roundToPx() : 0
+                    let trailingInset = styling.hasInsetRows ? Self.horizontalItemInset.dp.roundToPx() : 0
                     let trailing = trailingGuide == AlignmentLine.Unspecified ? (isRtl ? trailingInset : row.width - trailingInset) : trailingGuide
                     let left = max(0, min(row.width, isRtl ? trailing : leading))
                     let right = max(left, min(row.width, isRtl ? leading : trailing))
@@ -1534,7 +1534,7 @@ public final class List : View, Renderable {
 
     @Composable private func RenderSearchField(state: SearchableState, context: ComposeContext, styling: ListStyling, safeAreaHeight: Dp) {
         // Inset styles already pad the whole list horizontally, and non-plain styles follow the field with a header spacer
-        let horizontalPadding = styling.style != .plain && styling.style != .grouped ? 0.0 : Self.horizontalInset
+        let horizontalPadding = styling.hasInsetRows ? 0.0 : Self.horizontalInset
         let bottomPadding = styling.style == .plain ? Self.verticalInset : 0.0
         let modifier = Modifier.background(BackgroundColor(styling: styling, isItem: false))
             .padding(start: horizontalPadding.dp, top: Self.verticalInset.dp + safeAreaHeight, end: horizontalPadding.dp, bottom: bottomPadding.dp)
@@ -1606,6 +1606,11 @@ struct ListStyling: Equatable {
     let style: ListStyle
     let backgroundVisibility: Visibility
     let cornerRadius: CGFloat
+
+    /// Whether rows are inset from the list's edges in rounded sections, rather than spanning the list.
+    var hasInsetRows: Bool {
+        return style != .plain && style != .grouped
+    }
 }
 
 #if SKIP

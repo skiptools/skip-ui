@@ -91,9 +91,7 @@ final class LazySectionHeader: Renderable, LazyItemFactory {
 
     override func produceLazyItems(collector: LazyItemCollector, modifiers: kotlin.collections.List<ModifierProtocol>, level: Int) {
         let modified = content.map { ModifiedContent.apply(modifiers: modifiers, to: $0) }
-        collector.sectionExpansion = isExpanded
-        collector.sectionHeader(modified, LazyItemCollector.sectionIdentity(from: modifiers))
-        collector.sectionExpansion = nil
+        collector.sectionHeader(modified, LazyItemCollector.sectionIdentity(from: modifiers), isExpanded)
     }
 }
 
@@ -131,10 +129,13 @@ public final class LazyItemCollector {
     private(set) var indexedItems: (Range<Int>, ((Any) -> AnyHashable?)?, ((IndexSet) -> Void)?, ((IndexSet, Int) -> Void)?, Int, @Composable (Int, ComposeContext) -> Renderable) -> Void = { _, _, _, _, _, _ in  }
     private(set) var objectItems: (RandomAccessCollection<Any>, (Any) -> AnyHashable?, ((IndexSet) -> Void)?, ((IndexSet, Int) -> Void)?, Int, @Composable (Any, ComposeContext) -> Renderable) -> Void = { _, _, _, _, _, _ in }
     private(set) var objectBindingItems: (Binding<RandomAccessCollection<Any>>, (Any) -> AnyHashable?, EditActions, ((IndexSet) -> Void)?, ((IndexSet, Int) -> Void)?, Int, @Composable (Binding<RandomAccessCollection<Any>>, Int, ComposeContext) -> Renderable) -> Void = { _, _, _, _, _, _, _ in }
-    private(set) var sectionHeader: (kotlin.collections.List<Renderable>, Any?) -> Int = { _, _ in 0 }
+    /// Takes the header content, the section identity, and the section's `Section(isExpanded:)` binding, if any.
+    private(set) var sectionHeader: (kotlin.collections.List<Renderable>, Any?, Binding<Bool>?) -> Int = { _, _, _ in 0 }
     private(set) var sectionFooter: (kotlin.collections.List<Renderable>, Any?) -> Int = { _, _ in 0 }
-    /// The `Section(isExpanded:)` binding of the section header being produced, for the `sectionHeader` factory to read.
-    var sectionExpansion: Binding<Bool>?
+    /// Whether the container renders collapsed sections itself, or the collector drops their items and footer.
+    private var keepsCollapsedSections = false
+    /// Whether items are being collected for a section whose `Section(isExpanded:)` binding is false.
+    private var isInCollapsedSection = false
     private var currentSectionItemCount: Int? = nil
     private let emptyItemIndices = mutableStateMapOf<Int, Bool>()
     private var currentSectionFirstItemIndex: Int? = nil
@@ -162,16 +163,22 @@ public final class LazyItemCollector {
     ///
     /// Section callbacks return the number of lazy items they actually emitted. `List` needs this because grouped
     /// section chrome can emit extra lazy items, such as the gap before non-top sections.
+    ///
+    /// Containers that pass `keepsCollapsedSections` receive the items of collapsed sections and must hide them, which
+    /// keeps item indices stable. Otherwise the collector leaves out the items and footer of collapsed sections.
     func initialize(
         startItemIndex: Int,
         item: (Renderable, Int) -> Void,
         indexedItems: (Range<Int>, ((Any) -> AnyHashable?)?, Int, ((IndexSet) -> Void)?, ((IndexSet, Int) -> Void)?, Int, @Composable (Int, ComposeContext) -> Renderable) -> Void,
         objectItems: (RandomAccessCollection<Any>, (Any) -> AnyHashable?, Int, ((IndexSet) -> Void)?, ((IndexSet, Int) -> Void)?, Int, @Composable (Any, ComposeContext) -> Renderable) -> Void,
         objectBindingItems: (Binding<RandomAccessCollection<Any>>, (Any) -> AnyHashable?, Int, EditActions, ((IndexSet) -> Void)?, ((IndexSet, Int) -> Void)?, Int, @Composable (Binding<RandomAccessCollection<Any>>, Int, ComposeContext) -> Renderable) -> Void,
-        sectionHeader: (kotlin.collections.List<Renderable>, Any?) -> Int,
-        sectionFooter: (kotlin.collections.List<Renderable>, Any?, Int?) -> Int
+        sectionHeader: (kotlin.collections.List<Renderable>, Any?, Binding<Bool>?) -> Int,
+        sectionFooter: (kotlin.collections.List<Renderable>, Any?, Int?) -> Int,
+        keepsCollapsedSections: Bool = false
     ) {
         self.startItemIndex = startItemIndex
+        self.keepsCollapsedSections = keepsCollapsedSections
+        isInCollapsedSection = false
 
         content.clear()
         collectedItemCount = 0
@@ -183,9 +190,12 @@ public final class LazyItemCollector {
         sectionFirstItemIndices.removeAll()
 
         self.item = { renderable, level in
+            guard !isInCollapsedSection else {
+                return
+            }
             // If this is an item after a section, add a header before it
             if case .sectionFooter = lastContent {
-                _ = self.sectionHeader(listOf(), nil)
+                _ = self.sectionHeader(listOf(), nil, nil)
             }
             item(renderable, level)
             let id = TagModifier.on(content: renderable, role: .id)?.value
@@ -194,8 +204,11 @@ public final class LazyItemCollector {
             incrementCurrentSectionItemCount(by: renderable.isSwiftUIEmptyView ? 0 : 1)
         }
         self.indexedItems = { range, identifier, onDelete, onMove, level, factory in
+            guard !isInCollapsedSection else {
+                return
+            }
             if case .sectionFooter = lastContent {
-                _ = self.sectionHeader(listOf(), nil)
+                _ = self.sectionHeader(listOf(), nil, nil)
             }
             indexedItems(range, identifier, count, onDelete, onMove, level, factory)
             let itemCount = range.endExclusive - range.start
@@ -204,8 +217,11 @@ public final class LazyItemCollector {
             incrementCurrentSectionItemCount(by: itemCount)
         }
         self.objectItems = { objects, identifier, onDelete, onMove, level, factory in
+            guard !isInCollapsedSection else {
+                return
+            }
             if case .sectionFooter = lastContent {
-                _ = self.sectionHeader(listOf(), nil)
+                _ = self.sectionHeader(listOf(), nil, nil)
             }
             objectItems(objects, identifier, count, onDelete, onMove, level, factory)
             content.add(Content.objectItems(objects, identifier, onMove))
@@ -213,15 +229,18 @@ public final class LazyItemCollector {
             incrementCurrentSectionItemCount(by: objects.count)
         }
         self.objectBindingItems = { binding, identifier, editActions, onDelete, onMove, level, factory in
+            guard !isInCollapsedSection else {
+                return
+            }
             if case .sectionFooter = lastContent {
-                _ = self.sectionHeader(listOf(), nil)
+                _ = self.sectionHeader(listOf(), nil, nil)
             }
             objectBindingItems(binding, identifier, count, editActions, onDelete, onMove, level, factory)
             content.add(Content.objectBindingItems(binding, identifier, onMove))
             containsBindingItems = true
             incrementCurrentSectionItemCount(by: binding.wrappedValue.count)
         }
-        self.sectionHeader = { renderables, sectionIdentity in
+        self.sectionHeader = { renderables, sectionIdentity, isExpanded in
             // If this is a header after an item, add a section footer before it
             switch lastContent {
             case .sectionFooter, nil:
@@ -229,8 +248,9 @@ public final class LazyItemCollector {
             default:
                 _ = self.sectionFooter(listOf(), nil)
             }
-            let renderedCount = max(1, sectionHeader(renderables, sectionIdentity))
+            let renderedCount = max(1, sectionHeader(renderables, sectionIdentity, isExpanded))
             content.add(Content.sectionHeader(renderedCount))
+            isInCollapsedSection = !keepsCollapsedSections && isExpanded?.wrappedValue == false
             collectedItemCount += renderedCount
             currentSectionItemCount = 0
             currentSectionFirstItemIndex = nil
@@ -246,7 +266,9 @@ public final class LazyItemCollector {
                 sectionLastItemIndices.insert(lastIndex)
             }
             currentSectionLastItemIndex = nil
-            let renderedCount = max(1, sectionFooter(renderables, sectionIdentity, currentSectionItemCount))
+            let footerRenderables = isInCollapsedSection ? listOf<Renderable>() : renderables
+            isInCollapsedSection = false
+            let renderedCount = max(1, sectionFooter(footerRenderables, sectionIdentity, currentSectionItemCount))
             content.add(Content.sectionFooter(renderedCount))
             collectedItemCount += renderedCount
             currentSectionItemCount = nil

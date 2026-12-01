@@ -75,6 +75,18 @@ final class ListSectionExpansionTests: SkipUITestCase {
         composeRule.onNodeWithText("Toggle").performClick()
         composeRule.onNodeWithTag("row-a1").assertDoesNotExist()
     }
+
+    func testIsExpandedInLazyVStackHidesContent() throws {
+        composeRule.setContent { SectionExpansionFixture(style: .automatic, usesBinding: true, isInList: false, isLazy: true).Compose() }
+        composeRule.onNodeWithTag("row-a1").assertExists()
+
+        composeRule.onNodeWithText("Toggle").performClick()
+        composeRule.onNodeWithTag("row-a1").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-b").assertExists()
+
+        composeRule.onNodeWithText("Toggle").performClick()
+        composeRule.onNodeWithTag("row-a1").assertExists()
+    }
 }
 
 private extension ListSectionExpansionTests {
@@ -118,6 +130,7 @@ struct SectionExpansionFixture: View {
     let style: ListStyle
     var usesBinding = false
     var isInList = true
+    var isLazy = false
     @State var isExpanded = true
 
     var body: some View {
@@ -132,6 +145,13 @@ struct SectionExpansionFixture: View {
                     }
                 }
                 .listStyle(style)
+            } else if isLazy {
+                LazyVStack {
+                    sectionA
+                    Section {
+                        Text("Row B").accessibilityIdentifier("row-b")
+                    }
+                }
             } else {
                 sectionA
             }

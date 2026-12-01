@@ -151,7 +151,7 @@ public struct LazyVGrid: View, Renderable {
                                     }
                                 }
                             },
-                            sectionHeader: { content, _ in
+                            sectionHeader: { content, _, _ in
                                 for renderable in content {
                                     item(span: { GridItemSpan(maxLineSpan) }) {
                                         Box(contentAlignment: androidx.compose.ui.Alignment.Center) {
