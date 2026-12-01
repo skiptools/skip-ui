@@ -1329,7 +1329,10 @@ public struct NavigationSplitViewStyle: RawRepresentable, Equatable {
 
     public static var automatic = NavigationSplitViewStyle(rawValue: 0)
     public static var balanced = NavigationSplitViewStyle(rawValue: 1)
-    public static var prominentDetail = NavigationSplitViewStyle(rawValue: 2)
+    @available(*, unavailable)
+    public static var prominentDetail: NavigationSplitViewStyle {
+        fatalError()
+    }
 }
 
 public struct NavigationBarItem : Hashable {
@@ -1491,7 +1494,7 @@ extension View {
         return navigationSplitViewColumnWidth(ideal)
     }
 
-    @available(*, unavailable)
+    /// Columns sit side by side at their preferred widths, as with `.balanced`, so `.automatic` and `.balanced` are no-ops.
     public func navigationSplitViewStyle(_ style: NavigationSplitViewStyle) -> some View {
         return self
     }
@@ -2077,11 +2080,13 @@ public struct NavigationSplitView : View, Renderable {
         let lastIndex = columns.size - 1
 
         // Show columns side by side when the horizontal size class is regular, as on iOS. Large widths (1200dp+) allow all
-        // three columns, as on an iPad in landscape. The default hinge policy keeps a column from straddling a fold
+        // three columns, as on an iPad in landscape. The default hinge policy keeps a column from straddling a fold.
+        // The size class defaults to the window's, regular from the directive's two-pane 600dp; one set on the split view
+        // overrides the window, as on iOS
         let windowDirective = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(currentWindowAdaptiveInfo(supportLargeAndXLargeWidth: true))
-        let isWindowSplit = windowDirective.maxHorizontalPartitions > 1
+        let isWindowSplit = EnvironmentValues.shared.horizontalSizeClass == UserInterfaceSizeClass.regular
         let visibility = columnVisibility?.wrappedValue ?? NavigationSplitViewVisibility.automatic
-        var partitions = windowDirective.maxHorizontalPartitions
+        var partitions = isWindowSplit ? max(windowDirective.maxHorizontalPartitions, 2) : 1
         if visibility == NavigationSplitViewVisibility.detailOnly {
             partitions = 1
         } else if visibility == NavigationSplitViewVisibility.doubleColumn {
@@ -2152,6 +2157,10 @@ public struct NavigationSplitView : View, Renderable {
             return remember(index, hasBack, visibility, isWindowSplit) { NavigationSplitViewColumnContext(back: back, forward: forward) }
         }
         let columnInsets = remember { mutableStateOf(IntRect.Zero) }
+        // A hidden pane leaves the composition and the scaffold restores its saved state when it returns. Restore through
+        // the saver that saved it, not the context's, which can be new and empty by then (`View.Compose()` makes one per
+        // call), so every rememberSaveable would restore null. Saved like the navigator, to outlive e.g. a tab switch
+        let stateSaver = rememberSaveable(stateSaver: context.stateSaver as! Saver<ComposeStateSaver, Any>) { mutableStateOf(ComposeStateSaver()) }.value
         let density = LocalDensity.current
         let renderColumn: @Composable (Int) -> Void = { index in
             let insets = columnInsets.value
@@ -2164,7 +2173,7 @@ public struct NavigationSplitView : View, Renderable {
             PreferenceValues.shared.collectPreferences([widthCollector]) {
                 key(override?.id ?? 0) {
                     Box(modifier: insetModifier) {
-                        RenderColumn(builder, columnContext: columnContext(index), context: context.content())
+                        RenderColumn(builder, columnContext: columnContext(index), context: context.content(stateSaver: stateSaver))
                     }
                 }
             }
