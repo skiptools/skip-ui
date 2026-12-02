@@ -22,6 +22,7 @@ import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.currentComposer
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -963,6 +964,17 @@ extension EnvironmentValues {
     var _scrollTargetBehavior: ScrollTargetBehavior? {
         get { builtinValue(key: "_scrollTargetBehavior", defaultValue: { nil }) as! ScrollTargetBehavior? }
         set { setBuiltinValue(key: "_scrollTargetBehavior", value: newValue, defaultValue: { nil }) }
+    }
+
+    var _scrollPosition: Binding<ScrollPosition>? {
+        get { builtinValue(key: "_scrollPosition", defaultValue: { nil }) as! Binding<ScrollPosition>? }
+        set { setBuiltinValue(key: "_scrollPosition", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// Records a laid out view with an ID as a target of the enclosing `ScrollView`'s programmatic scrolling.
+    var _registerScrollTarget: ((Any, LayoutCoordinates) -> Void)? {
+        get { builtinValue(key: "_registerScrollTarget", defaultValue: { nil }) as! ((Any, LayoutCoordinates) -> Void)? }
+        set { setBuiltinValue(key: "_registerScrollTarget", value: newValue, defaultValue: { nil }) }
     }
 
     /// While `_scrollAxes` contains the effective scroll directions, this property contains the nominal directions
