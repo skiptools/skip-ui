@@ -64,6 +64,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -171,6 +172,8 @@ public final class List : View, Renderable {
         let backgroundVisibility = EnvironmentValues.shared._scrollContentBackground ?? Visibility.visible
         let styling = ListStyling(style: style, backgroundVisibility: backgroundVisibility, cornerRadius: EnvironmentValues.shared._listSectionCornerRadius)
         let itemContext = context.content()
+        // The list acts on the scroll position, so scroll views in its rows must not
+        let scrollPosition = EnvironmentValues.shared._scrollPosition
 
         // When we layout, extend into safe areas that are due to system bars, not into any app chrome
         let safeArea = EnvironmentValues.shared._safeArea
@@ -203,7 +206,12 @@ public final class List : View, Renderable {
                     let density = LocalDensity.current
                     let headerSafeAreaHeight = with(density) { safeAreaExpansion.top.toDp() }
                     let footerSafeAreaHeight = with(density) { safeAreaExpansion.bottom.toDp() }
-                    RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges))
+                    EnvironmentValues.shared.setValues {
+                        $0.clearScrollContainerValues()
+                        return ComposeResult.ok
+                    } in: {
+                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges), scrollPosition: scrollPosition)
+                    }
                     if let refreshState {
                         PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
                     }
@@ -212,7 +220,7 @@ public final class List : View, Renderable {
         }
     }
 
-    @Composable private func RenderList(context: ComposeContext, styling: ListStyling, arguments: ListArguments) {
+    @Composable private func RenderList(context: ComposeContext, styling: ListStyling, arguments: ListArguments, scrollPosition: Binding<ScrollPosition>?) {
         let renderables: kotlin.collections.List<Renderable>
         if let forEach {
             renderables = forEach.EvaluateLazyItems(level: 0, context: context)
@@ -258,18 +266,14 @@ public final class List : View, Renderable {
                 reorderableState.listState.animateScrollToItem(0)
             }
         })
-        let scrollToID = ScrollToIDAction(key: reorderableState.listState) { id in
-            if let itemIndex = itemCollector.value.index(for: id) {
-                coroutineScope.launch {
-                    if Animation.isInWithAnimation {
-                        reorderableState.listState.animateScrollToItem(itemIndex)
-                    } else {
-                        reorderableState.listState.scrollToItem(itemIndex)
-                    }
-                }
-            }
+        let density = LocalDensity.current.density
+        let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density) }
+        // Views scrolled to align below the header and above the footer, which reserve the space beneath any bars
+        let insets = (start: arguments.headerSafeAreaHeight.value * density, end: arguments.footerSafeAreaHeight.value * density)
+        SideEffect {
+            driver.insets = insets
         }
-        PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: scrollToID)
+        ScrollDriverEffects(driver, position: scrollPosition, context: context)
         let isSystemBackground = styling.style != .plain && styling.style != .inset && styling.backgroundVisibility != Visibility.hidden
         // We contribute top bar preferences even without knowing we're safe area-adjacent for multiple reasons:
         // - When there is a search bar we may not be adjacent to the top safe area, but we should act like it
