@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 #elseif canImport(CoreGraphics)
@@ -84,24 +85,13 @@ public struct LazyVGrid: View, Renderable {
                         gridState.animateScrollToItem(0)
                     }
                 })
-                let scrollToID = ScrollToIDAction(key: gridState) { id in
-                    if let itemIndex = itemCollector.value.index(for: id) {
-                        coroutineScope.launch {
-                            if Animation.isInWithAnimation {
-                                gridState.animateScrollToItem(itemIndex)
-                            } else {
-                                gridState.scrollToItem(itemIndex)
-                            }
-                        }
-                    }
-                }
-                PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: scrollToID)
-
-                // Observe scroll position changes and contribute them via preferences
-                ContributeScrollPosition(context: context, scrollState: gridState, itemCollector: itemCollector.value) { gridState.firstVisibleItemIndex }
+                let density = LocalDensity.current.density
+                let driver = remember(gridState) { LazyScrollDriver(grid: gridState, items: itemCollector, density: density) }
+                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
 
                 EnvironmentValues.shared.setValues {
                     $0.set_scrollTargetBehavior(nil)
+                    $0.clearScrollContainerValues()
                     return ComposeResult.ok
                 } in: {
                     // Combine contentPadding with contentMargins additively
