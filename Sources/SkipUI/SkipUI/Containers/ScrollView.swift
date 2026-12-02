@@ -80,6 +80,13 @@ public struct ScrollView : View, Renderable {
             scrollModifier = scrollModifier.horizontalScroll(scrollState, enabled: !isScrollDisabled)
             effectiveScrollAxes.insert(Axis.Set.horizontal)
         }
+        // Content padding, such as from safeAreaInset, pads the scrolling content so it scrolls beneath the insets (when a lazy
+        // container is the child, it manages its own scroll and will apply the content padding itself)
+        let contentPadding = EnvironmentValues.shared._contentPadding
+        let appliesContentPadding = (wantsVerticalScroll || wantsHorizontalScroll) && contentPadding != EdgeInsets()
+        if appliesContentPadding {
+            scrollModifier = scrollModifier.padding(start: contentPadding.leading.dp, top: contentPadding.top.dp, end: contentPadding.trailing.dp, bottom: contentPadding.bottom.dp)
+        }
 
         let contentContext = context.content()
         ComposeContainer(scrollAxes: effectiveScrollAxes, modifier: context.modifier, fillWidth: axes.contains(.horizontal), fillHeight: axes.contains(.vertical)) { modifier in
@@ -134,6 +141,9 @@ public struct ScrollView : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_scrollViewAxes(axes)
+                            if appliesContentPadding {
+                                $0.set_contentPadding(EdgeInsets())
+                            }
                             return ComposeResult.ok
                         } in: {
                             PreferenceValues.shared.collectPreferences([builtinScrollAxisSetCollector]) {
