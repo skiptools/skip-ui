@@ -15,16 +15,15 @@ import androidx.compose.material.pullrefresh.PullRefreshState
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
@@ -61,7 +60,10 @@ public struct ScrollView : View, Renderable {
         let isScrollDisabled = EnvironmentValues.shared._scrollDisabled
         let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.vertical)
         let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.horizontal)
-        var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll, horizontal: wantsHorizontalScroll)
+        let scrollsContent = wantsVerticalScroll || wantsHorizontalScroll
+        let density = LocalDensity.current.density
+        let driver = remember(scrollState, wantsVerticalScroll) { ScrollViewDriver(state: scrollState, isVertical: wantsVerticalScroll, density: density) }
+        var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll, horizontal: wantsHorizontalScroll).onSizeChanged { driver.viewportSize.value = $0 }
         var effectiveScrollAxes: Axis.Set = []
         if wantsVerticalScroll {
             // Fill the height so a drag below short content still reaches the scroll node, which `pullRefresh` listens to.
@@ -79,6 +81,11 @@ public struct ScrollView : View, Renderable {
         if wantsHorizontalScroll {
             scrollModifier = scrollModifier.horizontalScroll(scrollState, enabled: !isScrollDisabled)
             effectiveScrollAxes.insert(Axis.Set.horizontal)
+        }
+        if scrollsContent {
+            // Integrate with ScrollViewReader and the scroll position
+            scrollModifier = scrollModifier.onPlaced { driver.content = $0 }
+            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
         }
 
         let contentContext = context.content()
@@ -134,6 +141,10 @@ public struct ScrollView : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_scrollViewAxes(axes)
+                            if scrollsContent {
+                                $0.clearScrollContainerValues()
+                                $0.set_registerScrollTarget { driver.targets[$0] = $1 }
+                            }
                             return ComposeResult.ok
                         } in: {
                             PreferenceValues.shared.collectPreferences([builtinScrollAxisSetCollector]) {
@@ -158,13 +169,12 @@ public struct ScrollView : View, Renderable {
 // SKIP @bridge
 public struct ScrollViewProxy {
     #if SKIP
-    let scrollToID: (Any) -> Void
+    let scrollToID: (Any, UnitPoint?) -> Void
     #endif
 
     public func scrollTo(_ id: Any, anchor: UnitPoint? = nil) {
         #if SKIP
-        // Warning: anchor is currently ignored
-        scrollToID(id)
+        scrollToID(id, anchor)
         #endif
     }
 
@@ -226,10 +236,21 @@ struct ScrollToTopAction : Equatable {
 }
 
 struct ScrollToIDPreferenceKey: PreferenceKey {
-    static let defaultValue = ScrollToIDAction(key: nil, action: { _ in })
+    static let defaultValue = ScrollToIDAction(key: nil, action: { _, _ in })
 
     static func reduce(value: inout ScrollToIDAction, nextValue: () -> ScrollToIDAction) {
-        value = nextValue()
+        // As on iOS, a reader scrolls whichever of its scroll views holds the ID, such as a list beneath a horizontal
+        // menu. Each scroll view ignores IDs it doesn't hold
+        let previous = value
+        let next = nextValue()
+        guard previous.key != nil else {
+            value = next
+            return
+        }
+        value = ScrollToIDAction(key: [previous.key, next.key], action: { id, anchor in
+            previous.action(id, anchor)
+            next.action(id, anchor)
+        })
     }
 }
 
@@ -237,7 +258,7 @@ struct ScrollToIDAction : Equatable {
     // Key the action on the listState/gridState/etc that performs the scrolling, so that on
     // recompose when the remembered state might change, the preference action is updated
     let key: Any?
-    let action: (Any) -> Void
+    let action: (Any, UnitPoint?) -> Void
 
     static func ==(lhs: ScrollToIDAction, rhs: ScrollToIDAction) -> Bool {
         return lhs.key == rhs.key
@@ -251,45 +272,7 @@ struct BuiltinScrollAxisSetPreferenceKey: PreferenceKey {
         value.formUnion(nextValue())
     }
 }
-
-/// Holds the current scroll position ID for visible items in a scroll view.
-struct ScrollPositionState {
-    let id: AnyHashable?
-}
-
-struct ScrollPositionPreferenceKey: PreferenceKey {
-    static let defaultValue = ScrollPositionState(id: nil)
-
-    static func reduce(value: inout ScrollPositionState, nextValue: () -> ScrollPositionState) {
-        value = nextValue()
-    }
-}
-
-/// Observe a lazy container's first visible item and contribute its ID as the scroll position preference.
-///
-/// This must remain its own composable: the first visible index changes continually while scrolling, and reading
-/// the resulting state in the lazy container's scope would recompose the container and all of its visible items.
-@Composable func ContributeScrollPosition(context: ComposeContext, scrollState: Any, itemCollector: LazyItemCollector, firstVisibleItemIndex: () -> Int) {
-    let scrollPositionState = remember { mutableStateOf<ScrollPositionState?>(nil) }
-    let currentItemCollector = rememberUpdatedState(itemCollector)
-    LaunchedEffect(scrollState) {
-        snapshotFlow { firstVisibleItemIndex() }
-        .distinctUntilChanged()
-        .collect { index in
-            let id = currentItemCollector.value.id(for: index)
-            scrollPositionState.value = ScrollPositionState(id: id)
-        }
-    }
-    if let scrollPosition = scrollPositionState.value {
-        PreferenceValues.shared.contribute(context: context, key: ScrollPositionPreferenceKey.self, value: scrollPosition)
-    }
-}
 #endif
-
-public struct ScrollPosition {
-    @available(*, unavailable)
-    public init() {}
-}
 
 public enum ScrollBounceBehavior {
     case automatic
@@ -467,30 +450,6 @@ extension View {
     @available(*, unavailable)
     public func scrollIndicatorsFlash(trigger value: some Equatable) -> some View {
         return self
-    }
-
-    public func scrollPosition(id: Binding<(some Hashable)?>, anchor: UnitPoint? = nil) -> some View {
-        #if SKIP
-        guard anchor == nil else {
-            fatalError("scrollPosition(id:anchor:) is only supported on Android with nil anchor")
-        }
-        return onPreferenceChange(ScrollPositionPreferenceKey.self) { newValue in
-            id.wrappedValue = newValue.id
-        }
-        #else
-        return self
-        #endif
-    }
-
-    // SKIP @bridge
-    public func scrollPosition(getId: @escaping () -> AnyHashable?, setId: @escaping (AnyHashable?) -> Void) -> any View {
-        #if SKIP
-        return onPreferenceChange(ScrollPositionPreferenceKey.self) { newValue in
-            setId(newValue.id)
-        }
-        #else
-        return self
-        #endif
     }
 
     @available(*, unavailable)
