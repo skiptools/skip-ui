@@ -2154,6 +2154,34 @@ Support levels:
        </td>
     </tr>	  
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.scrollEdgeEffectHidden</code></summary>
+              <ul>
+                  <li><code>func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View</code></li>
+                  <li>Content still scrolls beneath the bars at hidden edges, but shows there unchanged</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.scrollEdgeEffectStyle</code></summary>
+              <ul>
+                  <li><code>func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View</code></li>
+                  <li>Applies to vertical <code>ScrollView</code>, <code>List</code>, <code>LazyVStack</code> and <code>LazyVGrid</code> containers in a <code>NavigationStack</code></li>
+                  <li>A container with edge effects extends beneath the stack's navigation bar and bottom toolbar, which drop their default backgrounds. While content is scrolled beneath a bar, the bar region blurs it and washes it toward the background</li>
+                  <li><code>.hard</code> stops sharply at the bar's edge, while <code>.soft</code> and <code>.automatic</code> fade out a little way past it. <code>nil</code> restores <code>.automatic</code></li>
+                  <li>Edges without a bar show no effect. Without this modifier or <code>.scrollEdgeEffectHidden</code>, bars keep their usual look</li>
+                  <li>Blurring needs Android 12 or later. Earlier versions only wash the content out</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
       <td>🟠</td>
       <td>
           <details>
