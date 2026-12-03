@@ -312,6 +312,11 @@ public final class List : View, Renderable {
         }
         let listRowSpacing = EnvironmentValues.shared._listRowSpacing
         let listVerticalArrangement = listRowSpacing != nil ? Arrangement.spacedBy(listRowSpacing!.dp) : Arrangement.Top
+        // Rows don't receive the list's content padding, so lazy containers in them don't apply it again
+        EnvironmentValues.shared.setValues {
+            $0.set_contentPadding(EdgeInsets())
+            return ComposeResult.ok
+        } in: {
         LazyColumn(state: reorderableState.listState, modifier: modifier.onPlaced { _ in
             if forceUnanimatedItems.value && !isCoveredByKeyboard && !isSearching {
                 // Reattach after the immediate layout has established the new positions.
@@ -666,6 +671,7 @@ public final class List : View, Renderable {
                     RenderFooter(styling: styling, modifier: itemModifier, safeAreaHeight: arguments.footerSafeAreaHeight, hasBottomSection: hasBottomSection)
                 }
             }
+        }
         }
     }
 
