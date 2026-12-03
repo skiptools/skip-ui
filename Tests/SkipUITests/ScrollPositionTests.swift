@@ -10,6 +10,9 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -86,6 +89,48 @@ final class ScrollPositionTests: SkipUITestCase {
     }
 }
 
+extension ScrollPositionTests {
+    // As on iOS, the user's scrolling marks the position as theirs, so setting the same position again scrolls
+    func testSettingTheSamePositionAgainScrollsAfterUserScroll() throws {
+        composeRule.setContent { UserPositionFixture(hasIDs: false).Compose() }
+        composeRule.onNodeWithText("By user: false").assertExists()
+
+        composeRule.onNodeWithTag("scroller").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("By user: true").assertExists()
+        composeRule.onNodeWithTag("top-marker").assertIsNotDisplayed()
+
+        composeRule.onNodeWithText("Top").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("top-marker").assertIsDisplayed()
+        composeRule.onNodeWithText("By user: false").assertExists()
+    }
+
+    // The user's scrolling keeps the position's own anchor for the IDs it writes back
+    func testUserScrollKeepsPositionAnchor() throws {
+        composeRule.setContent { UserPositionFixture(hasIDs: true).Compose() }
+        composeRule.onNodeWithTag("scroller").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("By user: true").assertExists()
+        // With the bottom anchor, the written ID is a row near the bottom, so rows above it are still on screen
+        let id = composeRule.onNodeWithTag("status-id").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text ?? ""
+        let row = Int(id.replacingOccurrences(of: "ID: ", with: "")) ?? -1
+        XCTAssertGreaterThan(row, 3)
+        composeRule.onNodeWithTag("row-\(row - 3)").assertIsDisplayed()
+    }
+
+    // A ScrollView aligns a view below a top safeAreaInset, not beneath it
+    func testScrollViewScrollsToIDBelowSafeAreaInset() throws {
+        composeRule.setContent { ScrollPositionFixture(container: .scrollView, hasTopInset: true).Compose() }
+        composeRule.onNodeWithText("Go 30").performClick()
+        composeRule.waitForIdle()
+        let insetBottom = composeRule.onNodeWithTag("top-inset").getUnclippedBoundsInRoot().bottom.value
+        let rowTop = composeRule.onNodeWithTag("row-30").getUnclippedBoundsInRoot().top.value
+        XCTAssertEqual(Double(rowTop), Double(insetBottom), accuracy: 1.0)
+        composeRule.onNodeWithText("Top: 30").assertExists()
+    }
+}
+
 private extension ScrollPositionTests {
     func assertUserScrollWritesID(_ container: ScrollPositionFixture.Container) {
         composeRule.setContent { ScrollPositionFixture(container: container).Compose() }
@@ -139,6 +184,8 @@ struct ScrollPositionFixture: View {
     var hasMenu = false
     /// Whether the buttons set a `ScrollPosition` binding rather than an ID binding.
     var usesPosition = false
+    /// Whether a 60pt `safeAreaInset` covers the top of the scroll view.
+    var hasTopInset = false
     @State var id: Int? = nil
     @State var position = ScrollPosition(idType: Int.self)
 
@@ -166,6 +213,14 @@ struct ScrollPositionFixture: View {
                     scroller
                         .accessibilityIdentifier("scroller")
                         .scrollPosition($position)
+                        .frame(height: 300.0)
+                } else if hasTopInset {
+                    scroller
+                        .safeAreaInset(edge: .top) {
+                            Text("Inset").frame(maxWidth: .infinity, minHeight: 60.0).background(Color.gray).accessibilityIdentifier("top-inset")
+                        }
+                        .accessibilityIdentifier("scroller")
+                        .scrollPosition(id: $id, anchor: .top)
                         .frame(height: 300.0)
                 } else {
                     scroller
@@ -210,6 +265,44 @@ struct ScrollPositionFixture: View {
             Text("Row \(index)")
                 .frame(height: 60.0)
                 .accessibilityIdentifier("row-\(index)")
+        }
+    }
+}
+/// A `ScrollView` with a position binding: either one tall view with no IDs that starts at the top edge, or fifty rows with
+/// a position anchored at the bottom.
+struct UserPositionFixture: View {
+    let hasIDs: Bool
+    @State var position = ScrollPosition(idType: Int.self, edge: .top)
+
+    init(hasIDs: Bool) {
+        self.hasIDs = hasIDs
+        if hasIDs {
+            _position = State(initialValue: ScrollPosition(id: 0, anchor: UnitPoint.bottom))
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0.0) {
+            Text("By user: \(position.isPositionedByUser)")
+            Text("ID: \(position.viewID(type: Int.self) ?? -1)").accessibilityIdentifier("status-id")
+            Button("Top") { position.scrollTo(edge: Edge.top) }
+            ScrollView {
+                VStack(spacing: 0.0) {
+                    Text("Top marker").accessibilityIdentifier("top-marker")
+                    if hasIDs {
+                        ForEach(0..<50, id: \.self) { index in
+                            Text("Row \(index)")
+                                .frame(height: 60.0)
+                                .accessibilityIdentifier("row-\(index)")
+                        }
+                    } else {
+                        Color.blue.frame(height: 3000.0)
+                    }
+                }
+            }
+            .accessibilityIdentifier("scroller")
+            .scrollPosition($position)
+            .frame(height: 300.0)
         }
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.material.pullrefresh.PullRefreshState
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,8 +88,14 @@ public struct ScrollView : View, Renderable {
         let contentPadding = EnvironmentValues.shared._contentPadding
         let appliesContentPadding = (wantsVerticalScroll || wantsHorizontalScroll) && contentPadding != EdgeInsets()
         if scrollsContent {
-            // Integrate with ScrollViewReader and the scroll position
+            // Integrate with ScrollViewReader and the scroll position. The content's coordinates include its padding, which
+            // views scrolled to align clear of
             scrollModifier = scrollModifier.onPlaced { driver.content = $0 }
+            let padding = appliesContentPadding ? contentPadding : EdgeInsets()
+            let insets = wantsVerticalScroll ? (start: Float(padding.top) * density, end: Float(padding.bottom) * density) : (start: Float(padding.leading) * density, end: Float(padding.trailing) * density)
+            SideEffect {
+                driver.insets = insets
+            }
             ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
         }
         if appliesContentPadding {

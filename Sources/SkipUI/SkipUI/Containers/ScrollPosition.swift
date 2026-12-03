@@ -140,7 +140,12 @@ extension View {
             value.anchor = value.anchor ?? anchor
             return value
         }, set: {
-            position.wrappedValue = $0
+            // Keep the modifier's anchor out of the app's position
+            var value = $0
+            if position.wrappedValue.anchor == nil && value.anchor == anchor {
+                value.anchor = nil
+            }
+            position.wrappedValue = value
         })
         return environment(\._scrollPosition, binding, affectsEvaluate: false)
         #else
@@ -247,25 +252,35 @@ private func alignedOffset(start: Float, length: Float, viewport: Float, current
     let currentPosition = rememberUpdatedState(position)
     let isScrolledByUser = remember { mutableStateOf(false) }
     LaunchedEffect(driver) {
-        // The ID last written for the user's scrolling, which must not scroll the view when it reads back
+        // The ID last written for the user's scrolling, which must not scroll the view when it reads back through a binding
+        // that keeps only the ID, such as scrollPosition(id:)
         var userViewID: AnyHashable? = nil
         launch {
             driver.interactionSource.interactions.collect {
-                if $0 is DragInteraction.Start {
-                    isScrolledByUser.value = true
+                guard $0 is DragInteraction.Start else {
+                    return
+                }
+                isScrolledByUser.value = true
+                // As on iOS, the user's scrolling marks the position as theirs, so that setting a position, even the
+                // same one again, scrolls the view
+                let current = currentPosition.value.wrappedValue
+                if !current.isPositionedByUser {
+                    userViewID = current.viewID
+                    currentPosition.value.wrappedValue = userPosition(id: current.viewID, anchor: current.anchor)
                 }
             }
         }
-        // As on iOS, the user's scrolling writes the ID of the view at the anchor, and nothing when views have no IDs
+        // As on iOS, the user's scrolling writes the ID of the view at the anchor, and no ID when views have none
         launch {
             snapshotFlow {
                 isScrolledByUser.value ? driver.id(at: currentPosition.value.wrappedValue.anchor ?? UnitPoint.topLeading) : nil
             }.collect { id in
-                guard let id, id != currentPosition.value.wrappedValue.viewID else {
+                let current = currentPosition.value.wrappedValue
+                guard let id, id != current.viewID else {
                     return
                 }
                 userViewID = id
-                currentPosition.value.wrappedValue = ScrollPosition(id: id)
+                currentPosition.value.wrappedValue = userPosition(id: id, anchor: current.anchor)
             }
         }
         snapshotFlow { currentPosition.value.wrappedValue }.collectLatest { value in
@@ -273,11 +288,24 @@ private func alignedOffset(start: Float, length: Float, viewport: Float, current
             guard !value.isPositionedByUser && (value.viewID == nil || value.viewID != userViewID) else {
                 return
             }
+            // A position with no ID, edge or offset has nothing to scroll to
+            guard value.viewID != nil || value.edge != nil || value.x != nil || value.y != nil else {
+                return
+            }
             userViewID = nil
             isScrolledByUser.value = false
             driver.scrollToLaidOut(value, animated: isAnimated)
         }
     }
+}
+
+/// A position the user scrolled to, keeping the position's anchor.
+private func userPosition(id: AnyHashable?, anchor: UnitPoint?) -> ScrollPosition {
+    var position = ScrollPosition()
+    position.viewID = id
+    position.anchor = anchor
+    position.isPositionedByUser = true
+    return position
 }
 
 /// A `ScrollView` that scrolls its content itself, whose views with an `id` or `ForEach` identity are targets.
@@ -290,6 +318,9 @@ final class ScrollViewDriver: ScrollDriver {
     /// The content, which moves within the viewport as it scrolls.
     var content: LayoutCoordinates?
     let viewportSize = mutableStateOf(IntSize.Zero)
+    /// The content's padding at its start and end, in pixels, such as for `safeAreaInset`, which aligning a view and
+    /// finding the view at an anchor leave clear.
+    var insets: (start: Float, end: Float) = (start: Float(0.0), end: Float(0.0))
 
     init(state: ScrollState, isVertical: Bool, density: Float) {
         self.state = state
@@ -302,14 +333,24 @@ final class ScrollViewDriver: ScrollDriver {
     }
 
     func id(at anchor: UnitPoint) -> AnyHashable? {
-        let point = Float(state.value) + Float(length(viewportSize.value)) * Float(isVertical ? anchor.y : anchor.x)
+        let visibleLength = Float(length(viewportSize.value)) - insets.start - insets.end
+        let point = Float(state.value) + insets.start + visibleLength * Float(isVertical ? anchor.y : anchor.x)
         var match: AnyHashable? = nil
         var matchStart = Float.MAX_VALUE
+        var detached: [AnyHashable] = []
         for (id, target) in targets {
+            guard target.isAttached else {
+                detached.append(id)
+                continue
+            }
             if let start = offset(of: target), start + Float(length(target.size)) / Float(2.0) >= point, start < matchStart {
                 match = id
                 matchStart = start
             }
+        }
+        // Release views that are no longer laid out
+        for id in detached {
+            targets[id] = nil
         }
         return match
     }
@@ -319,10 +360,14 @@ final class ScrollViewDriver: ScrollDriver {
         let target: Float
         if let id = position.viewID {
             guard let coordinates = targets[id], let start = offset(of: coordinates) else {
+                if targets[id]?.isAttached == false {
+                    targets[id] = nil
+                }
                 return false
             }
+            // Align within the space the content's padding leaves, as iOS aligns within the safe area
             let anchor = position.anchor
-            target = alignedOffset(start: start, length: Float(length(coordinates.size)), viewport: Float(length(viewportSize.value)), current: Float(state.value), anchor: anchor == nil ? nil : isVertical ? anchor!.y : anchor!.x)
+            target = alignedOffset(start: start - insets.start, length: Float(length(coordinates.size)), viewport: Float(length(viewportSize.value)) - insets.start - insets.end, current: Float(state.value), anchor: anchor == nil ? nil : isVertical ? anchor!.y : anchor!.x)
         } else if let offset = position.offset(isVertical: isVertical) {
             target = Float(offset) * density
         } else {
