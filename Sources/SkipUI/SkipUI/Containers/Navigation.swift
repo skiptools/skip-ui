@@ -296,6 +296,13 @@ public struct NavigationStack : View, Renderable {
         let scrollToTop = rememberSaveableState(stateSaver: context.stateSaver) { Preference<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self) }
         let scrollToTopCollector = PreferenceCollector<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self, state: scrollToTop)
 
+        // Scroll containers with edge effects extend beneath our bars and draw the effects there. Bars without
+        // a background of their own then drop their default one, so that the effects show through
+        let scrollEdgeEffectBars = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self) }
+        let scrollEdgeEffectBarsCollector = PreferenceCollector<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self, state: scrollEdgeEffectBars)
+        let topBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.top) && topBarPreferences?.background == nil && topBarPreferences?.backgroundVisibility != Visibility.visible
+        let bottomBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.bottom) && bottomBarPreferences?.background == nil && bottomBarPreferences?.backgroundVisibility != Visibility.visible
+
         let initialScrollBehavior = isInlineTitleDisplayMode ? TopAppBarDefaults.pinnedScrollBehavior() : TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
         // Determine the final scrollBehavior early by checking if the environment value would modify it
         // We need to do this before we create the nestedScroll modifier so we attach the correct nestedScrollConnection
@@ -381,7 +388,7 @@ public struct NavigationStack : View, Renderable {
                     // properly interpolate between the title text colors
                     let topBarHasColorScheme = topBarPreferences?.colorScheme != nil
                     let isSystemBackground = topBarPreferences?.isSystemBackground == true || reservesInitialRootTopBar
-                    if topBarPreferences?.backgroundVisibility == Visibility.hidden {
+                    if topBarPreferences?.backgroundVisibility == Visibility.hidden || topBarShowsScrollEdgeEffect {
                         topBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                         unscrolledTopBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                         topBarBackgroundForBrush = nil
@@ -551,7 +558,7 @@ public struct NavigationStack : View, Renderable {
                 let unscrolledBottomBarBackgroundColor: androidx.compose.ui.graphics.Color
                 let bottomBarBackgroundForBrush: ShapeStyle?
                 let bottomBarHasColorScheme = bottomBarPreferences?.colorScheme != nil
-                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden {
+                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden || bottomBarShowsScrollEdgeEffect {
                     bottomBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                     unscrolledBottomBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                     bottomBarBackgroundForBrush = nil
@@ -717,7 +724,7 @@ public struct NavigationStack : View, Renderable {
                 let bottomPadding: Dp
 
                 let topBarUnderlayColor: androidx.compose.ui.graphics.Color?
-                if topBarPreferences?.backgroundVisibility == Visibility.hidden {
+                if topBarPreferences?.backgroundVisibility == Visibility.hidden || topBarShowsScrollEdgeEffect {
                     topBarUnderlayColor = nil
                 } else if topBarPreferences?.backgroundVisibility == Visibility.visible {
                     topBarUnderlayColor = topBarPreferences?.background?.asColor(opacity: 1.0, animationContext: nil) ?? Color.systemBarBackground.colorImpl()
@@ -747,7 +754,7 @@ public struct NavigationStack : View, Renderable {
                 }
 
                 let bottomBarUnderlayColor: androidx.compose.ui.graphics.Color?
-                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden {
+                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden || bottomBarShowsScrollEdgeEffect {
                     bottomBarUnderlayColor = nil
                 } else if bottomBarPreferences?.backgroundVisibility == Visibility.visible {
                     bottomBarUnderlayColor = bottomBarPreferences?.background?.asColor(opacity: 1.0, animationContext: nil) ?? Color.systemBarBackground.colorImpl()
@@ -768,6 +775,14 @@ public struct NavigationStack : View, Renderable {
                 }
 
                 contentModifier = contentModifier.padding(top: topPadding, bottom: bottomPadding)
+                // Scroll containers with edge effects can extend beneath these bars
+                var barEdges: Edge.Set = []
+                if showsTopBar {
+                    barEdges.insert(Edge.Set.top)
+                }
+                if bottomBarHeightPx.value > Float(0.0) {
+                    barEdges.insert(Edge.Set.bottom)
+                }
                 Box(modifier: contentModifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
                     var topPadding = 0.dp
                     let searchableState: SearchableState? = arguments.isRoot ? (EnvironmentValues.shared._searchableState ?? searchableStatePreference.value.reduced) : nil
@@ -793,11 +808,12 @@ public struct NavigationStack : View, Renderable {
                         $0.set_searchableState(searchableState)
                         $0.set_isNavigationRoot(arguments.isRoot)
                         $0.set_nestedScrollConnection(scrollBehavior.nestedScrollConnection)
+                        $0.set_scrollEdgeEffectBars(barEdges)
                         return ComposeResult.ok
                     } in: {
                         // Elevate the top padding modifier so that content always has the same context, allowing it to avoid recomposition
                         Box(modifier: Modifier.padding(top: topPadding)) {
-                            PreferenceValues.shared.collectPreferences([searchableStateCollector, scrollToTopCollector]) {
+                            PreferenceValues.shared.collectPreferences([searchableStateCollector, scrollToTopCollector, scrollEdgeEffectBarsCollector]) {
                                 content(context.content())
                             }
                         }
