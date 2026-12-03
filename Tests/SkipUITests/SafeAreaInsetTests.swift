@@ -13,6 +13,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 
@@ -80,7 +84,7 @@ final class SafeAreaInsetTests: SkipUITestCase {
 
     func testNestedInsetsStackOverScrollingContent() throws {
         install(SafeAreaInsetFixture(content: .scrollView, edge: .bottom, outerEdge: .bottom))
-        assertBounds(of: "content", left: 0, top: 0, right: 240, bottom: 200)
+        assertBounds(of: "content", left: 0, top: 0, right: 240, bottom: 120)
         assertBounds(of: "outer-inset", left: 0, top: 160, right: 240, bottom: 200)
         assertBounds(of: "inset", left: 0, top: 120, right: 240, bottom: 160)
     }
@@ -89,20 +93,20 @@ final class SafeAreaInsetTests: SkipUITestCase {
 
     func testScrollViewRunsBeneathTheInset() throws {
         install(SafeAreaInsetFixture(content: .scrollView, edge: .top))
-        assertBounds(of: "content", left: 0, top: 0, right: 240, bottom: 200)
+        assertBounds(of: "content", left: 0, top: 40, right: 240, bottom: 200)
         assertBounds(of: "row-0", left: 0, top: 40, right: 240, bottom: 80)
     }
 
     func testLazyVStackRunsBeneathTheInset() throws {
         install(SafeAreaInsetFixture(content: .lazyVStack, edge: .top))
-        assertBounds(of: "content", left: 0, top: 0, right: 240, bottom: 200)
+        assertBounds(of: "content", left: 0, top: 40, right: 240, bottom: 200)
         assertBounds(of: "row-0", left: 0, top: 40, right: 240, bottom: 80)
     }
 
     func testListRunsBeneathTheInset() throws {
         // A plain list row has 8pt of default top inset
         install(SafeAreaInsetFixture(content: .list, edge: .top))
-        assertBounds(of: "content", left: 0, top: 0, right: 240, bottom: 200)
+        assertBounds(of: "content", left: 0, top: 40, right: 240, bottom: 200)
         assertBounds(of: "row-0", left: 16, top: 48, right: 224, bottom: 88)
     }
 
@@ -123,6 +127,40 @@ final class SafeAreaInsetTests: SkipUITestCase {
         assertBounds(of: "carousel-item", left: 16, top: 48, right: 56, bottom: 88)
     }
 
+    // MARK: The inset reaches content nested in other containers, through the safe area
+
+    func testListInNavigationStackRunsBeneathTheInset() throws {
+        install(SafeAreaInsetFixture(content: .navigationList, edge: .bottom))
+        assertScrollerBottom(200)
+        scrollToEnd()
+        // The last row ends above the inset, less the plain row's 8pt bottom inset and 1pt separator
+        assertBounds(of: "row-9", left: 16, top: 111, right: 224, bottom: 151)
+    }
+
+    func testListInVStackRunsBeneathTheInset() throws {
+        install(SafeAreaInsetFixture(content: .vstackList, edge: .bottom))
+        assertBounds(of: "header", left: 0, top: 0, right: 240, bottom: 40)
+        assertScrollerBottom(200)
+        scrollToEnd()
+        assertBounds(of: "row-9", left: 16, top: 111, right: 224, bottom: 151)
+    }
+
+    func testGeometryReaderSafeAreaInsetsIncludeTheInset() throws {
+        install(SafeAreaInsetFixture(content: .geometry, edge: .bottom))
+        assertBounds(of: "measured-inset", left: 0, top: 0, right: 240, bottom: 40)
+    }
+
+    func testIgnoresSafeAreaExtendsBeneathTheInset() throws {
+        install(SafeAreaInsetFixture(content: .ignoresSafeArea, edge: .bottom))
+        assertBounds(of: "background", left: 0, top: 0, right: 240, bottom: 200)
+        assertBounds(of: "inset", left: 0, top: 160, right: 240, bottom: 200)
+    }
+
+    func testIgnoresSafeAreaExtendsBeneathSafeAreaPadding() throws {
+        install(SafeAreaInsetFixture(content: .ignoresSafeArea, padding: EdgeInsets(top: 30.0, leading: 0.0, bottom: 0.0, trailing: 0.0)))
+        assertBounds(of: "background", left: 0, top: 0, right: 240, bottom: 200)
+    }
+
     // MARK: safeAreaPadding
 
     func testSafeAreaPaddingPadsPlainContent() throws {
@@ -132,7 +170,7 @@ final class SafeAreaInsetTests: SkipUITestCase {
 
     func testSafeAreaPaddingLetsScrollViewRunBeneathIt() throws {
         install(SafeAreaInsetFixture(content: .scrollView, padding: EdgeInsets(top: 30.0, leading: 0.0, bottom: 0.0, trailing: 0.0)))
-        assertBounds(of: "content", left: 0, top: 0, right: 240, bottom: 200)
+        assertBounds(of: "content", left: 0, top: 30, right: 240, bottom: 200)
         assertBounds(of: "row-0", left: 0, top: 30, right: 240, bottom: 70)
     }
 
@@ -158,14 +196,29 @@ private extension SafeAreaInsetTests {
         }
     }
 
+    /// Scroll the scrolling container to its end.
+    func scrollToEnd() {
+        for _ in 0..<5 {
+            // SKIP INSERT: composeRule.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
+        }
+        composeRule.waitForIdle()
+    }
+
+    /// Assert the bottom of the scrolling container's viewport, which may extend beyond its frame beneath insets.
+    func assertScrollerBottom(_ bottom: Int) {
+        let viewport = composeRule.onNodeWithTag("viewport").fetchSemanticsNode().boundsInRoot
+        let scroller = composeRule.onNode(hasScrollToIndexAction()).fetchSemanticsNode()
+        // Unclipped, unlike its bounds
+        let scrollerBottom = Int(scroller.positionInRoot.y + Float(scroller.size.height) - viewport.top)
+        XCTAssertEqual(scrollerBottom, bottom, "bottom of scroller")
+    }
+
     func assertBounds(of tag: String, left: Int, top: Int, right: Int, bottom: Int) {
         let viewport = composeRule.onNodeWithTag("viewport").fetchSemanticsNode().boundsInRoot
         // A List carries its modifiers on both its outer and inner containers, which share the same bounds
         let bounds = composeRule.onAllNodesWithTag(tag, useUnmergedTree: true).onFirst().fetchSemanticsNode().boundsInRoot
-        XCTAssertEqual(Int(bounds.left - viewport.left), left, "left of \(tag)")
-        XCTAssertEqual(Int(bounds.top - viewport.top), top, "top of \(tag)")
-        XCTAssertEqual(Int(bounds.right - viewport.left), right, "right of \(tag)")
-        XCTAssertEqual(Int(bounds.bottom - viewport.top), bottom, "bottom of \(tag)")
+        let actual = [Int(bounds.left - viewport.left), Int(bounds.top - viewport.top), Int(bounds.right - viewport.left), Int(bounds.bottom - viewport.top)]
+        XCTAssertEqual(actual, [left, top, right, bottom], "bounds (left, top, right, bottom) of \(tag)")
     }
 }
 
@@ -178,6 +231,10 @@ struct SafeAreaInsetFixture: View {
         case nestedScrollView
         case paddedLazyVStack
         case listWithCarousel
+        case navigationList
+        case vstackList
+        case geometry
+        case ignoresSafeArea
     }
 
     let content: Content
@@ -259,6 +316,21 @@ struct SafeAreaInsetFixture: View {
                 }
             }
             .listStyle(.plain)
+        case .navigationList:
+            NavigationStack {
+                plainList
+            }
+        case .vstackList:
+            VStack(spacing: 0.0) {
+                Color.green.frame(height: 40.0).accessibilityIdentifier("header")
+                plainList
+            }
+        case .geometry:
+            GeometryReader { proxy in
+                Color.green.frame(height: proxy.safeAreaInsets.bottom).accessibilityIdentifier("measured-inset")
+            }
+        case .ignoresSafeArea:
+            Color.green.accessibilityIdentifier("background").ignoresSafeArea()
         case .nestedScrollView:
             ScrollView {
                 VStack(spacing: 0.0) {
@@ -270,6 +342,13 @@ struct SafeAreaInsetFixture: View {
                 }
             }
         }
+    }
+
+    private var plainList: some View {
+        List {
+            rows
+        }
+        .listStyle(.plain)
     }
 
     private var rows: some View {
