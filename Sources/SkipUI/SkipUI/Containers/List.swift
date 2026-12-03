@@ -175,12 +175,15 @@ public final class List : View, Renderable {
         // The list acts on the scroll position, so scroll views in its rows must not
         let scrollPosition = EnvironmentValues.shared._scrollPosition
 
-        // When we layout, extend into safe areas that are due to system bars, not into any app chrome
+        // When we layout, extend into safe areas that are due to system bars or that content scrolls beneath, such as
+        // safeAreaInset views, but not into any app chrome
         let safeArea = EnvironmentValues.shared._safeArea
         var ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
         ignoresSafeAreaEdges.formIntersection(safeArea?.absoluteSystemBarEdges ?? [])
-        ComposeContainer(scrollAxes: .vertical, modifier: context.modifier, fillWidth: true, fillHeight: true, then: Modifier.background(BackgroundColor(styling: styling, isItem: false))) { modifier in
-            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: [.bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
+        // Apply the background inside the safe area layout, which covers any expansion. The safe area layout's own node is
+        // centered over its expansion, so a background there could spill over neighboring views
+        ComposeContainer(scrollAxes: .vertical, modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
+            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: [.bottom], scrollInto: [.top, .bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
                 var containerModifier: Modifier
                 let refreshing = remember { mutableStateOf(false) }
                 let refreshAction = EnvironmentValues.shared.refresh
@@ -201,13 +204,24 @@ public final class List : View, Renderable {
                     containerModifier = modifier
                 }
                 containerModifier = containerModifier.scrollDismissesKeyboardMode(EnvironmentValues.shared.scrollDismissesKeyboardMode)
-                
+                    .background(BackgroundColor(styling: styling, isItem: false))
+
                 Box(modifier: containerModifier) {
                     let density = LocalDensity.current
-                    let headerSafeAreaHeight = with(density) { safeAreaExpansion.top.toDp() }
-                    let footerSafeAreaHeight = with(density) { safeAreaExpansion.bottom.toDp() }
+                    // System bar expansion uses header and footer items. Expansion beneath safe areas that content scrolls
+                    // beneath uses content padding, which can arrive after first layout without shifting the scroll position
+                    let topExpansion = with(density) { safeAreaExpansion.top.toDp() }
+                    let bottomExpansion = with(density) { safeAreaExpansion.bottom.toDp() }
+                    let headerSafeAreaHeight = ignoresSafeAreaEdges.contains(.top) ? topExpansion : 0.dp
+                    let footerSafeAreaHeight = ignoresSafeAreaEdges.contains(.bottom) ? bottomExpansion : 0.dp
+                    let scrollTopPadding = ignoresSafeAreaEdges.contains(.top) ? 0.0 : Double(topExpansion.value)
+                    let scrollBottomPadding = ignoresSafeAreaEdges.contains(.bottom) ? 0.0 : Double(bottomExpansion.value)
                     EnvironmentValues.shared.setValues {
                         $0.clearScrollContainerValues()
+                        if scrollTopPadding > 0.0 || scrollBottomPadding > 0.0 {
+                            let padding = $0._contentPadding
+                            $0.set_contentPadding(EdgeInsets(top: padding.top + scrollTopPadding, leading: padding.leading, bottom: padding.bottom + scrollBottomPadding, trailing: padding.trailing))
+                        }
                         return ComposeResult.ok
                     } in: {
                         RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges), scrollPosition: scrollPosition)

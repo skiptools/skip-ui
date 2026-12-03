@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 #elseif canImport(CoreGraphics)
@@ -83,23 +84,10 @@ public struct ScrollView : View, Renderable {
             scrollModifier = scrollModifier.horizontalScroll(scrollState, enabled: !isScrollDisabled)
             effectiveScrollAxes.insert(Axis.Set.horizontal)
         }
-        // Content padding, such as from safeAreaInset, pads the scrolling content so it scrolls beneath the insets (when a lazy
-        // container is the child, it manages its own scroll and will apply the content padding itself)
-        let contentPadding = EnvironmentValues.shared._contentPadding
-        let appliesContentPadding = (wantsVerticalScroll || wantsHorizontalScroll) && contentPadding != EdgeInsets()
         if scrollsContent {
-            // Integrate with ScrollViewReader and the scroll position. The content's coordinates include its padding, which
-            // views scrolled to align clear of
+            // Integrate with ScrollViewReader and the scroll position
             scrollModifier = scrollModifier.onPlaced { driver.content = $0 }
-            let padding = appliesContentPadding ? contentPadding : EdgeInsets()
-            let insets = wantsVerticalScroll ? (start: Float(padding.top) * density, end: Float(padding.bottom) * density) : (start: Float(padding.leading) * density, end: Float(padding.trailing) * density)
-            SideEffect {
-                driver.insets = insets
-            }
             ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
-        }
-        if appliesContentPadding {
-            scrollModifier = scrollModifier.padding(start: contentPadding.leading.dp, top: contentPadding.top.dp, end: contentPadding.trailing.dp, bottom: contentPadding.bottom.dp)
         }
 
         let contentContext = context.content()
@@ -108,7 +96,28 @@ public struct ScrollView : View, Renderable {
                 PreferenceValues.shared.contribute(context: context, key: ToolbarPreferenceKey.self, value: ToolbarPreferences(scrollableState: scrollState, for: [ToolbarPlacement.bottomBar]))
                 PreferenceValues.shared.contribute(context: context, key: TabBarPreferenceKey.self, value: ToolbarBarPreferences(scrollableState: scrollState))
             }
-            IgnoresSafeAreaLayout(expandInto: [], checkEdges: [.bottom], modifier: modifier, logTag: "ScrollView") { _, safeAreaEdges in
+            // Extend beneath any safe area that content scrolls beneath along our axes, such as safeAreaInset views
+            var scrollIntoEdges: Edge.Set = []
+            if axes.contains(.vertical) {
+                scrollIntoEdges.formUnion(Edge.Set.vertical)
+            }
+            if axes.contains(.horizontal) {
+                scrollIntoEdges.formUnion(Edge.Set.horizontal)
+            }
+            IgnoresSafeAreaLayout(expandInto: [], checkEdges: [.bottom], scrollInto: scrollIntoEdges, modifier: modifier, logTag: "ScrollView") { safeAreaExpansion, safeAreaEdges in
+                // Pad the content by the expansion so that it scrolls beneath, rather than starting beneath, those safe areas
+                let density = LocalDensity.current
+                let isRTL = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+                let expansionInsets = with(density) { EdgeInsets(top: Double(safeAreaExpansion.top.toDp().value), leading: Double((isRTL ? safeAreaExpansion.right : safeAreaExpansion.left).toDp().value), bottom: Double(safeAreaExpansion.bottom.toDp().value), trailing: Double((isRTL ? safeAreaExpansion.left : safeAreaExpansion.right).toDp().value)) }
+                let isManagingScroll = wantsVerticalScroll || wantsHorizontalScroll
+                if isManagingScroll {
+                    // The content's coordinates include this padding, which views scrolled to align clear of
+                    let insets = wantsVerticalScroll ? (start: Float(expansionInsets.top) * density.density, end: Float(expansionInsets.bottom) * density.density) : (start: Float(expansionInsets.leading) * density.density, end: Float(expansionInsets.trailing) * density.density)
+                    SideEffect {
+                        driver.insets = insets
+                    }
+                }
+
                 var containerModifier: Modifier = Modifier
                 if wantsVerticalScroll {
                     containerModifier = containerModifier.fillMaxHeight()
@@ -138,11 +147,12 @@ public struct ScrollView : View, Renderable {
                 Box(modifier: containerModifier) {
                     // Apply content margins as padding to the scrolling content only when this ScrollView is managing scroll
                     // (when a lazy container is the child, it manages its own scroll and will apply margins itself)
-                    let finalScrollModifier: Modifier
-                    if (wantsVerticalScroll || wantsHorizontalScroll), let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                        finalScrollModifier = scrollModifier.padding(contentMargins)
-                    } else {
-                        finalScrollModifier = scrollModifier
+                    var finalScrollModifier = scrollModifier
+                    if isManagingScroll {
+                        finalScrollModifier = finalScrollModifier.padding(start: expansionInsets.leading.dp, top: expansionInsets.top.dp, end: expansionInsets.trailing.dp, bottom: expansionInsets.bottom.dp)
+                        if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
+                            finalScrollModifier = finalScrollModifier.padding(contentMargins)
+                        }
                     }
 
                     Column(modifier: finalScrollModifier) {
@@ -159,8 +169,10 @@ public struct ScrollView : View, Renderable {
                                 $0.clearScrollContainerValues()
                                 $0.set_registerScrollTarget { driver.targets[$0] = $1 }
                             }
-                            if appliesContentPadding {
-                                $0.set_contentPadding(EdgeInsets())
+                            if !isManagingScroll && expansionInsets != EdgeInsets() {
+                                // A lazy container child manages the scroll, and applies content padding itself
+                                let padding = $0._contentPadding
+                                $0.set_contentPadding(EdgeInsets(top: padding.top + expansionInsets.top, leading: padding.leading + expansionInsets.leading, bottom: padding.bottom + expansionInsets.bottom, trailing: padding.trailing + expansionInsets.trailing))
                             }
                             return ComposeResult.ok
                         } in: {

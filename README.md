@@ -2092,8 +2092,8 @@ Support levels:
           <details>
               <summary><code>.safeAreaInset</code></summary>
               <ul>
-                  <li>A <code>List</code>, <code>ScrollView</code>, or lazy stack or grid scrolls beneath the inset. Other content is padded.</li>
-                  <li>The inset does not change the safe area that <code>.ignoresSafeArea</code> and <code>GeometryReader</code> see.</li>
+                  <li>The inset insets the safe area, so <code>.ignoresSafeArea</code> extends beneath it and <code>GeometryReader</code> includes it in <code>safeAreaInsets</code>.</li>
+                  <li>A <code>List</code> or <code>ScrollView</code> that reaches the inset, including inside a <code>NavigationStack</code> or stack, scrolls beneath it. App chrome such as a tab bar or bottom toolbar does not.</li>
               </ul>
           </details>
        </td>
@@ -2104,8 +2104,8 @@ Support levels:
           <details>
               <summary><code>.safeAreaPadding</code></summary>
               <ul>
-                  <li>A <code>List</code>, <code>ScrollView</code>, or lazy stack or grid scrolls beneath the padding. Other content is padded.</li>
-                  <li>The padding does not change the safe area that <code>.ignoresSafeArea</code> and <code>GeometryReader</code> see.</li>
+                  <li>The padding insets the safe area, so <code>.ignoresSafeArea</code> extends beneath it and <code>GeometryReader</code> includes it in <code>safeAreaInsets</code>.</li>
+                  <li>A <code>List</code> or <code>ScrollView</code> that reaches the padding, including inside a <code>NavigationStack</code> or stack, scrolls beneath it. App chrome such as a tab bar or bottom toolbar does not.</li>
               </ul>
           </details>
        </td>
