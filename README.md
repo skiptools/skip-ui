@@ -2087,6 +2087,30 @@ Support levels:
        </td>
     </tr>
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.safeAreaInset</code></summary>
+              <ul>
+                  <li>A <code>List</code>, <code>ScrollView</code>, or lazy stack or grid scrolls beneath the inset. Other content is padded.</li>
+                  <li>The inset does not change the safe area that <code>.ignoresSafeArea</code> and <code>GeometryReader</code> see.</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.safeAreaPadding</code></summary>
+              <ul>
+                  <li>A <code>List</code>, <code>ScrollView</code>, or lazy stack or grid scrolls beneath the padding. Other content is padded.</li>
+                  <li>The padding does not change the safe area that <code>.ignoresSafeArea</code> and <code>GeometryReader</code> see.</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
       <td>✅</td>
       <td><code>.saturation</code></td>
     </tr>

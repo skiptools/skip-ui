@@ -82,10 +82,17 @@ public struct ScrollView : View, Renderable {
             scrollModifier = scrollModifier.horizontalScroll(scrollState, enabled: !isScrollDisabled)
             effectiveScrollAxes.insert(Axis.Set.horizontal)
         }
+        // Content padding, such as from safeAreaInset, pads the scrolling content so it scrolls beneath the insets (when a lazy
+        // container is the child, it manages its own scroll and will apply the content padding itself)
+        let contentPadding = EnvironmentValues.shared._contentPadding
+        let appliesContentPadding = (wantsVerticalScroll || wantsHorizontalScroll) && contentPadding != EdgeInsets()
         if scrollsContent {
             // Integrate with ScrollViewReader and the scroll position
             scrollModifier = scrollModifier.onPlaced { driver.content = $0 }
             ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
+        }
+        if appliesContentPadding {
+            scrollModifier = scrollModifier.padding(start: contentPadding.leading.dp, top: contentPadding.top.dp, end: contentPadding.trailing.dp, bottom: contentPadding.bottom.dp)
         }
 
         let contentContext = context.content()
@@ -144,6 +151,9 @@ public struct ScrollView : View, Renderable {
                             if scrollsContent {
                                 $0.clearScrollContainerValues()
                                 $0.set_registerScrollTarget { driver.targets[$0] = $1 }
+                            }
+                            if appliesContentPadding {
+                                $0.set_contentPadding(EdgeInsets())
                             }
                             return ComposeResult.ok
                         } in: {

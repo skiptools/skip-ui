@@ -1713,9 +1713,11 @@ final class PaddingModifier: RenderModifier {
             let stripped = renderable.strip()
             if (stripped is LazyVGrid || stripped is LazyHGrid || stripped is LazyVStack || stripped is LazyHStack)
                 && renderable.forEachModifier(perform: { $0.role == .spacing ? true : nil }) == nil {
-                // Certain views apply their padding themselves
+                // Certain views apply their padding themselves, adding to any content padding they already receive, such as
+                // from safeAreaInset
+                let padding = EnvironmentValues.shared._contentPadding
                 EnvironmentValues.shared.setValues {
-                    $0.set_contentPadding(animatedInsets)
+                    $0.set_contentPadding(EdgeInsets(top: padding.top + animatedInsets.top, leading: padding.leading + animatedInsets.leading, bottom: padding.bottom + animatedInsets.bottom, trailing: padding.trailing + animatedInsets.trailing))
                     return ComposeResult.ok
                 } in: {
                     renderable.Render(context: context)
