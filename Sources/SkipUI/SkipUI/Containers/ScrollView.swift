@@ -304,10 +304,10 @@ public enum ScrollDismissesKeyboardMode: Int {
     case never = 4 // For bridging
 }
 
-public enum ScrollEdgeEffectStyle : Hashable {
-    case automatic
-    case hard
-    case soft
+public enum ScrollEdgeEffectStyle : Int, Hashable {
+    case automatic = 0 // For bridging
+    case hard = 1 // For bridging
+    case soft = 2 // For bridging
 }
 
 public enum ScrollIndicatorVisibility : Int, Equatable {
@@ -430,9 +430,24 @@ extension View {
         #endif
     }
 
-    @available(*, unavailable)
-    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View {
+    /// Sets how content looks while it is scrolled beneath the bars at `edges` of the scroll containers in this view.
+    ///
+    /// A vertical scroll container with edge effects extends beneath the top and bottom bars of its navigation stack, and
+    /// those bars drop their backgrounds. Content scrolled beneath a bar is blurred and washed toward the background:
+    /// `.hard` stops sharply at the bar's edge, while `.soft` and `.automatic` fade out a little way past it. A `nil`
+    /// style restores `.automatic`. Edges without a bar show no effect.
+    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> any View {
+        #if SKIP
+        return updatingScrollEdgeEffects(of: self) { $0.settingStyle(style, for: edges) }
+        #else
         return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func scrollEdgeEffectStyle(bridgedStyle: Int?, bridgedEdges: Int) -> any View {
+        let style = bridgedStyle == nil ? nil : ScrollEdgeEffectStyle(rawValue: bridgedStyle!) ?? .automatic
+        return scrollEdgeEffectStyle(style, for: Edge.Set(rawValue: bridgedEdges))
     }
 
     @available(*, unavailable)
@@ -440,6 +455,7 @@ extension View {
         return self
     }
 
+    /// Content still scrolls beneath the bars at hidden edges, but shows there unchanged.
     // Note: Android Compose does not display scroll indicators by default with verticalScroll/horizontalScroll,
     // so this modifier is effectively a no-op on Android. The value is stored in the environment for API completeness.
     public func scrollIndicators(_ visibility: ScrollIndicatorVisibility, axes: Axis.Set = [.vertical, .horizontal]) -> any View {
