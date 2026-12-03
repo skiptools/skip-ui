@@ -79,8 +79,12 @@ public struct LazyHStack : View, Renderable {
             // Observe scroll position changes and contribute them via preferences
             ContributeScrollPosition(context: context, scrollState: listState, itemCollector: itemCollector.value) { listState.firstVisibleItemIndex }
 
+            // When scrolling, the edge effects belong to this container, not to scroll containers in its items
             EnvironmentValues.shared.setValues {
                 $0.set_scrollTargetBehavior(nil)
+                if isScrollEnabled {
+                    $0.set_scrollEdgeEffects(nil)
+                }
                 return ComposeResult.ok
             } in: {
                 // Combine contentPadding with contentMargins additively
