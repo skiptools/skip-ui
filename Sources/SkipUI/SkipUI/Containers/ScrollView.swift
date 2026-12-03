@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -62,6 +63,8 @@ public struct ScrollView : View, Renderable {
         let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.vertical)
         let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.horizontal)
         var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll, horizontal: wantsHorizontalScroll)
+        let scrollEdgeEffects = wantsVerticalScroll ? EnvironmentValues.shared._scrollEdgeEffects : nil
+        let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
         var effectiveScrollAxes: Axis.Set = []
         if wantsVerticalScroll {
             // Fill the height so a drag below short content still reaches the scroll node, which `pullRefresh` listens to.
@@ -87,7 +90,8 @@ public struct ScrollView : View, Renderable {
                 PreferenceValues.shared.contribute(context: context, key: ToolbarPreferenceKey.self, value: ToolbarPreferences(scrollableState: scrollState, for: [ToolbarPlacement.bottomBar]))
                 PreferenceValues.shared.contribute(context: context, key: TabBarPreferenceKey.self, value: ToolbarBarPreferences(scrollableState: scrollState))
             }
-            IgnoresSafeAreaLayout(expandInto: [], checkEdges: [.bottom], modifier: modifier, logTag: "ScrollView") { _, safeAreaEdges in
+            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectBars.union(Edge.Set.bottom), modifier: modifier, logTag: "ScrollView") { safeAreaExpansion, _ in
+                contributeScrollEdgeEffectBars(context: context, topBarPx: safeAreaExpansion.top, bottomBarPx: safeAreaExpansion.bottom)
                 var containerModifier: Modifier = Modifier
                 if wantsVerticalScroll {
                     containerModifier = containerModifier.fillMaxHeight()
@@ -117,12 +121,20 @@ public struct ScrollView : View, Renderable {
                 Box(modifier: containerModifier) {
                     // Apply content margins as padding to the scrolling content only when this ScrollView is managing scroll
                     // (when a lazy container is the child, it manages its own scroll and will apply margins itself)
-                    let finalScrollModifier: Modifier
+                    var finalScrollModifier: Modifier
                     if (wantsVerticalScroll || wantsHorizontalScroll), let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
                         finalScrollModifier = scrollModifier.padding(contentMargins)
                     } else {
                         finalScrollModifier = scrollModifier
                     }
+                    // Keep the content clear of any bars we extend beneath, and draw the edge effects in their regions
+                    let density = LocalDensity.current
+                    let topBarPadding = with(density) { safeAreaExpansion.top.toDp() }
+                    let bottomBarPadding = with(density) { safeAreaExpansion.bottom.toDp() }
+                    if safeAreaExpansion.top > 0 || safeAreaExpansion.bottom > 0 {
+                        finalScrollModifier = finalScrollModifier.padding(top: topBarPadding, bottom: bottomBarPadding)
+                    }
+                    finalScrollModifier = Modifier.scrollEdgeEffects(scrollEdgeEffects, state: scrollState, topBarPx: safeAreaExpansion.top, bottomBarPx: safeAreaExpansion.bottom, washColor: Color.background.colorImpl()).then(finalScrollModifier)
 
                     Column(modifier: finalScrollModifier) {
                         if wantsVerticalScroll {
@@ -134,6 +146,10 @@ public struct ScrollView : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_scrollViewAxes(axes)
+                            // The edge effects belong to this ScrollView, not to scroll containers inside it
+                            if wantsVerticalScroll || wantsHorizontalScroll {
+                                $0.set_scrollEdgeEffects(nil)
+                            }
                             return ComposeResult.ok
                         } in: {
                             PreferenceValues.shared.collectPreferences([builtinScrollAxisSetCollector]) {
@@ -142,7 +158,7 @@ public struct ScrollView : View, Renderable {
                         }
                     }
                     if let refreshState {
-                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
+                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: topBarPadding))
                     }
                 }
             }
@@ -455,7 +471,22 @@ extension View {
         return self
     }
 
+    /// Hides the scroll edge effects on `edges` of the scroll containers in this view.
+    ///
     /// Content still scrolls beneath the bars at hidden edges, but shows there unchanged.
+    public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> any View {
+        #if SKIP
+        return updatingScrollEdgeEffects(of: self) { $0.settingHidden(hidden, for: edges) }
+        #else
+        return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func scrollEdgeEffectHidden(_ hidden: Bool, bridgedEdges: Int) -> any View {
+        return scrollEdgeEffectHidden(hidden, for: Edge.Set(rawValue: bridgedEdges))
+    }
+
     // Note: Android Compose does not display scroll indicators by default with verticalScroll/horizontalScroll,
     // so this modifier is effectively a no-op on Android. The value is stored in the environment for API completeness.
     public func scrollIndicators(_ visibility: ScrollIndicatorVisibility, axes: Axis.Set = [.vertical, .horizontal]) -> any View {
