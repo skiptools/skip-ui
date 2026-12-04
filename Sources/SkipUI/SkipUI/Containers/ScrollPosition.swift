@@ -187,10 +187,13 @@ extension View {
 }
 
 #if SKIP
-/// A scroll container that `ScrollViewReader` and the scroll position APIs drive and observe.
+/// A scroll container that `ScrollViewReader`, the scroll position APIs and scroll geometry drive and observe.
 protocol ScrollDriver {
     /// The source of the drags that tell the user's scrolling from the app's.
     var interactionSource: InteractionSource { get }
+
+    /// The geometry in points. Reading it in a snapshot observes scrolling.
+    var geometry: ScrollGeometry { get }
 
     /// The ID of the first view whose middle is past `anchor` in the visible region.
     func id(at anchor: UnitPoint) -> AnyHashable?
@@ -205,6 +208,7 @@ extension EnvironmentValues {
     func clearScrollContainerValues() {
         set_scrollPosition(nil)
         set_registerScrollTarget(nil)
+        set_onScrollGeometryChange(nil)
     }
 }
 
@@ -233,10 +237,11 @@ private func alignedOffset(start: Float, length: Float, viewport: Float, current
     return max(current, start + length - viewport)
 }
 
-/// Connects a scroll container to `ScrollViewReader` and to the scroll `position` set on it, if any.
+/// Connects a scroll container to `ScrollViewReader`, to the scroll `position` set on it, and to the action that
+/// `onScrollGeometryChange` sets on it, if any.
 ///
-/// Containers read `position` before clearing the scroll container values for their content.
-@Composable func ScrollDriverEffects(_ driver: ScrollDriver, position: Binding<ScrollPosition>?, context: ComposeContext) {
+/// Containers read `position` and `onGeometryChange` before clearing the scroll container values for their content.
+@Composable func ScrollDriverEffects(_ driver: ScrollDriver, position: Binding<ScrollPosition>?, onGeometryChange: ((ScrollGeometry) -> Void)?, context: ComposeContext) {
     let coroutineScope = rememberCoroutineScope()
     PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: ScrollToIDAction(key: driver) { id, anchor in
         let isAnimated = Animation.isInWithAnimation
@@ -244,6 +249,20 @@ private func alignedOffset(start: Float, length: Float, viewport: Float, current
             driver.scrollToLaidOut(ScrollPosition(id: id, anchor: anchor), animated: isAnimated)
         }
     })
+
+    if let onGeometryChange {
+        // Observe the geometry in an effect, so scrolling never recomposes the container
+        let action = rememberUpdatedState(onGeometryChange)
+        LaunchedEffect(driver) {
+            snapshotFlow { driver.geometry }.collect { geometry in
+                // As on iOS, the first geometry is the laid out one
+                guard geometry.containerSize.width > 0.0 && geometry.containerSize.height > 0.0 else {
+                    return
+                }
+                action.value(geometry)
+            }
+        }
+    }
 
     guard let position else {
         return
@@ -321,6 +340,8 @@ final class ScrollViewDriver: ScrollDriver {
     /// The content's padding at its start and end, in pixels, such as for `safeAreaInset`, which aligning a view and
     /// finding the view at an anchor leave clear.
     var insets: (start: Float, end: Float) = (start: Float(0.0), end: Float(0.0))
+    /// The content's size, including its padding.
+    let contentSize = mutableStateOf(IntSize.Zero)
 
     init(state: ScrollState, isVertical: Bool, density: Float) {
         self.state = state
@@ -330,6 +351,25 @@ final class ScrollViewDriver: ScrollDriver {
 
     var interactionSource: InteractionSource {
         return state.interactionSource
+    }
+
+    var geometry: ScrollGeometry {
+        // As on iOS, the content's padding is reported as insets: the offset is -insets at the start, and the content
+        // and container sizes leave the insets out
+        let start = Double(insets.start) / Double(density)
+        let end = Double(insets.end) / Double(density)
+        let offset = Double(state.value) / Double(density) - start
+        var size = points(contentSize.value)
+        var container = points(viewportSize.value)
+        if isVertical {
+            size.height = max(0.0, size.height - start - end)
+            container.height = max(0.0, container.height - start - end)
+        } else {
+            size.width = max(0.0, size.width - start - end)
+            container.width = max(0.0, container.width - start - end)
+        }
+        let contentInsets = isVertical ? EdgeInsets(top: start, leading: 0.0, bottom: end, trailing: 0.0) : EdgeInsets(top: 0.0, leading: start, bottom: 0.0, trailing: end)
+        return ScrollGeometry(contentOffset: isVertical ? CGPoint(x: 0.0, y: offset) : CGPoint(x: offset, y: 0.0), contentSize: size, contentInsets: contentInsets, containerSize: container)
     }
 
     func id(at anchor: UnitPoint) -> AnyHashable? {
@@ -394,27 +434,155 @@ final class ScrollViewDriver: ScrollDriver {
     private func length(_ size: IntSize) -> Int {
         return isVertical ? size.height : size.width
     }
+
+    private func points(_ size: IntSize) -> CGSize {
+        return CGSize(width: Double(size.width) / Double(density), height: Double(size.height) / Double(density))
+    }
 }
 
 /// A lazy list or grid, whose items are identified by their `ForEach` IDs.
+///
+/// Compose measures only the visible items. A list remembers the size of each item it has measured, and assumes the
+/// others share the visible items' average size, as a grid assumes for all its items.
 final class LazyScrollDriver: ScrollDriver {
     let list: LazyListState?
     let grid: LazyGridState?
     let items: MutableState<LazyItemCollector>
     let density: Float
-
-    init(list: LazyListState? = nil, grid: LazyGridState? = nil, items: MutableState<LazyItemCollector>, density: Float) {
     /// The space at the top and bottom of the content that bars cover, in points, which aligning a view leaves clear.
     /// It is part of the content, as a list's header and footer items are.
     let contentInsets = mutableStateOf(EdgeInsets())
+    /// Whether geometry reports the container's content padding, such as for `safeAreaInset`, as its insets. A list
+    /// reports `contentInsets` instead.
+    let reportsPaddingAsInsets: Bool
+    /// Sparse Fenwick trees of measured list item sizes and measured item counts, keyed by one-based index. They let
+    /// geometry use the visible stride for unmeasured items and exact corrections for measured ones.
+    private var measuredSizeTree: kotlin.collections.MutableMap<Int, Double> = mutableMapOf()
+    private var measuredCountTree: kotlin.collections.MutableMap<Int, Int> = mutableMapOf()
+    private var measuredSizes: kotlin.collections.MutableMap<Int, Int> = mutableMapOf()
+    private var measuredItemsCount = 0
+    private var measuredItemsRevision = -1
+
+    init(list: LazyListState? = nil, grid: LazyGridState? = nil, items: MutableState<LazyItemCollector>, density: Float, reportsPaddingAsInsets: Bool = true) {
         self.list = list
         self.grid = grid
         self.items = items
         self.density = density
+        self.reportsPaddingAsInsets = reportsPaddingAsInsets
     }
 
     var interactionSource: InteractionSource {
         return list?.interactionSource ?? grid!.interactionSource
+    }
+
+    var geometry: ScrollGeometry {
+        let visible = visibleItems
+        let stride = stride(of: visible)
+        let spacing = list?.layoutInfo.mainAxisItemSpacing ?? grid!.layoutInfo.mainAxisItemSpacing
+        let total = list?.layoutInfo.totalItemsCount ?? grid!.layoutInfo.totalItemsCount
+        let firstIndex = list?.firstVisibleItemIndex ?? grid!.firstVisibleItemIndex
+        let firstOffset = list?.firstVisibleItemScrollOffset ?? grid!.firstVisibleItemScrollOffset
+        let viewport = list?.layoutInfo.viewportSize ?? grid!.layoutInfo.viewportSize
+        let scale = Double(density)
+        let extent: (offset: Double, length: Double)
+        if list != nil {
+            extent = measuredExtent(visible: visible, total: total, firstIndex: firstIndex, firstOffset: firstOffset, stride: stride)
+        } else {
+            extent = (offset: Double(firstIndex) * stride + Double(firstOffset), length: Double(total) * stride)
+        }
+        // As on iOS, the offset is -insets at the start, and the content size leaves out the insets
+        let insets: EdgeInsets
+        var length = max(0.0, extent.length - Double(spacing)) / scale
+        var container = CGSize(width: Double(viewport.width) / scale, height: Double(viewport.height) / scale)
+        if reportsPaddingAsInsets {
+            // The padding is outside the items, and the container leaves it out
+            let start = Double(list?.layoutInfo.beforeContentPadding ?? grid!.layoutInfo.beforeContentPadding) / scale
+            let end = Double(list?.layoutInfo.afterContentPadding ?? grid!.layoutInfo.afterContentPadding) / scale
+            insets = isVertical ? EdgeInsets(top: start, leading: 0.0, bottom: end, trailing: 0.0) : EdgeInsets(top: 0.0, leading: start, bottom: 0.0, trailing: end)
+            if isVertical {
+                container.height = max(0.0, container.height - start - end)
+            } else {
+                container.width = max(0.0, container.width - start - end)
+            }
+        } else {
+            // A list's header and footer items hold its insets
+            insets = contentInsets.value
+            length = max(0.0, length - (isVertical ? insets.top + insets.bottom : insets.leading + insets.trailing))
+        }
+        let offset = extent.offset / scale - (isVertical ? insets.top : insets.leading)
+        return ScrollGeometry(contentOffset: isVertical ? CGPoint(x: 0.0, y: offset) : CGPoint(x: offset, y: 0.0), contentSize: isVertical ? CGSize(width: container.width, height: length) : CGSize(width: length, height: container.height), contentInsets: insets, containerSize: container)
+    }
+
+    /// The estimated offset and length of a list's content in pixels, corrected by measured item sizes.
+    private func measuredExtent(visible: kotlin.collections.List<(index: Int, start: Int, end: Int)>, total: Int, firstIndex: Int, firstOffset: Int, stride: Double) -> (offset: Double, length: Double) {
+        // Indexes change meaning when the collected items are rebuilt, even when their count stays the same
+        let itemsRevision = items.value.revision
+        if total != measuredItemsCount || itemsRevision != measuredItemsRevision {
+            measuredSizeTree.clear()
+            measuredCountTree.clear()
+            measuredSizes.clear()
+            measuredItemsCount = total
+            measuredItemsRevision = itemsRevision
+        }
+        let spacing = list!.layoutInfo.mainAxisItemSpacing
+        for item in visible {
+            let size = item.end - item.start + spacing
+            let previousSize = measuredSizes[item.index]
+            if previousSize == nil || previousSize! != size {
+                addMeasuredSize(index: item.index, delta: Double(size - (previousSize ?? 0)), count: total)
+                if previousSize == nil {
+                    addMeasuredCount(index: item.index, count: total)
+                }
+                measuredSizes[item.index] = size
+            }
+        }
+        let measuredBefore = measuredSizePrefix(endIndex: firstIndex)
+        let measuredCountBefore = measuredCountPrefix(endIndex: firstIndex)
+        let measuredTotal = measuredSizePrefix(endIndex: total)
+        let measuredCountTotal = measuredCountPrefix(endIndex: total)
+        let offset = Double(firstOffset) + Double(firstIndex) * stride + measuredBefore - Double(measuredCountBefore) * stride
+        let length = Double(total) * stride + measuredTotal - Double(measuredCountTotal) * stride
+        return (offset: offset, length: length)
+    }
+
+    /// Adds `delta` at `index` in the sparse Fenwick tree of measured sizes, in O(log n).
+    private func addMeasuredSize(index: Int, delta: Double, count: Int) {
+        var position = index + 1
+        while position <= count {
+            measuredSizeTree[position] = (measuredSizeTree[position] ?? 0.0) + delta
+            position += position & -position
+        }
+    }
+
+    /// Counts `index` as measured in the sparse Fenwick tree of measured counts, in O(log n).
+    private func addMeasuredCount(index: Int, count: Int) {
+        var position = index + 1
+        while position <= count {
+            measuredCountTree[position] = (measuredCountTree[position] ?? 0) + 1
+            position += position & -position
+        }
+    }
+
+    /// The sum of the measured sizes before `endIndex`, in O(log n).
+    private func measuredSizePrefix(endIndex: Int) -> Double {
+        var position = endIndex
+        var sum = 0.0
+        while position > 0 {
+            sum += measuredSizeTree[position] ?? 0.0
+            position -= position & -position
+        }
+        return sum
+    }
+
+    /// The number of measured items before `endIndex`, in O(log n).
+    private func measuredCountPrefix(endIndex: Int) -> Int {
+        var position = endIndex
+        var sum = 0
+        while position > 0 {
+            sum += measuredCountTree[position] ?? 0
+            position -= position & -position
+        }
+        return sum
     }
 
     func id(at anchor: UnitPoint) -> AnyHashable? {

@@ -172,8 +172,9 @@ public final class List : View, Renderable {
         let backgroundVisibility = EnvironmentValues.shared._scrollContentBackground ?? Visibility.visible
         let styling = ListStyling(style: style, backgroundVisibility: backgroundVisibility, cornerRadius: EnvironmentValues.shared._listSectionCornerRadius)
         let itemContext = context.content()
-        // The list acts on the scroll position, so scroll views in its rows must not
+        // The list acts on the scroll position and reports its geometry, so scroll views in its rows must not
         let scrollPosition = EnvironmentValues.shared._scrollPosition
+        let onScrollGeometryChange = EnvironmentValues.shared._onScrollGeometryChange
 
         // When we layout, extend into safe areas that are due to system bars or that content scrolls beneath, such as
         // safeAreaInset views, but not into any app chrome
@@ -224,7 +225,7 @@ public final class List : View, Renderable {
                         }
                         return ComposeResult.ok
                     } in: {
-                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges), scrollPosition: scrollPosition)
+                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange)
                     }
                     if let refreshState {
                         PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
@@ -234,7 +235,7 @@ public final class List : View, Renderable {
         }
     }
 
-    @Composable private func RenderList(context: ComposeContext, styling: ListStyling, arguments: ListArguments, scrollPosition: Binding<ScrollPosition>?) {
+    @Composable private func RenderList(context: ComposeContext, styling: ListStyling, arguments: ListArguments, scrollPosition: Binding<ScrollPosition>?, onScrollGeometryChange: ((ScrollGeometry) -> Void)?) {
         let renderables: kotlin.collections.List<Renderable>
         if let forEach {
             renderables = forEach.EvaluateLazyItems(level: 0, context: context)
@@ -281,14 +282,14 @@ public final class List : View, Renderable {
             }
         })
         let density = LocalDensity.current.density
-        let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density) }
+        let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density, reportsPaddingAsInsets: false) }
         // The header and footer reserve the space beneath any bars: views scrolled to align within it, and geometry
         // reports it as the content insets
         let insets = EdgeInsets(top: Double(arguments.headerSafeAreaHeight.value), leading: 0.0, bottom: Double(arguments.footerSafeAreaHeight.value), trailing: 0.0)
         SideEffect {
             driver.contentInsets.value = insets
         }
-        ScrollDriverEffects(driver, position: scrollPosition, context: context)
+        ScrollDriverEffects(driver, position: scrollPosition, onGeometryChange: onScrollGeometryChange, context: context)
         let isSystemBackground = styling.style != .plain && styling.style != .inset && styling.backgroundVisibility != Visibility.hidden
         // We contribute top bar preferences even without knowing we're safe area-adjacent for multiple reasons:
         // - When there is a search bar we may not be adjacent to the top safe area, but we should act like it
