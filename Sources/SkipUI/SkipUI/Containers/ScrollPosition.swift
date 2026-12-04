@@ -402,10 +402,11 @@ final class LazyScrollDriver: ScrollDriver {
     let grid: LazyGridState?
     let items: MutableState<LazyItemCollector>
     let density: Float
-    /// The space at the start and end of the content that bars cover, in pixels, which aligning a view leaves clear.
-    var insets: (start: Float, end: Float) = (start: Float(0.0), end: Float(0.0))
 
     init(list: LazyListState? = nil, grid: LazyGridState? = nil, items: MutableState<LazyItemCollector>, density: Float) {
+    /// The space at the top and bottom of the content that bars cover, in points, which aligning a view leaves clear.
+    /// It is part of the content, as a list's header and footer items are.
+    let contentInsets = mutableStateOf(EdgeInsets())
         self.list = list
         self.grid = grid
         self.items = items
@@ -446,7 +447,10 @@ final class LazyScrollDriver: ScrollDriver {
                 if let list {
                     padding = Float(list.layoutInfo.beforeContentPadding + list.layoutInfo.afterContentPadding)
                 }
-                let delta = alignedOffset(start: Float(item.start) - insets.start, length: Float(item.end - item.start), viewport: Float(viewport) - padding - insets.start - insets.end, current: Float(0.0), anchor: anchor)
+                let insets = contentInsets.value
+                let insetStart = Float(isVertical ? insets.top : insets.leading) * density
+                let insetEnd = Float(isVertical ? insets.bottom : insets.trailing) * density
+                let delta = alignedOffset(start: Float(item.start) - insetStart, length: Float(item.end - item.start), viewport: Float(viewport) - padding - insetStart - insetEnd, current: Float(0.0), anchor: anchor)
                 let state: ScrollableState = list ?? grid!
                 if animated {
                     state.animateScrollBy(delta)

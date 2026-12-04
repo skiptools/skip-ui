@@ -282,10 +282,11 @@ public final class List : View, Renderable {
         })
         let density = LocalDensity.current.density
         let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density) }
-        // Views scrolled to align below the header and above the footer, which reserve the space beneath any bars
-        let insets = (start: arguments.headerSafeAreaHeight.value * density, end: arguments.footerSafeAreaHeight.value * density)
+        // The header and footer reserve the space beneath any bars: views scrolled to align within it, and geometry
+        // reports it as the content insets
+        let insets = EdgeInsets(top: Double(arguments.headerSafeAreaHeight.value), leading: 0.0, bottom: Double(arguments.footerSafeAreaHeight.value), trailing: 0.0)
         SideEffect {
-            driver.insets = insets
+            driver.contentInsets.value = insets
         }
         ScrollDriverEffects(driver, position: scrollPosition, context: context)
         let isSystemBackground = styling.style != .plain && styling.style != .inset && styling.backgroundVisibility != Visibility.hidden
