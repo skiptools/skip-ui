@@ -85,9 +85,9 @@ public struct ScrollView : View, Renderable {
             effectiveScrollAxes.insert(Axis.Set.horizontal)
         }
         if scrollsContent {
-            // Integrate with ScrollViewReader and the scroll position
-            scrollModifier = scrollModifier.onPlaced { driver.content = $0 }
-            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
+            // Integrate with ScrollViewReader, the scroll position and scroll geometry
+            scrollModifier = scrollModifier.onPlaced { driver.content = $0 }.onSizeChanged { driver.contentSize.value = $0 }
+            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, context: context)
         }
 
         let contentContext = context.content()
