@@ -399,7 +399,8 @@ final class SkipUITests: SkipUITestCase {
     // .onLongPressGesture must still fire on a Text whose body contains a
     // markdown link. Before the fix, the link-tap pointerInput in Text
     // consumed the down event so the parent gesture's long-press timer
-    // never started.
+    // never started. The whole label is a link, so the long press lands on
+    // the link itself, and it must not also open the link.
     func testLongPressOnTextWithMarkdownLink() throws {
         try testUI(view: {
             LongPressLinkTestView().accessibilityIdentifier("test-view")
@@ -409,17 +410,44 @@ final class SkipUITests: SkipUITestCase {
             rule.onNodeWithTag("text").performTouchInput { longClick() }
             #endif
             try check(rule, id: "status", hasText: "yes")
+            try check(rule, id: "opened", hasText: "no")
+            try check(rule, id: "tapped", hasText: "no")
+        })
+    }
+    // A tap on a link opens it and also fires the parent's .onTapGesture
+    func testTapOnMarkdownLinkOpensURL() throws {
+        try testUI(view: {
+            LongPressLinkTestView().accessibilityIdentifier("test-view")
+        }, eval: { rule in
+            try check(rule, id: "opened", hasText: "no")
+            #if SKIP
+            rule.onNodeWithTag("text").performTouchInput { click() }
+            #endif
+            try check(rule, id: "opened", hasText: "yes")
+            try check(rule, id: "tapped", hasText: "yes")
+            try check(rule, id: "status", hasText: "no")
         })
     }
     struct LongPressLinkTestView: View {
         @State var pressed = false
+        @State var opened = false
+        @State var tapped = false
         var body: some View {
             VStack {
-                Text("Long press [me](https://skip.tools)")
+                Text("[Long press me](example://long-press)")
+                    .environment(\.openURL, OpenURLAction { _ in
+                        opened = true
+                        return OpenURLAction.Result.handled
+                    })
                     .accessibilityIdentifier("text")
                     .onLongPressGesture { pressed = true }
+                    .onTapGesture { tapped = true }
                 Text(pressed ? "yes" : "no")
                     .accessibilityIdentifier("status")
+                Text(opened ? "yes" : "no")
+                    .accessibilityIdentifier("opened")
+                Text(tapped ? "yes" : "no")
+                    .accessibilityIdentifier("tapped")
             }
         }
     }
