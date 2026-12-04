@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
 import androidx.compose.foundation.gestures.ScrollableState
@@ -250,6 +249,7 @@ public struct ToolbarItemPlacement: RawRepresentable, Equatable {
     public static let subtitle = ToolbarItemPlacement(rawValue: 17) // For bridging
     @available(*, unavailable)
     public static let largeSubtitle = ToolbarItemPlacement(rawValue: 18) // For bridging
+    public static let topBarPinnedTrailing = ToolbarItemPlacement(rawValue: 19) // For bridging
 }
 
 public enum ToolbarPlacement: Int, Equatable {
@@ -631,6 +631,7 @@ struct ToolbarItems {
         var titleMenu: ToolbarTitleMenu? = nil
         let leading: kotlin.collections.MutableList<Renderable> = mutableListOf()
         let trailing: kotlin.collections.MutableList<Renderable> = mutableListOf()
+        let pinnedTrailing: kotlin.collections.MutableList<Renderable> = mutableListOf()
         var principal: Renderable? = nil
         let bottom: kotlin.collections.MutableList<Renderable> = mutableListOf()
         for view in content {
@@ -647,12 +648,15 @@ struct ToolbarItems {
                         leading.add(renderable)
                     case .bottomBar:
                         bottom.add(renderable)
+                    case .topBarPinnedTrailing:
+                        pinnedTrailing.add(renderable)
                     default:
                         trailing.add(renderable)
                     }
                 }
             }
         }
+        trailing.addAll(pinnedTrailing)
         if let principal {
             leading.add(principal)
         }
