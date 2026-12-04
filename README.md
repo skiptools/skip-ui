@@ -1952,6 +1952,19 @@ Support levels:
       <td><code>.onReceive</code></td>
     </tr>
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.onScrollGeometryChange</code></summary>
+              <ul>
+                <li>Works with <code>ScrollView</code>, <code>List</code>, <code>LazyHStack</code>, <code>LazyVStack</code>, <code>LazyHGrid</code>, and <code>LazyVGrid</code></li>
+                <li>In <code>List</code> and lazy containers, the content offset and size estimate the size of items that haven't been laid out from the measured ones</li>
+                <li>A <code>List</code> reports the space its header and footer reserve beneath bars as <code>contentInsets</code>; other scroll views report no insets</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
       <td>✅</td>
       <td><code>.onSubmit</code></td>
     </tr>
