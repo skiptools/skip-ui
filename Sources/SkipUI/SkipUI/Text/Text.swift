@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -19,8 +20,12 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -679,6 +684,21 @@ struct _Text: View, Renderable, Equatable {
         if let updateOptions = EnvironmentValues.shared._material3Text {
             options = updateOptions(options)
         }
+        // Same condition as the annotated `material3.Text` branch below, so this only applies when the annotated text is rendered
+        if let annotatedText = options.annotatedText, options.onTextLayout != nil, !annotatedText.getUrlAnnotations(start: 0, end: annotatedText.length).isEmpty() {
+            // Accessibility services like TalkBack don't activate links with touches. They activate the
+            // spans Compose builds from the semantics text, and a `UrlAnnotation` becomes a `URLSpan`
+            // that opens the URL itself, bypassing `openURL`. So override the semantics text with links
+            // that call `openURL`. The rendered text keeps its `UrlAnnotation`s, because rendering
+            // `LinkAnnotation`s would add a click handler per link that consumes parent gestures.
+            // See https://github.com/skiptools/skip-ui/issues/435.
+            let openURLState = rememberUpdatedState(EnvironmentValues.shared.openURL)
+            let isEnabled = EnvironmentValues.shared.isEnabled
+            let accessibilityText = remember(annotatedText, isEnabled) {
+                accessibilityLinkText(annotatedText, openURLState: openURLState, isEnabled: isEnabled)
+            }
+            options = options.copy(modifier: options.modifier.semantics { text = accessibilityText })
+        }
         if let annotatedText = options.annotatedText, let onTextLayout = options.onTextLayout {
             androidx.compose.material3.Text(text: annotatedText, modifier: options.modifier, color: options.color, autoSize: options.autoSize, fontSize: options.fontSize, fontStyle: options.fontStyle, fontWeight: options.fontWeight, fontFamily: options.fontFamily, letterSpacing: options.letterSpacing, textDecoration: options.textDecoration, textAlign: options.textAlign, lineHeight: options.lineHeight, overflow: options.overflow, softWrap: options.softWrap, maxLines: options.maxLines, minLines: options.minLines, onTextLayout: onTextLayout, style: options.style)
         } else {
@@ -807,6 +827,27 @@ struct _Text: View, Renderable, Equatable {
     }
     #endif
 }
+
+#if SKIP
+/// Copy `text` for accessibility semantics, replacing each `UrlAnnotation` with a link that calls `openURL`, or removing it when disabled.
+// SKIP INSERT: @OptIn(ExperimentalTextApi::class)
+func accessibilityLinkText(_ text: AnnotatedString, openURLState: State<OpenURLAction>, isEnabled: Bool) -> AnnotatedString {
+    let listener = LinkInteractionListener { link in
+        if let urlLink = link as? LinkAnnotation.Url, let url = URL(string: urlLink.url) {
+            openURLState.value.invoke(url)
+        }
+    }
+    return text.flatMapAnnotations { range in
+        guard let urlAnnotation = range.item as? UrlAnnotation else {
+            return listOf(range)
+        }
+        guard isEnabled else {
+            return listOf()
+        }
+        return listOf(AnnotatedString.Range(LinkAnnotation.Url(url: urlAnnotation.url, styles: nil, linkInteractionListener: listener), range.start, range.end))
+    }
+}
+#endif
 
 /// One styled segment of a concatenated `Text` (`Text + Text`): the base content plus the per-segment
 /// styling captured from the styling modifiers. Mirrors SkipSwiftUI's `TextRun`. A concatenation is
