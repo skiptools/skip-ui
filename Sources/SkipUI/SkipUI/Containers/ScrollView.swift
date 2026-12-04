@@ -26,6 +26,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.launch
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
@@ -232,7 +233,16 @@ public struct ScrollViewReader : View, Renderable {
     @Composable override func Render(context: ComposeContext) {
         let scrollToID = rememberSaveableState(stateSaver: context.stateSaver) { Preference<ScrollToIDAction>(key: ScrollToIDPreferenceKey.self) }
         let scrollToIDCollector = PreferenceCollector<ScrollToIDAction>(key: ScrollToIDPreferenceKey.self, state: scrollToID)
-        let scrollProxy = ScrollViewProxy(scrollToID: scrollToID.value.reduced.action)
+        // Skip Fuse can retain the proxy through JNI after this reader leaves composition.
+        // Resolve the current action without holding the lazy layout alive.
+        let scrollProxy = remember(scrollToID) {
+            let scrollToIDReference = WeakReference(scrollToID)
+            return ScrollViewProxy(scrollToID: { id, anchor in
+                if let state = scrollToIDReference.get() {
+                    state.value.reduced.action(id, anchor)
+                }
+            })
+        }
         PreferenceValues.shared.collectPreferences([scrollToIDCollector]) {
             content(scrollProxy).Compose(context)
         }
