@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if SKIP
 import android.util.Log
 import androidx.compose.foundation.layout.Box
@@ -158,14 +157,28 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
 ///     the given closure as a pixel rect.
 /// - Parameter checkEdges: Which edges to check to see if we're against a safe area. Any matching edges will be
 ///     passed to the given closure.
+/// - Parameter scrollInto: Which edges to expand into, if adjacent, as far as content may scroll beneath them (see
+///     `SafeArea.scrollableBoundsPx`). Edges in `expandInto` expand fully instead.
 /// - Parameter bottomAdjacencyTolerancePx: Distance from the bottom safe boundary still considered adjacent.
 /// - Parameter logTag: When non-empty, emits Android ``Log`` lines with tag `SkipUI.ISAL.<logTag>` (e.g. filter logcat `SkipUI.ISAL.List`).
-@Composable func IgnoresSafeAreaLayout(expandInto: Edge.Set, checkEdges: Edge.Set = [], modifier: Modifier = Modifier, bottomAdjacencyTolerancePx: Float = Float(0.1), logTag: String = "", target: @Composable (IntRect, Edge.Set) -> Void) {
+@Composable func IgnoresSafeAreaLayout(expandInto: Edge.Set, checkEdges: Edge.Set = [], scrollInto: Edge.Set = [], modifier: Modifier = Modifier, bottomAdjacencyTolerancePx: Float = Float(0.1), logTag: String = "", target: @Composable (IntRect, Edge.Set) -> Void) {
     guard let safeArea = EnvironmentValues.shared._safeArea else {
         if !logTag.isEmpty {
             Log.d("SkipUI.ISAL.\(logTag)", "no SafeArea in environment; skipping expansion")
         }
-        target(IntRect.Zero, [])
+        Layout(modifier: modifier, content: {
+            target(IntRect.Zero, [])
+        }) { measurables, constraints in
+            guard !measurables.isEmpty() else {
+                return layout(width: 0, height: 0) {}
+            }
+            let targetPlaceables = measurables.map { $0.measure(constraints) }
+            layout(width: targetPlaceables[0].width, height: targetPlaceables[0].height) {
+                for targetPlaceable in targetPlaceables {
+                    targetPlaceable.placeRelative(x = 0, y = 0)
+                }
+            }
+        }
         return
     }
 
@@ -185,32 +198,27 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     // state to our output to ensure we aren't re-calling the target block when output hasn't changed
     let edgesState = remember { mutableStateOf(checkEdges) }
     let edges = edgesState.value
-    var expansionTop = 0
-    if expandInto.contains(Edge.Set.top) && edges.contains(Edge.Set.top) {
-        expansionTop = Int(safeArea.safeBoundsPx.top - safeArea.presentationBoundsPx.top)
-    }
-    var expansionBottom = 0
-    if expandInto.contains(Edge.Set.bottom) && edges.contains(Edge.Set.bottom) {
-        expansionBottom = Int(safeArea.presentationBoundsPx.bottom - safeArea.safeBoundsPx.bottom)
-    }
-    var expansionLeft = 0
-    var expansionRight = 0
     let isRTL = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    if isRTL {
-        if expandInto.contains(Edge.Set.leading) && edges.contains(Edge.Set.leading) {
-            expansionRight = Int(safeArea.presentationBoundsPx.right - safeArea.safeBoundsPx.right)
+    let presentation = safeArea.presentationBoundsPx
+    let safe = safeArea.safeBoundsPx
+    let scrollable = safeArea.scrollableBoundsPx
+    // The distance to expand by on an edge: fully if we ignore its safe area, or as far as content may scroll beneath it
+    let expansion: (Edge.Set, Float, Float, Float) -> Int = { edge, safeDistance, presentationDistance, scrollableDistance in
+        guard edges.contains(edge) else {
+            return 0
         }
-        if expandInto.contains(Edge.Set.trailing) && edges.contains(Edge.Set.trailing) {
-            expansionLeft = Int(safeArea.safeBoundsPx.left - safeArea.presentationBoundsPx.left)
-        }
-    } else {
-        if expandInto.contains(Edge.Set.leading) && edges.contains(Edge.Set.leading) {
-            expansionLeft = Int(safeArea.safeBoundsPx.left - safeArea.presentationBoundsPx.left)
-        }
-        if expandInto.contains(Edge.Set.trailing) && edges.contains(Edge.Set.trailing) {
-            expansionRight = Int(safeArea.presentationBoundsPx.right - safeArea.safeBoundsPx.right)
+        if expandInto.contains(edge) {
+            return Int(safeDistance - presentationDistance)
+        } else if scrollInto.contains(edge) {
+            return max(0, Int(safeDistance - scrollableDistance))
+        } else {
+            return 0
         }
     }
+    let expansionTop = expansion(Edge.Set.top, safe.top, presentation.top, scrollable.top)
+    let expansionBottom = expansion(Edge.Set.bottom, -safe.bottom, -presentation.bottom, -scrollable.bottom)
+    let expansionLeft = expansion(isRTL ? Edge.Set.trailing : Edge.Set.leading, safe.left, presentation.left, scrollable.left)
+    let expansionRight = expansion(isRTL ? Edge.Set.leading : Edge.Set.trailing, -safe.right, -presentation.right, -scrollable.right)
 
     var (safeLeft, safeTop, safeRight, safeBottom) = safeArea.safeBoundsPx
     safeLeft -= expansionLeft
@@ -219,13 +227,15 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     safeBottom += expansionBottom
 
     let contentSafeBounds = Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight)
-    let contentSafeArea = SafeArea(presentation: safeArea.presentationBoundsPx, safe: contentSafeBounds, absoluteSystemBars: safeArea.absoluteSystemBarEdges)
+    // Content may no longer scroll beneath any part of the safe area that we expanded into
+    let contentScrollableBounds = Rect(top: min(scrollable.top, safeTop), left: min(scrollable.left, safeLeft), bottom: max(scrollable.bottom, safeBottom), right: max(scrollable.right, safeRight))
+    let contentSafeArea = SafeArea(presentation: safeArea.presentationBoundsPx, safe: contentSafeBounds, absoluteSystemBars: safeArea.absoluteSystemBarEdges, scrollable: contentScrollableBounds)
     EnvironmentValues.shared.setValues {
         $0.set_safeArea(contentSafeArea)
         return ComposeResult.ok
     } in: {
         Layout(modifier: modifier.onGloballyPositionedInWindow {
-            let probeEdges = expandInto.union(checkEdges)
+            let probeEdges = expandInto.union(checkEdges).union(scrollInto)
             let newEdges = adjacentSafeAreaEdges(bounds: $0, safeArea: safeArea, isRTL: isRTL, checkEdges: probeEdges, bottomTolerancePx: effectiveBottomAdjacencyTolerancePx)
             if !logTag.isEmpty {
                 let previous = edgesState.value
@@ -248,13 +258,14 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
             // the min constraints
             let updatedConstraints = constraints.copy(maxWidth: constraint(constraints.maxWidth, adding: expansionLeft + expansionRight, atLeast: constraints.minWidth), maxHeight: constraint(constraints.maxHeight, adding: expansionTop + expansionBottom, atLeast: constraints.minHeight))
             let targetPlaceables = measurables.map { $0.measure(updatedConstraints) }
-            layout(width: targetPlaceables[0].width, height: targetPlaceables[0].height) {
-                // Layout will center extra space by default
-                let relativeTop = expansionTop - ((expansionTop + expansionBottom) / 2)
+            // Report our unexpanded size and draw the target beyond our bounds. Reporting the expanded size relies on the
+            // parent centering the excess, which stacks that lay out by measured size do not do
+            let width = min(max(targetPlaceables[0].width - expansionLeft - expansionRight, constraints.minWidth), constraints.maxWidth)
+            let height = min(max(targetPlaceables[0].height - expansionTop - expansionBottom, constraints.minHeight), constraints.maxHeight)
+            layout(width: width, height: height) {
                 let expansionLeading = isRTL ? expansionRight : expansionLeft
-                let relativeLeading = expansionLeading - ((expansionLeft + expansionRight) / 2)
                 for targetPlaceable in targetPlaceables {
-                    targetPlaceable.placeRelative(x = -relativeLeading, y = -relativeTop)
+                    targetPlaceable.placeRelative(x = -expansionLeading, y = -expansionTop)
                 }
             }
         }

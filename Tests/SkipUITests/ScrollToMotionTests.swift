@@ -3,18 +3,16 @@
 import XCTest
 @testable import SkipUI
 
-/// Issue #469: `scrollTo` animates only for a transaction that is active on that call.
-/// A withAnimation that has already exited leaves a marker and must not animate the scroll.
 final class ScrollToMotionTests: XCTestCase {
-    func testScrollToDoesNotInheritAFinishedWithAnimation() {
-        XCTAssertFalse(ScrollToMotion.shouldAnimate(activeAnimatedTransaction: false, recentWithAnimationMarker: true))
-    }
-
     func testScrollToAnimatesInsideWithAnimation() {
-        XCTAssertTrue(ScrollToMotion.shouldAnimate(activeAnimatedTransaction: true, recentWithAnimationMarker: false))
+        XCTAssertTrue(ScrollToMotion.shouldAnimate(hasAnimation: true, disablesAnimations: false))
     }
 
     func testScrollToStaysInstantWithNoTransaction() {
-        XCTAssertFalse(ScrollToMotion.shouldAnimate(activeAnimatedTransaction: false, recentWithAnimationMarker: false))
+        XCTAssertFalse(ScrollToMotion.shouldAnimate(hasAnimation: false, disablesAnimations: false))
+    }
+
+    func testScrollToStaysInstantWhenAnimationsAreDisabled() {
+        XCTAssertFalse(ScrollToMotion.shouldAnimate(hasAnimation: true, disablesAnimations: true))
     }
 }

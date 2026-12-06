@@ -1,9 +1,18 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
 #endif
@@ -34,66 +43,132 @@ struct SafeArea: Equatable, CustomStringConvertible {
     /// The edges whose safe area is solely due to system bars.
     let absoluteSystemBarEdges: Edge.Set
 
-    init(presentation: Rect, safe: Rect, absoluteSystemBars: Edge.Set = []) {
+    /// Bounds that scrolling content may scroll beneath, beyond the safe bounds, because the safe area on that edge is due to
+    /// `safeAreaInset` or `safeAreaPadding` rather than app chrome. Equal to the safe bounds where there is nothing to scroll beneath.
+    let scrollableBoundsPx: Rect
+
+    init(presentation: Rect, safe: Rect, absoluteSystemBars: Edge.Set = [], scrollable: Rect? = nil) {
         self.presentationBoundsPx = presentation
         self.safeBoundsPx = safe
         self.absoluteSystemBarEdges = absoluteSystemBars
+        self.scrollableBoundsPx = scrollable ?? safe
     }
 
-    /// Update the safe area.
+    /// Update the safe area for app chrome, such as a navigation or tab bar, that content does not scroll beneath.
     @Composable func insetting(_ edge: Edge, to value: Float) -> SafeArea {
         guard value > Float(0.0) else {
             return self
         }
         var systemBarEdges = absoluteSystemBarEdges
         var (safeLeft, safeTop, safeRight, safeBottom) = safeBoundsPx
+        var (scrollLeft, scrollTop, scrollRight, scrollBottom) = scrollableBoundsPx
         switch edge {
         case .top:
             safeTop = value
+            scrollTop = value
             systemBarEdges.remove(.top)
         case .bottom:
             safeBottom = value
+            scrollBottom = value
             systemBarEdges.remove(.bottom)
         case .leading:
             safeLeft = value
+            scrollLeft = value
             systemBarEdges.remove(.leading)
         case .trailing:
             safeRight = value
+            scrollRight = value
             systemBarEdges.remove(.trailing)
         }
-        return SafeArea(presentation: presentationBoundsPx, safe: Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight), absoluteSystemBars: systemBarEdges)
+        return SafeArea(presentation: presentationBoundsPx, safe: Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight), absoluteSystemBars: systemBarEdges, scrollable: Rect(top: scrollTop, left: scrollLeft, bottom: scrollBottom, right: scrollRight))
     }
-    
+
+    /// The safe area of content that `safeAreaInset` or `safeAreaPadding` insets by the given amounts within the given bounds.
+    ///
+    /// Scrolling content may scroll beneath the inset, and beyond it wherever it could already scroll or the inset covers system bars.
+    func insettingContent(bounds: Rect, top: Float, left: Float, bottom: Float, right: Float) -> SafeArea {
+        var systemBarEdges = absoluteSystemBarEdges
+        var (safeLeft, safeTop, safeRight, safeBottom) = safeBoundsPx
+        var (scrollLeft, scrollTop, scrollRight, scrollBottom) = scrollableBoundsPx
+        let tolerance = Float(0.1)
+        if top > Float(0.0) {
+            // When the bounds reach the safe edge, scrolling content can extend as far as it already could, or through system bars
+            scrollTop = bounds.top > safeTop + tolerance ? bounds.top : min(min(bounds.top, scrollTop), systemBarEdges.contains(.top) ? presentationBoundsPx.top : safeTop)
+            safeTop = max(safeTop, bounds.top) + top
+            systemBarEdges.remove(.top)
+        }
+        if bottom > Float(0.0) {
+            scrollBottom = bounds.bottom < safeBottom - tolerance ? bounds.bottom : max(max(bounds.bottom, scrollBottom), systemBarEdges.contains(.bottom) ? presentationBoundsPx.bottom : safeBottom)
+            safeBottom = min(safeBottom, bounds.bottom) - bottom
+            systemBarEdges.remove(.bottom)
+        }
+        // Horizontal edges are physical here; `absoluteSystemBarEdges` uses leading for left, as `insetting` does
+        if left > Float(0.0) {
+            scrollLeft = bounds.left > safeLeft + tolerance ? bounds.left : min(min(bounds.left, scrollLeft), systemBarEdges.contains(.leading) ? presentationBoundsPx.left : safeLeft)
+            safeLeft = max(safeLeft, bounds.left) + left
+            systemBarEdges.remove(.leading)
+        }
+        if right > Float(0.0) {
+            scrollRight = bounds.right < safeRight - tolerance ? bounds.right : max(max(bounds.right, scrollRight), systemBarEdges.contains(.trailing) ? presentationBoundsPx.right : safeRight)
+            safeRight = min(safeRight, bounds.right) - right
+            systemBarEdges.remove(.trailing)
+        }
+        return SafeArea(presentation: presentationBoundsPx, safe: Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight), absoluteSystemBars: systemBarEdges, scrollable: Rect(top: scrollTop, left: scrollLeft, bottom: scrollBottom, right: scrollRight))
+    }
+
     var description: String {
-        "SafeArea(presentationBoundsPx: \(presentationBoundsPx), safeBoundsPx: \(safeBoundsPx), absoluteSystemBarEdges: \(absoluteSystemBarEdges))"
+        "SafeArea(presentationBoundsPx: \(presentationBoundsPx), safeBoundsPx: \(safeBoundsPx), absoluteSystemBarEdges: \(absoluteSystemBarEdges), scrollableBoundsPx: \(scrollableBoundsPx))"
     }
 }
 #endif
 
 extension View {
-    @available(*, unavailable)
-    public func safeAreaInset(edge: VerticalEdge, alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> any View) -> some View {
+    public func safeAreaInset(edge: VerticalEdge, alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> any View) -> any View {
+        #if SKIP
+        return ModifiedContent(content: self, modifier: SafeAreaInsetModifier(edge: edge == .top ? Edge.top : Edge.bottom, alignment: Alignment(horizontal: alignment, vertical: .center), spacing: spacing, inset: ComposeBuilder.from(content)))
+        #else
         return self
+        #endif
     }
 
-    @available(*, unavailable)
-    public func safeAreaInset(edge: HorizontalEdge, alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> any View) -> some View {
+    public func safeAreaInset(edge: HorizontalEdge, alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> any View) -> any View {
+        #if SKIP
+        return ModifiedContent(content: self, modifier: SafeAreaInsetModifier(edge: edge == .leading ? Edge.leading : Edge.trailing, alignment: Alignment(horizontal: .center, vertical: alignment), spacing: spacing, inset: ComposeBuilder.from(content)))
+        #else
         return self
+        #endif
     }
 
-    @available(*, unavailable)
-    public func safeAreaPadding(_ insets: EdgeInsets) -> some View {
+    // SKIP @bridge
+    public func safeAreaInset(bridgedEdge: Int, horizontalAlignmentKey: String, verticalAlignmentKey: String, spacing: CGFloat?, bridgedContent: any View) -> any View {
+        #if SKIP
+        let alignment = Alignment(horizontal: HorizontalAlignment(key: horizontalAlignmentKey), vertical: VerticalAlignment(key: verticalAlignmentKey))
+        return ModifiedContent(content: self, modifier: SafeAreaInsetModifier(edge: Edge(rawValue: bridgedEdge) ?? Edge.bottom, alignment: alignment, spacing: spacing, inset: ComposeBuilder.from { bridgedContent }))
+        #else
         return self
+        #endif
     }
 
-    @available(*, unavailable)
-    public func safeAreaPadding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> some View {
+    public func safeAreaPadding(_ insets: EdgeInsets) -> any View {
+        #if SKIP
+        return ModifiedContent(content: self, modifier: SafeAreaPaddingModifier(insets: insets))
+        #else
         return self
+        #endif
     }
 
-    @available(*, unavailable)
-    public func safeAreaPadding(_ length: CGFloat) -> some View {
-        return self
+    public func safeAreaPadding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> any View {
+        let length = length ?? 16.0
+        return safeAreaPadding(EdgeInsets(top: edges.contains(.top) ? length : 0.0, leading: edges.contains(.leading) ? length : 0.0, bottom: edges.contains(.bottom) ? length : 0.0, trailing: edges.contains(.trailing) ? length : 0.0))
+    }
+
+    public func safeAreaPadding(_ length: CGFloat) -> any View {
+        return safeAreaPadding(.all, length)
+    }
+
+    // SKIP @bridge
+    public func safeAreaPadding(top: CGFloat, leading: CGFloat, bottom: CGFloat, trailing: CGFloat) -> any View {
+        return safeAreaPadding(EdgeInsets(top: top, leading: leading, bottom: bottom, trailing: trailing))
     }
 
     @available(*, unavailable)
@@ -106,5 +181,83 @@ extension View {
         return self
     }
 }
+
+#if SKIP
+/// Render content inset by the given amounts. The content is padded, and its safe area is inset so that `GeometryReader`,
+/// `ignoresSafeArea` and scrolling content, which scrolls beneath the insets, see them.
+@Composable private func RenderSafeAreaInset(_ renderable: Renderable, insets: EdgeInsets, context: ComposeContext, boundsPx: Rect?) {
+    let density = LocalDensity.current
+    let isRTL = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    let safeArea = EnvironmentValues.shared._safeArea
+    // Without a measurement yet, assume we fill the safe area; without a safe area, our bounds are the presentation
+    var contentSafeArea: SafeArea? = nil
+    if let bounds = boundsPx ?? safeArea?.safeBoundsPx {
+        let leftPx = with(density) { (isRTL ? insets.trailing : insets.leading).dp.toPx() }
+        let rightPx = with(density) { (isRTL ? insets.leading : insets.trailing).dp.toPx() }
+        let topPx = with(density) { insets.top.dp.toPx() }
+        let bottomPx = with(density) { insets.bottom.dp.toPx() }
+        contentSafeArea = (safeArea ?? SafeArea(presentation: bounds, safe: bounds)).insettingContent(bounds: bounds, top: topPx, left: leftPx, bottom: bottomPx, right: rightPx)
+    }
+    EnvironmentValues.shared.setValues {
+        if let contentSafeArea {
+            $0.set_safeArea(contentSafeArea)
+        }
+        return ComposeResult.ok
+    } in: {
+        PaddingLayout(content: renderable, padding: insets, context: context)
+    }
+}
+
+/// Places a view along an edge, over the modified content, and insets the content's safe area by the view's measured size.
+final class SafeAreaInsetModifier: RenderModifier {
+    init(edge: Edge, alignment: Alignment, spacing: CGFloat?, inset: ComposeBuilder) {
+        super.init()
+        self.action = { renderable, context in
+            let insetLength = remember { mutableStateOf(0.0) }
+            let boundsPx = remember { mutableStateOf<Rect?>(nil) }
+            let density = LocalDensity.current
+            let length = insetLength.value + (spacing ?? 0.0)
+            let insets: EdgeInsets
+            let insetModifier: Modifier
+            let insetAlignment: androidx.compose.ui.Alignment
+            switch edge {
+            case .top:
+                insets = EdgeInsets(top: length)
+                insetModifier = Modifier.fillMaxWidth().onSizeChanged { size in insetLength.value = Double(size.height) / Double(density.density) }
+                insetAlignment = androidx.compose.ui.Alignment.TopCenter
+            case .bottom:
+                insets = EdgeInsets(bottom: length)
+                insetModifier = Modifier.fillMaxWidth().onSizeChanged { size in insetLength.value = Double(size.height) / Double(density.density) }
+                insetAlignment = androidx.compose.ui.Alignment.BottomCenter
+            case .leading:
+                insets = EdgeInsets(leading: length)
+                insetModifier = Modifier.fillMaxHeight().onSizeChanged { size in insetLength.value = Double(size.width) / Double(density.density) }
+                insetAlignment = androidx.compose.ui.Alignment.CenterStart
+            case .trailing:
+                insets = EdgeInsets(trailing: length)
+                insetModifier = Modifier.fillMaxHeight().onSizeChanged { size in insetLength.value = Double(size.width) / Double(density.density) }
+                insetAlignment = androidx.compose.ui.Alignment.CenterEnd
+            }
+            Box(modifier: context.modifier.onGloballyPositionedInWindow { boundsPx.value = $0 }) {
+                RenderSafeAreaInset(renderable, insets: insets, context: context.content(), boundsPx: boundsPx.value)
+                Box(modifier: Modifier.align(insetAlignment).then(insetModifier), contentAlignment: alignment.asComposeAlignment()) {
+                    inset.Compose(context: context.content())
+                }
+            }
+        }
+    }
+}
+
+/// Insets content's safe area by fixed amounts.
+final class SafeAreaPaddingModifier: RenderModifier {
+    init(insets: EdgeInsets) {
+        super.init()
+        self.action = { renderable, context in
+            let boundsPx = remember { mutableStateOf<Rect?>(nil) }
+            RenderSafeAreaInset(renderable, insets: insets, context: context.content(modifier: context.modifier.onGloballyPositionedInWindow { boundsPx.value = $0 }), boundsPx: boundsPx.value)
+        }
+    }
+}
+#endif
 
 #endif

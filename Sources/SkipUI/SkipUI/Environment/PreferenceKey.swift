@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
 import androidx.compose.runtime.Composable
@@ -218,9 +217,7 @@ extension View {
     public func onPreferenceChange(key: Any, defaultValue: Any?, reducer: @escaping (Any?, Any?) -> Any?, action: @escaping (Any?) -> Void) -> any View {
         #if SKIP
         return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
-            let preference = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<Any?>, Any>) {
-                mutableStateOf(Preference<Any?>(key: key, initialValue: defaultValue, reducer: reducer))
-            }
+            let preference = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Any?>(key: key, initialValue: defaultValue, reducer: reducer) }
             let preferenceCollector = PreferenceCollector<Any?>(key: key, state: preference)
             let currentAction = rememberUpdatedState(action)
             LaunchedEffect(true) {

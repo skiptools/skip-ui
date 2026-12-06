@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
 import androidx.compose.foundation.gestures.FlingBehavior
@@ -10,16 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
 #endif
@@ -68,38 +61,13 @@ public struct LazyHStack : View, Renderable {
             // Integrate with ScrollViewReader
             let listState = rememberLazyListState()
             let flingBehavior = scrollTargetBehavior is ViewAlignedScrollTargetBehavior ? rememberSnapFlingBehavior(listState, SnapPosition.Start) : ScrollableDefaults.flingBehavior()
-            let coroutineScope = rememberCoroutineScope()
-            let scrollToID = ScrollToIDAction(key: listState) { id in
-                if let itemIndex = itemCollector.value.index(for: id) {
-                    let animated = Animation.scrollToIsAnimated
-                    coroutineScope.launch {
-                        if animated {
-                            listState.animateScrollToItem(itemIndex)
-                        } else {
-                            listState.scrollToItem(itemIndex)
-                        }
-                    }
-                }
-            }
-            PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: scrollToID)
-
-            // Observe scroll position changes and contribute them via preferences
-            let scrollPositionState = remember { mutableStateOf<ScrollPositionState?>(nil) }
-            let currentItemCollector = rememberUpdatedState(itemCollector.value)
-            LaunchedEffect(listState) {
-                snapshotFlow { listState.firstVisibleItemIndex }
-                .distinctUntilChanged()
-                .collect { index in
-                    let id = currentItemCollector.value.id(for: index)
-                    scrollPositionState.value = ScrollPositionState(id: id)
-                }
-            }
-            if let scrollPosition = scrollPositionState.value {
-                PreferenceValues.shared.contribute(context: context, key: ScrollPositionPreferenceKey.self, value: scrollPosition)
-            }
+            let density = LocalDensity.current.density
+            let driver = remember(listState) { LazyScrollDriver(list: listState, items: itemCollector, density: density) }
+            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
 
             EnvironmentValues.shared.setValues {
                 $0.set_scrollTargetBehavior(nil)
+                $0.clearScrollContainerValues()
                 return ComposeResult.ok
             } in: {
                 // Combine contentPadding with contentMargins additively
@@ -139,7 +107,7 @@ public struct LazyHStack : View, Renderable {
                                 factory(objectsBinding, index, context.content(scope: self)).Render(context: context.content(scope: self))
                             }
                         },
-                        sectionHeader: { content, _ in
+                        sectionHeader: { content, _, _ in
                             for renderable in content {
                                 item {
                                     renderable.Render(context: context.content(scope: self))

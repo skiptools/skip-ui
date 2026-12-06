@@ -1,25 +1,37 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.animateTo
-import androidx.compose.foundation.gestures.snapTo
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,12 +47,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.PullRefreshState
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
@@ -50,30 +64,39 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Path.Companion.combine
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.burnoutcrew.reorderable.ReorderableItem
 import org.burnoutcrew.reorderable.ReorderableLazyListState
@@ -83,9 +106,6 @@ import org.burnoutcrew.reorderable.reorderable
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
 #endif
-
-/// Corner radius for list sections.
-let listSectionCornerRadius = 8.0
 
 #if SKIP
 /// Discrete rest positions for a row's swipe gesture. Used as the value
@@ -150,15 +170,20 @@ public final class List : View, Renderable {
     @Composable public override func Render(context: ComposeContext) {
         let style = EnvironmentValues.shared._listStyle ?? ListStyle.automatic
         let backgroundVisibility = EnvironmentValues.shared._scrollContentBackground ?? Visibility.visible
-        let styling = ListStyling(style: style, backgroundVisibility: backgroundVisibility)
+        let styling = ListStyling(style: style, backgroundVisibility: backgroundVisibility, cornerRadius: EnvironmentValues.shared._listSectionCornerRadius)
         let itemContext = context.content()
+        // The list acts on the scroll position, so scroll views in its rows must not
+        let scrollPosition = EnvironmentValues.shared._scrollPosition
 
-        // When we layout, extend into safe areas that are due to system bars, not into any app chrome
+        // When we layout, extend into safe areas that are due to system bars or that content scrolls beneath, such as
+        // safeAreaInset views, but not into any app chrome
         let safeArea = EnvironmentValues.shared._safeArea
         var ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
         ignoresSafeAreaEdges.formIntersection(safeArea?.absoluteSystemBarEdges ?? [])
-        ComposeContainer(scrollAxes: .vertical, modifier: context.modifier, fillWidth: true, fillHeight: true, then: Modifier.background(BackgroundColor(styling: styling, isItem: false))) { modifier in
-            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: [.bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
+        // Apply the background inside the safe area layout, which covers any expansion. The safe area layout's own node is
+        // centered over its expansion, so a background there could spill over neighboring views
+        ComposeContainer(scrollAxes: .vertical, modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
+            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: [.bottom], scrollInto: [.top, .bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
                 var containerModifier: Modifier
                 let refreshing = remember { mutableStateOf(false) }
                 let refreshAction = EnvironmentValues.shared.refresh
@@ -179,12 +204,28 @@ public final class List : View, Renderable {
                     containerModifier = modifier
                 }
                 containerModifier = containerModifier.scrollDismissesKeyboardMode(EnvironmentValues.shared.scrollDismissesKeyboardMode)
-                
+                    .background(BackgroundColor(styling: styling, isItem: false))
+
                 Box(modifier: containerModifier) {
                     let density = LocalDensity.current
-                    let headerSafeAreaHeight = with(density) { safeAreaExpansion.top.toDp() }
-                    let footerSafeAreaHeight = with(density) { safeAreaExpansion.bottom.toDp() }
-                    RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges))
+                    // System bar expansion uses header and footer items. Expansion beneath safe areas that content scrolls
+                    // beneath uses content padding, which can arrive after first layout without shifting the scroll position
+                    let topExpansion = with(density) { safeAreaExpansion.top.toDp() }
+                    let bottomExpansion = with(density) { safeAreaExpansion.bottom.toDp() }
+                    let headerSafeAreaHeight = ignoresSafeAreaEdges.contains(.top) ? topExpansion : 0.dp
+                    let footerSafeAreaHeight = ignoresSafeAreaEdges.contains(.bottom) ? bottomExpansion : 0.dp
+                    let scrollTopPadding = ignoresSafeAreaEdges.contains(.top) ? 0.0 : Double(topExpansion.value)
+                    let scrollBottomPadding = ignoresSafeAreaEdges.contains(.bottom) ? 0.0 : Double(bottomExpansion.value)
+                    EnvironmentValues.shared.setValues {
+                        $0.clearScrollContainerValues()
+                        if scrollTopPadding > 0.0 || scrollBottomPadding > 0.0 {
+                            let padding = $0._contentPadding
+                            $0.set_contentPadding(EdgeInsets(top: padding.top + scrollTopPadding, leading: padding.leading, bottom: padding.bottom + scrollBottomPadding, trailing: padding.trailing))
+                        }
+                        return ComposeResult.ok
+                    } in: {
+                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges), scrollPosition: scrollPosition)
+                    }
                     if let refreshState {
                         PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
                     }
@@ -193,7 +234,7 @@ public final class List : View, Renderable {
         }
     }
 
-    @Composable private func RenderList(context: ComposeContext, styling: ListStyling, arguments: ListArguments) {
+    @Composable private func RenderList(context: ComposeContext, styling: ListStyling, arguments: ListArguments, scrollPosition: Binding<ScrollPosition>?) {
         let renderables: kotlin.collections.List<Renderable>
         if let forEach {
             renderables = forEach.EvaluateLazyItems(level: 0, context: context)
@@ -204,7 +245,7 @@ public final class List : View, Renderable {
         }
 
         var modifier = context.modifier
-        if styling.style != .plain {
+        if styling.hasInsetRows {
             modifier = modifier.padding(start: Self.horizontalInset.dp, end: Self.horizontalInset.dp)
         }
         modifier = modifier.fillMaxSize()
@@ -212,8 +253,11 @@ public final class List : View, Renderable {
         let searchableState = EnvironmentValues.shared._searchableState
         let isSearchable = searchableState?.isOnNavigationStack == false
 
-        let hasHeader = styling.style != ListStyle.plain || (!isSearchable && arguments.headerSafeAreaHeight.value > 0)
-        let hasFooter = styling.style != ListStyle.plain || arguments.footerSafeAreaHeight.value > 0
+        let hasHeader = styling.style != .plain || (!isSearchable && arguments.headerSafeAreaHeight.value > 0)
+        let hasFooter = styling.style != .plain || arguments.footerSafeAreaHeight.value > 0
+
+        // Keys of the sidebar sections the user has collapsed
+        let collapsedSectionKeys = remember { mutableStateOf(Set<String>()) }
 
         // Remember the factory because we use it in the remembered reorderable state
         let itemCollector = remember { mutableStateOf(LazyItemCollector()) }
@@ -236,20 +280,15 @@ public final class List : View, Renderable {
                 reorderableState.listState.animateScrollToItem(0)
             }
         })
-        let scrollToID = ScrollToIDAction(key: reorderableState.listState) { id in
-            if let itemIndex = itemCollector.value.index(for: id) {
-                let animated = Animation.scrollToIsAnimated
-                coroutineScope.launch {
-                    if animated {
-                        reorderableState.listState.animateScrollToItem(itemIndex)
-                    } else {
-                        reorderableState.listState.scrollToItem(itemIndex)
-                    }
-                }
-            }
+        let density = LocalDensity.current.density
+        let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density) }
+        // Views scrolled to align below the header and above the footer, which reserve the space beneath any bars
+        let insets = (start: arguments.headerSafeAreaHeight.value * density, end: arguments.footerSafeAreaHeight.value * density)
+        SideEffect {
+            driver.insets = insets
         }
-        PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: scrollToID)
-        let isSystemBackground = styling.style != ListStyle.plain && styling.backgroundVisibility != Visibility.hidden
+        ScrollDriverEffects(driver, position: scrollPosition, context: context)
+        let isSystemBackground = styling.style != .plain && styling.style != .inset && styling.backgroundVisibility != Visibility.hidden
         // We contribute top bar preferences even without knowing we're safe area-adjacent for multiple reasons:
         // - When there is a search bar we may not be adjacent to the top safe area, but we should act like it
         // - An expanding nav bar can causes issues detecting safe area adjacency
@@ -261,26 +300,22 @@ public final class List : View, Renderable {
             PreferenceValues.shared.contribute(context: context, key: TabBarPreferenceKey.self, value: ToolbarBarPreferences(isSystemBackground: isSystemBackground, scrollableState: listState))
         }
 
-        // List item animations in Compose work by setting the `animateItemPlacement` modifier on the items. Critically,
-        // this must be done when the items are composed *prior* to any animated change. So by default we compose all items
-        // with `animateItemPlacement`. If the entire List is recomposed without an animation in progress (e.g. an unanimated
-        // data change), we recompose without animation, then after some time to complete the recompose we flip back to the
-        // animated state in anticipation of the next, potentially animated, update.
-        let forceUnanimatedItems = remember { mutableStateOf(false) }
-
-        // Section chrome has separate placement rules from rows: row inserts/deletes should animate, while
-        // initial/bulk section loads need their rounded bottom chrome to appear at the settled position.
-        let sectionChromeAnimationState = remember { SectionChromeAnimationState() }
-        let sectionBottomPlacementInvalidation = remember { mutableStateOf(0) }
-        if Animation.current(isAnimating: false) == nil {
+        // Immediate updates must bypass animateItem: even snap() can retain the previous
+        // placement offset until its animation coroutine runs on the next frame.
+        // Avoid exit fades as outgoing rows retain their previous animation specs.
+        let forceUnanimatedItems = remember { mutableStateOf(true) }
+        let rearmingItems = remember { mutableStateOf(false) }
+        // A sheet's keyboard can temporarily resize the covered list. Adopt its updates
+        // immediately instead of animating from positions in that temporary viewport.
+        let isCoveredByKeyboard = !LocalWindowInfo.current.isWindowFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        let isSearching = searchableState?.isSearching.value == true
+        let isUnanimatedUpdate = Animation.current(isAnimating: false) == nil || isCoveredByKeyboard || isSearching
+        if isSearching || isCoveredByKeyboard {
             forceUnanimatedItems.value = true
-            LaunchedEffect(System.currentTimeMillis()) {
-                delay(300)
-                forceUnanimatedItems.value = false
-            }
-        } else {
-            forceUnanimatedItems.value = false
         }
+
+        // Follow-up recompositions retain the animation policy of the last item-layout update.
+        let listAnimationState = remember { ListAnimationState() }
 
         let itemContext = context.content()
         /* Tracks which row currently has its swipe actions revealed. When one
@@ -295,32 +330,38 @@ public final class List : View, Renderable {
         }
         let listRowSpacing = EnvironmentValues.shared._listRowSpacing
         let listVerticalArrangement = listRowSpacing != nil ? Arrangement.spacedBy(listRowSpacing!.dp) : Arrangement.Top
-        LazyColumn(state: reorderableState.listState, modifier: modifier, contentPadding: contentPadding, verticalArrangement: listVerticalArrangement) {
-            // Intentionally invalidate the LazyColumn after a section bottom has seen one frame at its unanimated baseline
-            let _ = sectionBottomPlacementInvalidation.value
-
+        // Rows don't receive the list's content padding, so lazy containers in them don't apply it again
+        EnvironmentValues.shared.setValues {
+            $0.set_contentPadding(EdgeInsets())
+            return ComposeResult.ok
+        } in: {
+        LazyColumn(state: reorderableState.listState, modifier: modifier.onPlaced { _ in
+            if forceUnanimatedItems.value && !isCoveredByKeyboard && !isSearching {
+                // Reattach after the immediate layout has established the new positions.
+                rearmingItems.value = true
+                forceUnanimatedItems.value = false
+            } else if rearmingItems.value {
+                rearmingItems.value = false
+            }
+        }, contentPadding: contentPadding, verticalArrangement: listVerticalArrangement) {
             // Read move trigger here so that a move will recompose list content
             let _ = moveTrigger.value
-            let shouldAnimateItems: @Composable (Bool) -> Bool = { suppressTextInputAnimation in
-                // Focused text inputs can conflict with LazyColumn placement animation and visibly lag behind scrolling.
-                let animate = !forceUnanimatedItems.value
-                    && !suppressTextInputAnimation
-                    && EnvironmentValues.shared._searchableState?.isSearching.value != true
-                return animate
-            }
             let updateTextInputAnimationSuppression: @Composable (MutableState<Bool>, MutableState<Bool>) -> Void = { textInputFocused, suppressTextInputAnimation in
-                if reorderableState.listState.isScrollInProgress {
-                    if textInputFocused.value {
-                        suppressTextInputAnimation.value = true
+                // Ordinary rows do not need to observe scrolling. Keep tracking an active suppression
+                // after focus is lost until the current scroll finishes.
+                if textInputFocused.value || suppressTextInputAnimation.value {
+                    if reorderableState.listState.isScrollInProgress {
+                        if textInputFocused.value {
+                            suppressTextInputAnimation.value = true
+                        }
+                    } else {
+                        suppressTextInputAnimation.value = false
                     }
-                } else {
-                    suppressTextInputAnimation.value = false
                 }
             }
 
             // Initialize the factory context with closures that use the LazyListScope to generate items
             var itemKeyOccurrences = mutableMapOf<String, Int>()
-            var currentSectionBodyItemCounts: [String: Int] = [:]
             var implicitPathComponents: [String] = []
             var implicitSiblingOccurrences: [Int: Int] = [:]
 
@@ -359,7 +400,22 @@ public final class List : View, Renderable {
                 return "\(baseKey)#\(occurrence)"
             }
 
-            var sectionIndex = -1
+            var implicitSectionIndex = 0
+            var currentSectionKey: String? = nil
+            // The expansion of each enclosing section, indexed by the collector's section depth
+            var sectionExpansions: [ListSectionExpansion?] = []
+            // Footers emitted per section key. A nested section's footer leaves its parent's footer with the same current key.
+            var footerCounts: [String: Int] = [:]
+            // The expansions that collapse content at the given section depth, outermost first
+            let enclosingExpansions: (Int) -> [ListSectionExpansion] = { depth in
+                var expansions: [ListSectionExpansion] = []
+                for index in 0..<min(depth, sectionExpansions.count) {
+                    if let expansion = sectionExpansions[index] {
+                        expansions.append(expansion)
+                    }
+                }
+                return expansions
+            }
             var startItemIndex = hasHeader ? 1 : 0 // Header inset
             if isSearchable {
                 startItemIndex += 1 // Search field
@@ -368,21 +424,34 @@ public final class List : View, Renderable {
             itemCollector.value.initialize(
                 startItemIndex: startItemIndex,
                 item: { renderable, level in
+                    let itemIndex = startItemIndex + itemCollector.value.count
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     item(key: itemKey(renderable, level)) {
                         let textInputFocused = remember { mutableStateOf(false) }
                         let suppressTextInputAnimation = remember { mutableStateOf(false) }
                         updateTextInputAnimationSuppression(textInputFocused, suppressTextInputAnimation)
-                        let itemModifier: Modifier = shouldAnimateItems(suppressTextInputAnimation.value) ? Modifier.animateItem() : Modifier
-                        EnvironmentValues.shared.setValues {
-                            $0.set_listItemTextInputFocused(textInputFocused)
-                            return ComposeResult.ok
-                        } in: {
-                            RenderItem(content: renderable, level: level, context: itemContext, modifier: itemModifier, styling: styling)
+                        Self.RenderItemAnimation(
+                            cornerRadius: styling.cornerRadius,
+                            forceUnanimatedItems: forceUnanimatedItems,
+                            isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(itemIndex),
+                            isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(itemIndex),
+                            suppressAnimation: suppressTextInputAnimation,
+                            animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
+                        ) { itemModifier, decorationModifier in
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { rowModifier in
+                                EnvironmentValues.shared.setValues {
+                                    $0.set_listItemTextInputFocused(textInputFocused)
+                                    return ComposeResult.ok
+                                } in: {
+                                    RenderItem(content: rowContent(renderable, isLast: itemCollector.value.isLastInSection(itemIndex), styling: styling), level: level, context: itemContext, modifier: rowModifier.then(decorationModifier), styling: styling)
+                                }
+                            }
                         }
                     }
                 },
                 indexedItems: { range, identifier, offset, onDelete, onMove, level, factory in
                     let count = range.endExclusive - range.start
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     let key: ((Int) -> String)? = identifier == nil ? nil : { composeBundleString(for: identifier!(range.start + itemCollector.value.remapIndex($0, from: offset))) }
                     items(count: count, key: key) { index in
                         let keyValue = key?(index) // Key closure already remaps index
@@ -390,17 +459,31 @@ public final class List : View, Renderable {
                         let textInputFocused = remember { mutableStateOf(false) }
                         let suppressTextInputAnimation = remember { mutableStateOf(false) }
                         updateTextInputAnimationSuppression(textInputFocused, suppressTextInputAnimation)
-                        let itemModifier: Modifier = shouldAnimateItems(suppressTextInputAnimation.value) ? Modifier.animateItem() : Modifier
-                        let renderable = factory(index + range.start, itemContext)
-                        EnvironmentValues.shared.setValues {
-                            $0.set_listItemTextInputFocused(textInputFocused)
-                            return ComposeResult.ok
-                        } in: {
-                            RenderEditableItem(content: renderable, level: level, context: itemContext, modifier: itemModifier, styling: styling, key: keyValue, index: index, onDelete: onDelete, onMove: onMove, reorderableState: reorderableState, activeSwipeKey: activeSwipeKey)
+                        let content = factory(index + range.start, itemContext)
+                        itemCollector.value.recordEmptyItem(startItemIndex + offset + index, isEmpty: content.isSwiftUIEmptyView)
+                        let renderable = rowContent(content, isLast: itemCollector.value.isLastInSection(startItemIndex + offset + index), styling: styling)
+                        Self.RenderItemAnimation(
+                            cornerRadius: styling.cornerRadius,
+                            forceUnanimatedItems: forceUnanimatedItems,
+                            isDragging: keyValue != nil && reorderableState.draggingItemKey == keyValue,
+                            isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
+                            isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(startItemIndex + offset + index),
+                            suppressAnimation: suppressTextInputAnimation,
+                            animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
+                        ) { itemModifier, decorationModifier in
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { rowModifier in
+                                EnvironmentValues.shared.setValues {
+                                    $0.set_listItemTextInputFocused(textInputFocused)
+                                    return ComposeResult.ok
+                                } in: {
+                                    RenderEditableItem(content: renderable, level: level, context: itemContext, modifier: rowModifier, decorationModifier: decorationModifier, styling: styling, key: keyValue, index: index, onDelete: onDelete, onMove: onMove, reorderableState: reorderableState, activeSwipeKey: activeSwipeKey)
+                                }
+                            }
                         }
                     }
                 },
                 objectItems: { objects, identifier, offset, onDelete, onMove, level, factory in
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     let key: (Int) -> String = { composeBundleString(for: identifier(objects[itemCollector.value.remapIndex($0, from: offset)])) }
                     items(count: objects.count, key: key) { index in
                         let keyValue = key(index) // Key closure already remaps index
@@ -408,17 +491,31 @@ public final class List : View, Renderable {
                         let textInputFocused = remember { mutableStateOf(false) }
                         let suppressTextInputAnimation = remember { mutableStateOf(false) }
                         updateTextInputAnimationSuppression(textInputFocused, suppressTextInputAnimation)
-                        let itemModifier: Modifier = shouldAnimateItems(suppressTextInputAnimation.value) ? Modifier.animateItem() : Modifier
-                        let renderable = factory(objects[index], itemContext)
-                        EnvironmentValues.shared.setValues {
-                            $0.set_listItemTextInputFocused(textInputFocused)
-                            return ComposeResult.ok
-                        } in: {
-                            RenderEditableItem(content: renderable, level: level, context: itemContext, modifier: itemModifier, styling: styling, key: keyValue, index: index, onDelete: onDelete, onMove: onMove, reorderableState: reorderableState, activeSwipeKey: activeSwipeKey)
+                        let content = factory(objects[index], itemContext)
+                        itemCollector.value.recordEmptyItem(startItemIndex + offset + index, isEmpty: content.isSwiftUIEmptyView)
+                        let renderable = rowContent(content, isLast: itemCollector.value.isLastInSection(startItemIndex + offset + index), styling: styling)
+                        Self.RenderItemAnimation(
+                            cornerRadius: styling.cornerRadius,
+                            forceUnanimatedItems: forceUnanimatedItems,
+                            isDragging: reorderableState.draggingItemKey == keyValue,
+                            isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
+                            isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(startItemIndex + offset + index),
+                            suppressAnimation: suppressTextInputAnimation,
+                            animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
+                        ) { itemModifier, decorationModifier in
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { rowModifier in
+                                EnvironmentValues.shared.setValues {
+                                    $0.set_listItemTextInputFocused(textInputFocused)
+                                    return ComposeResult.ok
+                                } in: {
+                                    RenderEditableItem(content: renderable, level: level, context: itemContext, modifier: rowModifier, decorationModifier: decorationModifier, styling: styling, key: keyValue, index: index, onDelete: onDelete, onMove: onMove, reorderableState: reorderableState, activeSwipeKey: activeSwipeKey)
+                                }
+                            }
                         }
                     }
                 },
                 objectBindingItems: { objectsBinding, identifier, offset, editActions, onDelete, onMove, level, factory in
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     let key: (Int) -> String = { composeBundleString(for: identifier(objectsBinding.wrappedValue[itemCollector.value.remapIndex($0, from: offset)])) }
                     items(count: objectsBinding.wrappedValue.count, key: key) { index in
                         let keyValue = key(index) // Key closure already remaps index
@@ -426,20 +523,53 @@ public final class List : View, Renderable {
                         let textInputFocused = remember { mutableStateOf(false) }
                         let suppressTextInputAnimation = remember { mutableStateOf(false) }
                         updateTextInputAnimationSuppression(textInputFocused, suppressTextInputAnimation)
-                        let itemModifier: Modifier = shouldAnimateItems(suppressTextInputAnimation.value) ? Modifier.animateItem() : Modifier
-                        let renderable = factory(objectsBinding, index, itemContext)
-                        EnvironmentValues.shared.setValues {
-                            $0.set_listItemTextInputFocused(textInputFocused)
-                            return ComposeResult.ok
-                        } in: {
-                            RenderEditableItem(content: renderable, level: level, context: itemContext, modifier: itemModifier, styling: styling, objectsBinding: objectsBinding, key: keyValue, index: index, editActions: editActions, onDelete: onDelete, onMove: onMove, reorderableState: reorderableState, activeSwipeKey: activeSwipeKey)
+                        let content = factory(objectsBinding, index, itemContext)
+                        itemCollector.value.recordEmptyItem(startItemIndex + offset + index, isEmpty: content.isSwiftUIEmptyView)
+                        let renderable = rowContent(content, isLast: itemCollector.value.isLastInSection(startItemIndex + offset + index), styling: styling)
+                        Self.RenderItemAnimation(
+                            cornerRadius: styling.cornerRadius,
+                            forceUnanimatedItems: forceUnanimatedItems,
+                            isDragging: reorderableState.draggingItemKey == keyValue,
+                            isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
+                            isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(startItemIndex + offset + index),
+                            suppressAnimation: suppressTextInputAnimation,
+                            animatedModifier: (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
+                        ) { itemModifier, decorationModifier in
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { rowModifier in
+                                EnvironmentValues.shared.setValues {
+                                    $0.set_listItemTextInputFocused(textInputFocused)
+                                    return ComposeResult.ok
+                                } in: {
+                                    RenderEditableItem(content: renderable, level: level, context: itemContext, modifier: rowModifier, decorationModifier: decorationModifier, styling: styling, objectsBinding: objectsBinding, key: keyValue, index: index, editActions: editActions, onDelete: onDelete, onMove: onMove, reorderableState: reorderableState, activeSwipeKey: activeSwipeKey)
+                                }
+                            }
                         }
                     }
                 },
-                sectionHeader: { content, sectionIdentity in
-                    sectionIndex += 1
-                    let currentSectionIndex = sectionIndex
-                    let sectionKey = Self.sectionKey(for: sectionIdentity, fallbackIndex: currentSectionIndex)
+                sectionHeader: { content, sectionIdentity, binding in
+                    // Anonymous sections keep their identity when explicit ForEach sections change.
+                    let sectionKey = Self.sectionKey(for: sectionIdentity, fallbackIndex: implicitSectionIndex)
+                    if sectionIdentity == nil {
+                        implicitSectionIndex += 1
+                    }
+                    currentSectionKey = sectionKey
+                    // A Section(isExpanded:) binding collapses its section in any style. As on iOS, only sidebar headers
+                    // toggle their section, so a sidebar section needs a header to collapse without a binding.
+                    // TODO: iOS shows no chevron on a sidebar Section without isExpanded that follows a Section(isExpanded:),
+                    // so that section does not collapse there. Here it still shows the chevron and collapses.
+                    let hasToggle = styling.style == .sidebar && content.size > 0
+                    let sectionExpansion = (binding != nil || hasToggle) ? ListSectionExpansion(key: sectionKey, binding: binding, collapsedKeys: collapsedSectionKeys) : nil
+                    let headerExpansion = hasToggle ? sectionExpansion : nil
+                    // The header collapses with any enclosing section. The section is not entered until after its header.
+                    let depth = itemCollector.value.sectionDepth
+                    let ancestorExpansions = enclosingExpansions(depth)
+                    while sectionExpansions.count > depth {
+                        sectionExpansions.removeLast()
+                    }
+                    while sectionExpansions.count < depth {
+                        sectionExpansions.append(nil)
+                    }
+                    sectionExpansions.append(sectionExpansion)
                     let headerRenderables = content.size == 0 ? listOf(EmptyView()) : content
                     let firstRenderable = (renderables.firstOrNull() as? LazySectionHeader)?.content.firstOrNull()
                     let isTop = firstRenderable === headerRenderables.firstOrNull()
@@ -448,7 +578,9 @@ public final class List : View, Renderable {
                         let renderable = headerRenderables[renderableIndex]
                         if styling.style == .plain {
                             stickyHeader { _ in
-                                RenderSectionHeader(content: renderable, context: itemContext, styling: styling, isTop: isTop)
+                                RenderCollapsible(expansions: ancestorExpansions, modifier: Modifier) { headerModifier in
+                                    RenderSectionHeader(content: renderable, context: itemContext, modifier: headerModifier, styling: styling, isTop: isTop, expansion: headerExpansion)
+                                }
                             }
                         } else {
                             if !isTop && renderableIndex == 0 {
@@ -456,78 +588,65 @@ public final class List : View, Renderable {
                                 // from the header content. Rendering it inside RenderSectionHeader makes the chrome jump.
                                 item(key: "section-\(sectionKey)-top-gap") {
                                     let itemModifier: Modifier
-                                    if itemCollector.value.hasActiveMove {
+                                    if itemCollector.value.hasActiveMove || forceUnanimatedItems.value {
                                         itemModifier = Modifier
                                     } else {
-                                        itemModifier = Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil)
+                                        itemModifier = (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                                     }
-                                    RenderFooter(styling: styling, modifier: itemModifier, safeAreaHeight: 0.dp, hasBottomSection: true)
+                                    RenderCollapsible(expansions: ancestorExpansions, modifier: itemModifier) { gapModifier in
+                                        RenderFooter(styling: styling, modifier: gapModifier, safeAreaHeight: 0.dp, hasBottomSection: true)
+                                    }
                                 }
                                 renderedCount = renderedCount + 1
                             }
 
                             item(key: "section-\(sectionKey)-header-\(renderableIndex)") {
                                 let itemModifier: Modifier
-                                if itemCollector.value.hasActiveMove {
+                                if itemCollector.value.hasActiveMove || forceUnanimatedItems.value {
                                     itemModifier = Modifier
                                 } else {
-                                    itemModifier = Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil)
+                                    itemModifier = (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                                 }
-                                RenderSectionHeader(content: renderable, context: itemContext, modifier: itemModifier, styling: styling, isTop: isTop)
+                                RenderCollapsible(expansions: ancestorExpansions, modifier: itemModifier) { headerModifier in
+                                    RenderSectionHeader(content: renderable, context: itemContext, modifier: headerModifier, styling: styling, isTop: isTop, expansion: headerExpansion)
+                                }
                             }
                         }
                         renderedCount = renderedCount + 1
                     }
                     return renderedCount
                 },
-                sectionFooter: { content, sectionIdentity, sectionItemCount in
-                    let currentSectionIndex = sectionIndex
-                    let sectionKey = Self.sectionKey(for: sectionIdentity, fallbackIndex: currentSectionIndex)
+                sectionFooter: { content, sectionIdentity, _ in
+                    let sectionKey = currentSectionKey ?? Self.sectionKey(for: sectionIdentity, fallbackIndex: implicitSectionIndex)
+                    if currentSectionKey == nil {
+                        implicitSectionIndex += 1
+                        currentSectionKey = sectionKey
+                    }
+                    let footerCount = footerCounts[sectionKey] ?? 0
+                    footerCounts[sectionKey] = footerCount + 1
+                    let footerKey = footerCount == 0 ? sectionKey : "\(sectionKey)#\(footerCount)"
+                    // The section is left after its footer, so the footer collapses with its own section too
+                    let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     let footerRenderables = content.size == 0 ? listOf(EmptyView()) : content
-                    let currentSectionItemCount = sectionItemCount ?? 0
-                    currentSectionBodyItemCounts[sectionKey] = currentSectionItemCount
-
-                    let shouldAnimateFooterPlacement: Bool
-                    if let previousSectionItemCount = sectionChromeAnimationState.sectionBodyItemCounts[sectionKey], sectionChromeAnimationState.sectionBottomPlacementReady[sectionKey] == true {
-                        let countDelta = currentSectionItemCount > previousSectionItemCount ? currentSectionItemCount - previousSectionItemCount : previousSectionItemCount - currentSectionItemCount
-                        shouldAnimateFooterPlacement = countDelta <= 1
-                    } else {
-                        shouldAnimateFooterPlacement = false
-                    }
-
-                    if !shouldAnimateFooterPlacement {
-                        // First/bulk layouts establish their footer baseline without placement animation. The next
-                        // frame enables normal placement animation for small changes such as DisclosureGroup toggles.
-                        sectionChromeAnimationState.sectionBottomPlacementReady[sectionKey] = false
-                        if sectionChromeAnimationState.sectionBottomPlacementPending[sectionKey] != true {
-                            sectionChromeAnimationState.sectionBottomPlacementPending[sectionKey] = true
-                            coroutineScope.launch {
-                                // SKIP INSERT: withFrameNanos { _ -> }
-                                sectionChromeAnimationState.sectionBottomPlacementReady[sectionKey] = true
-                                sectionChromeAnimationState.sectionBottomPlacementPending[sectionKey] = false
-                                sectionBottomPlacementInvalidation.value = sectionBottomPlacementInvalidation.value + 1
-                            }
-                        }
-                    }
-
                     var renderedCount = 0
                     for renderableIndex in 0..<footerRenderables.size {
                         let renderable = footerRenderables[renderableIndex]
-                        item(key: "section-\(sectionKey)-footer-\(renderableIndex)") {
+                        item(key: "section-\(footerKey)-footer-\(renderableIndex)") {
                             let itemModifier: Modifier
-                            if itemCollector.value.hasActiveMove {
+                            if itemCollector.value.hasActiveMove || forceUnanimatedItems.value {
                                 itemModifier = Modifier
-                            } else if shouldAnimateFooterPlacement && EnvironmentValues.shared._searchableState?.isSearching.value != true {
-                                itemModifier = Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil)
                             } else {
-                                itemModifier = Modifier.animateItem(fadeInSpec: nil, placementSpec: nil, fadeOutSpec: nil)
+                                itemModifier = (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                             }
-                            RenderSectionFooter(content: renderable, context: itemContext, modifier: itemModifier, styling: styling)
+                            RenderCollapsible(expansions: expansions, modifier: itemModifier) { footerModifier in
+                                RenderSectionFooter(content: renderable, context: itemContext, modifier: footerModifier, styling: styling)
+                            }
                         }
                         renderedCount = renderedCount + 1
                     }
                     return renderedCount
-                }
+                },
+                keepsCollapsedSections: true // Collapsed rows stay in the list with zero height
             )
 
             if isSearchable {
@@ -536,9 +655,8 @@ public final class List : View, Renderable {
                 }
             }
             if hasHeader {
-                let hasTopSection = renderables.firstOrNull() is LazySectionHeader
                 item {
-                    RenderHeader(styling: styling, safeAreaHeight: isSearchable ? 0.dp : arguments.headerSafeAreaHeight, hasTopSection: hasTopSection)
+                    RenderHeader(styling: styling, safeAreaHeight: isSearchable ? 0.dp : arguments.headerSafeAreaHeight)
                 }
             }
             for renderable in renderables {
@@ -549,35 +667,62 @@ public final class List : View, Renderable {
                 }
             }
 
-            sectionChromeAnimationState.sectionBodyItemCounts = currentSectionBodyItemCounts
-
-            let currentListItemCount = itemCollector.value.count
-            let previousListItemCount = sectionChromeAnimationState.listItemCount
-            let shouldAnimateListFooterPlacement: Bool
-            if let previousListItemCount {
-                let countDelta = currentListItemCount > previousListItemCount ? currentListItemCount - previousListItemCount : previousListItemCount - currentListItemCount
-                shouldAnimateListFooterPlacement = countDelta <= 1
-            } else {
-                shouldAnimateListFooterPlacement = false
+            // Keep the transaction decision for this item layout through follow-up recompositions.
+            // A frame-marker expiry must not interrupt or restart an existing placement animation.
+            let currentItemKeys = itemCollector.value.layoutIDs
+            if currentItemKeys != listAnimationState.itemKeys {
+                itemCollector.value.resetEmptyItems()
+                forceUnanimatedItems.value = isUnanimatedUpdate
+                rearmingItems.value = false
+                listAnimationState.itemKeys = currentItemKeys
             }
-
-            sectionChromeAnimationState.listItemCount = currentListItemCount
 
             let hasBottomSection = itemCollector.value.endsWithSectionFooter
             if hasFooter {
                 item(key: "list-footer") {
                     let itemModifier: Modifier
-                    if itemCollector.value.hasActiveMove {
+                    if itemCollector.value.hasActiveMove || forceUnanimatedItems.value {
                         itemModifier = Modifier
-                    } else if shouldAnimateListFooterPlacement && EnvironmentValues.shared._searchableState?.isSearching.value != true {
-                        itemModifier = Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil)
                     } else {
-                        itemModifier = Modifier.animateItem(fadeInSpec: nil, placementSpec: nil, fadeOutSpec: nil)
+                        itemModifier = Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil)
                     }
                     RenderFooter(styling: styling, modifier: itemModifier, safeAreaHeight: arguments.footerSafeAreaHeight, hasBottomSection: hasBottomSection)
                 }
             }
         }
+        }
+    }
+
+    /// Isolates placement-state changes from the construction of a row's content.
+    ///
+    /// - Parameters:
+    ///   - cornerRadius: The radius of the section’s outer corners.
+    ///   - forceUnanimatedItems: Whether the current update suppresses placement animations.
+    ///   - isDragging: Whether the row is currently being dragged.
+    ///   - isFirstInSection: Clips the first row's top corners together with its background.
+    ///   - isLastInSection: Clips the final row's bottom corners together with its background.
+    ///   - suppressAnimation: Whether the row's focused text input suppresses animations.
+    ///   - animatedModifier: The lazy item scope's animated placement modifier.
+    ///   - content: Renders the existing row with placement and decoration modifiers.
+    @Composable static func RenderItemAnimation(
+        cornerRadius: CGFloat,
+        forceUnanimatedItems: MutableState<Bool>,
+        isDragging: Bool = false,
+        isFirstInSection: Bool,
+        isLastInSection: Bool,
+        suppressAnimation: MutableState<Bool>,
+        animatedModifier: Modifier,
+        content: @Composable (Modifier, Modifier) -> Void
+    ) {
+        let animate = !forceUnanimatedItems.value && !suppressAnimation.value
+        let modifier = animate ? animatedModifier : Modifier
+        let topRadius = animateDpAsState(targetValue: isFirstInSection ? cornerRadius.dp : 0.dp, animationSpec: animate ? spring() : snap()).value
+        let bottomRadius = animateDpAsState(targetValue: isLastInSection ? cornerRadius.dp : 0.dp, animationSpec: animate ? spring() : snap()).value
+        let dragProgress = animateFloatAsState(targetValue: isDragging ? Float(1) : Float(0), animationSpec: tween(durationMillis: 200)).value
+        let dragTopRadius = topRadius * (Float(1) - dragProgress)
+        let dragBottomRadius = bottomRadius * (Float(1) - dragProgress)
+        let decorationModifier = topRadius > 0.dp || bottomRadius > 0.dp ? Modifier.clip(RoundedCornerShape(topStart: dragTopRadius, topEnd: dragTopRadius, bottomStart: dragBottomRadius, bottomEnd: dragBottomRadius)) : Modifier
+        content(modifier, decorationModifier)
     }
 
     /// Build a stable key for section chrome animation state.
@@ -592,12 +737,9 @@ public final class List : View, Renderable {
         return "id-\(composeBundleString(for: sectionIdentity))"
     }
 
-    /// Tracks section chrome placement separately from row animation state.
-    private final class SectionChromeAnimationState {
-        var sectionBodyItemCounts: [String: Int] = [:]
-        var sectionBottomPlacementReady: [String: Bool] = [:]
-        var sectionBottomPlacementPending: [String: Bool] = [:]
-        var listItemCount: Int? = nil
+    /// Keeps a layout's animation decision stable through follow-up recompositions.
+    final class ListAnimationState {
+        var itemKeys: [AnyHashable?] = []
     }
 
     private static let horizontalInset = 16.0
@@ -616,8 +758,15 @@ public final class List : View, Renderable {
     /// Minimum width for a single reveal button; grows to fit longer labels.
     private static let swipeButtonMinWidth: Dp = 80.dp
 
-    static func contentModifier(level: Int) -> Modifier {
-        return Modifier.padding(start: (horizontalItemInset + level * levelInset).dp, end: horizontalItemInset.dp, top: verticalItemInset.dp, bottom: verticalItemInset.dp).fillMaxWidth().requiredHeightIn(min: minimumItemHeight.dp)
+    /// The padding and minimum height of a row's content. `insets` replaces the default insets.
+    static func contentModifier(level: Int, insets: EdgeInsets? = nil) -> Modifier {
+        let top = insets?.top ?? verticalItemInset
+        let bottom = insets?.bottom ?? verticalItemInset
+        let leading = insets?.leading ?? horizontalItemInset
+        let trailing = insets?.trailing ?? horizontalItemInset
+        // The minimum applies to the whole row, as on iOS, so shrinking the insets does not shrink the row
+        let minimumContentHeight = max(0.0, minimumItemHeight + verticalItemInset * 2 - top - bottom)
+        return Modifier.padding(start: (leading + level * levelInset).dp, end: trailing.dp, top: top.dp, bottom: bottom.dp).fillMaxWidth().requiredHeightIn(min: minimumContentHeight.dp)
     }
 
     @Composable static func RenderSeparator(level: Int) {
@@ -631,7 +780,7 @@ public final class List : View, Renderable {
         if isListItem {
             let actionModifier: Modifier
             if let listItemAction {
-                let isDisabled = !EnvironmentValues.shared.isEnabled || item.forEachModifier { ($0 as? DisabledModifier)?.disabled } == true
+                let isDisabled = !EnvironmentValues.shared.isEnabled || item.forEachModifier { ($0 as? DisabledModifier)?.disabled == true ? true : nil } == true
                 actionModifier = Modifier.clickable(onClick: listItemAction, enabled: !isDisabled)
             } else {
                 actionModifier = Modifier
@@ -682,6 +831,12 @@ public final class List : View, Renderable {
         }
     }
 
+    /// Hide the final divider on the row itself instead of moving a footer mask over other rows.
+    private func rowContent(_ content: Renderable, isLast: Bool, styling: ListStyling) -> Renderable {
+        let hideSeparator = styling.style != .plain && isLast && ListItemModifier.combined(for: content).separator != .visible
+        return ModifiedContent(content: content.asView(), modifier: ListItemModifier(separator: hideSeparator ? .hidden : nil))
+    }
+
     @Composable private func RenderItem(content: Renderable, level: Int, context: ComposeContext, modifier: Modifier = Modifier, styling: ListStyling, isItem: Bool = true) {
         guard !content.isSwiftUIEmptyView else {
             return
@@ -689,17 +844,26 @@ public final class List : View, Renderable {
 
         let itemRenderable = itemTransformer?(content) ?? content
         let listItemModifier = ListItemModifier.combined(for: itemRenderable)
+        let rowBackground = listItemModifier.background
         var itemModifier: Modifier = Modifier
-        if listItemModifier?.background == nil {
-            itemModifier = itemModifier.background(BackgroundColor(styling: styling.withStyle(ListStyle.plain), isItem: isItem))
+        if rowBackground == nil {
+            itemModifier = itemModifier.background(BackgroundColor(styling: styling, isItem: isItem))
         }
 
         // The given modifiers include elevation shadow for dragging, etc that need to go before the others
         let containerContext = context.content(modifier: modifier.then(itemModifier).then(context.modifier))
         let contentContext = context.content()
-        let contentModifier = Self.contentModifier(level: level)
+        let rowInsets = listItemModifier.insets
+        let contentModifier = Self.contentModifier(level: level, insets: rowInsets)
         let renderContainer: @Composable (ComposeContext) -> Void = { context in
-            Column(modifier: context.modifier) {
+            let hasSeparator = listItemModifier.separator != Visibility.hidden
+            let separatorColor = Color.separator.colorImpl()
+            let separatorBounds = remember { mutableStateOf(IntRect.Zero) }
+            let separatorModifier = hasSeparator ? Modifier.drawBehind {
+                let bounds = separatorBounds.value
+                drawRect(color: separatorColor, topLeft: Offset(Float(bounds.left), Float(bounds.top)), size: Size(Float(bounds.width), Float(bounds.height)))
+            } : Modifier
+            Layout(modifier: context.modifier.then(separatorModifier), content: {
                 let placement = EnvironmentValues.shared._placement
                 EnvironmentValues.shared.setValues {
                     $0.set_placement(placement.union(ViewPlacement.listItem))
@@ -707,27 +871,49 @@ public final class List : View, Renderable {
                 } in: {
                     Self.RenderItemContent(item: itemRenderable, context: contentContext, modifier: contentModifier)
                 }
-                if listItemModifier?.separator != Visibility.hidden {
-                    Self.RenderSeparator(level: level)
+            }) { measurables, constraints in
+                let separatorHeight = hasSeparator ? 1.dp.roundToPx() : 0
+                let maxHeight = constraints.hasBoundedHeight ? max(0, constraints.maxHeight - separatorHeight) : Constraints.Infinity
+                let row = measurables[0].measure(constraints.copy(minHeight: 0, maxHeight: maxHeight))
+                return layout(width: row.width, height: max(constraints.minHeight, row.height + separatorHeight)) {
+                    row.placeRelative(0, 0)
+                    guard hasSeparator else {
+                        return
+                    }
+                    // Read the guides only once the row is placed. Reading alignment lines while measuring lays out the
+                    // row's content before the row itself is placed, which can crash Compose when a lazy list measures
+                    // rows during scrolling ("LayoutNode N not found in RectList")
+                    let isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+                    // By default the separator starts at the row content's leading edge, like iOS
+                    let inset = ((rowInsets?.leading ?? Self.horizontalItemInset) + level * Self.levelInset).dp.roundToPx()
+                    let leadingGuide = row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorLeading, isRtl: isRtl)]
+                    let trailingGuide = row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorTrailing, isRtl: isRtl)]
+                    let leading = leadingGuide == AlignmentLine.Unspecified ? (isRtl ? row.width - inset : inset) : leadingGuide
+                    let trailingInset = styling.hasInsetRows ? Self.horizontalItemInset.dp.roundToPx() : 0
+                    let trailing = trailingGuide == AlignmentLine.Unspecified ? (isRtl ? trailingInset : row.width - trailingInset) : trailingGuide
+                    let left = max(0, min(row.width, isRtl ? trailing : leading))
+                    let right = max(left, min(row.width, isRtl ? leading : trailing))
+                    separatorBounds.value = IntRect(left, row.height, right, row.height + separatorHeight)
                 }
             }
         }
 
-        if let background = listItemModifier?.background {
+        if let rowBackground {
+            // The background fills the whole row, including its insets and separator, and is clipped with the section's corners
             TargetViewLayout(context: containerContext, isOverlay: false, alignment: Alignment.center, target: renderContainer, dependent: {
-                background.Compose(context: $0)
+                rowBackground.Compose(context: $0)
             })
         } else {
             renderContainer(containerContext)
         }
     }
 
-    @Composable private func RenderEditableItem(content: Renderable, level: Int, context: ComposeContext, modifier: Modifier, styling: ListStyling, objectsBinding: Binding<RandomAccessCollection<Any>>? = nil, key: String?, index: Int, editActions: EditActions = [], onDelete: ((IndexSet) -> Void)?, onMove: ((IndexSet, Int) -> Void)?, reorderableState: ReorderableLazyListState, activeSwipeKey: MutableState<String?>) {
+    @Composable private func RenderEditableItem(content: Renderable, level: Int, context: ComposeContext, modifier: Modifier, decorationModifier: Modifier, styling: ListStyling, objectsBinding: Binding<RandomAccessCollection<Any>>? = nil, key: String?, index: Int, editActions: EditActions = [], onDelete: ((IndexSet) -> Void)?, onMove: ((IndexSet, Int) -> Void)?, reorderableState: ReorderableLazyListState, activeSwipeKey: MutableState<String?>) {
         guard !content.isSwiftUIEmptyView else {
             return
         }
         guard let key else {
-            RenderItem(content: content, level: level, context: context, modifier: modifier, styling: styling)
+            RenderItem(content: content, level: level, context: context, modifier: modifier.then(decorationModifier), styling: styling)
             return
         }
         let editActionsModifier = EditActionsModifier.combined(for: content)
@@ -736,9 +922,10 @@ public final class List : View, Renderable {
         let trailingSwipe = swipeConfigs.trailing
         let hasUserSwipe = leadingSwipe != nil || trailingSwipe != nil
         let isDeleteEnabled = (editActions.contains(.delete) || onDelete != nil) && editActionsModifier.isDeleteDisabled != true
-        let isMoveEnabled = (editActions.contains(.move) || onMove != nil) && editActionsModifier.isMoveDisabled != true
-        guard isDeleteEnabled || isMoveEnabled || hasUserSwipe else {
-            RenderItem(content: content, level: level, context: context, modifier: modifier, styling: styling)
+        let hasMoveAction = editActions.contains(.move) || onMove != nil
+        let isMoveEnabled = hasMoveAction && editActionsModifier.isMoveDisabled != true
+        guard isDeleteEnabled || hasMoveAction || hasUserSwipe else {
+            RenderItem(content: content, level: level, context: context, modifier: modifier.then(decorationModifier), styling: styling)
             return
         }
 
@@ -803,10 +990,12 @@ public final class List : View, Renderable {
             }
         }
 
-        if isMoveEnabled {
-            RenderReorderableItem(reorderableState: reorderableState, key: key, modifier: modifier, content: itemContent)
+        // Keep the row's composition mounted when moveDisabled changes with edit mode.
+        // Only the gesture changes; remembered child state (including image painters) survives.
+        if hasMoveAction {
+            RenderReorderableItem(reorderableState: reorderableState, key: key, modifier: modifier, decorationModifier: decorationModifier, isMoveEnabled: isMoveEnabled, content: itemContent)
         } else {
-            itemContent(modifier)
+            itemContent(modifier.then(decorationModifier))
         }
     }
 
@@ -901,6 +1090,9 @@ public final class List : View, Renderable {
                 decayAnimationSpec: exponentialDecay<Float>()
             )
         }
+        let interactionSource = remember { MutableInteractionSource() }
+        let isDragging = interactionSource.collectIsDraggedAsState()
+        let haptic = LocalHapticFeedback.current
         let rowWidthPxState = remember { mutableFloatStateOf(Float(0)) }
         /* Natural (content-sized) buttons-row width per edge, captured via
            onSizeChanged when the reveal is in natural-layout mode. Defaults
@@ -928,36 +1120,6 @@ public final class List : View, Renderable {
                 }
             } else if cur != SwipeAnchor.trailingFull && cur != SwipeAnchor.leadingFull {
                 activeSwipeKey.value = rowKey
-            }
-        }
-
-        /* When the row actually settles on a full-swipe anchor, fire the
-           primary action (and optional auto-delete for destructive), then
-           snap back to closed. */
-        LaunchedEffect(anchoredState.settledValue) {
-            let settled = anchoredState.settledValue
-            if settled == SwipeAnchor.trailingFull {
-                if let action = trailingFullSwipeTarget?.action {
-                    action()
-                }
-                if trailingFullSwipeTarget?.role == ButtonRole.destructive, let onDestructiveDelete {
-                    onDestructiveDelete()
-                }
-                anchoredState.snapTo(SwipeAnchor.closed)
-                if activeSwipeKey.value == rowKey {
-                    activeSwipeKey.value = nil
-                }
-            } else if settled == SwipeAnchor.leadingFull {
-                if let action = leadingFullSwipeTarget?.action {
-                    action()
-                }
-                if leadingFullSwipeTarget?.role == ButtonRole.destructive, let onDestructiveDelete {
-                    onDestructiveDelete()
-                }
-                anchoredState.snapTo(SwipeAnchor.closed)
-                if activeSwipeKey.value == rowKey {
-                    activeSwipeKey.value = nil
-                }
             }
         }
 
@@ -990,6 +1152,11 @@ public final class List : View, Renderable {
                transition is animated to smooth out the moment of takeover. */
             let trailingFullSwipeActive = allowsTrailingFullSwipe && revealedTrailingPx > rowWidthPx * swipeFullSwipeFraction
             let leadingFullSwipeActive = allowsLeadingFullSwipe && revealedLeadingPx > rowWidthPx * swipeFullSwipeFraction
+            LaunchedEffect(trailingFullSwipeActive, leadingFullSwipeActive) {
+                if isDragging.value {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            }
             let trailingFullSwipeAnim = animateFloatAsState(targetValue: trailingFullSwipeActive ? Float(1) : Float(0)).value
             let leadingFullSwipeAnim = animateFloatAsState(targetValue: leadingFullSwipeActive ? Float(1) : Float(0)).value
 
@@ -997,17 +1164,19 @@ public final class List : View, Renderable {
                share the row's current revealed (stretched) width. The primary
                action (destructive if present, else the edge-most) absorbs all
                additional width during full-swipe takeover; other buttons
-               proportionally shrink to zero. The direction guards ensure only
-               one edge's reveal renders at any non-zero offset. */
-            let leadingUseStretch = leadingButtons.size > 0 && revealedLeadingPx > leadingNaturalPx + Float(1)
-            let trailingUseStretch = trailingButtons.size > 0 && revealedTrailingPx > trailingNaturalPx + Float(1)
+               proportionally shrink to zero. Only compose the revealed edge:
+               building hidden labels and symbols for every closed row stalls
+               scrolling. Until its first measurement, the edge uses the
+               count-based natural-width fallback above. */
+            let leadingUseStretch = leadingButtons.size > 0 && (revealedLeadingPx > leadingNaturalPx + Float(1) || leadingFullSwipeAnim > Float(0))
+            let trailingUseStretch = trailingButtons.size > 0 && (revealedTrailingPx > trailingNaturalPx + Float(1) || trailingFullSwipeAnim > Float(0))
             let leadingCount = Float(leadingButtons.size)
             let trailingCount = Float(trailingButtons.size)
 
-            if leadingButtons.size > 0 && curOffset >= Float(0) {
+            if leadingButtons.size > 0 && curOffset > Float(0) {
                 Box(modifier: Modifier.matchParentSize(), contentAlignment: androidx.compose.ui.Alignment.CenterStart) {
                     if leadingUseStretch {
-                        let rowWidthDp = with(density) { revealedLeadingPx.toDp() }
+                        let rowWidthDp = with(density) { max(revealedLeadingPx, leadingNaturalPx).toDp() }
                         Row(modifier: Modifier.fillMaxHeight().width(rowWidthDp)) {
                             for button in leadingButtons {
                                 let isPrimary = button === leadingFullSwipeTarget
@@ -1047,10 +1216,10 @@ public final class List : View, Renderable {
                     }
                 }
             }
-            if trailingButtons.size > 0 && curOffset <= Float(0) {
+            if trailingButtons.size > 0 && curOffset < Float(0) {
                 Box(modifier: Modifier.matchParentSize(), contentAlignment: androidx.compose.ui.Alignment.CenterEnd) {
                     if trailingUseStretch {
-                        let rowWidthDp = with(density) { revealedTrailingPx.toDp() }
+                        let rowWidthDp = with(density) { max(revealedTrailingPx, trailingNaturalPx).toDp() }
                         Row(modifier: Modifier.fillMaxHeight().width(rowWidthDp)) {
                             for button in trailingButtons {
                                 let isPrimary = button === trailingFullSwipeTarget
@@ -1133,7 +1302,49 @@ public final class List : View, Renderable {
                     let o = anchoredState.offset
                     IntOffset(o.isNaN() ? 0 : o.toInt(), 0)
                 }
-                .anchoredDraggable(state: anchoredState, orientation: Orientation.Horizontal)
+                .draggable(
+                    state: rememberDraggableState { delta in
+                        _ = anchoredState.dispatchRawDelta(delta)
+                    },
+                    orientation: Orientation.Horizontal,
+                    reverseDirection: LocalLayoutDirection.current == LayoutDirection.Rtl,
+                    interactionSource: interactionSource,
+                    startDragImmediately: anchoredState.isAnimationRunning,
+                    onDragStarted: { _ in
+                        anchoredState.anchoredDrag(dragPriority: MutatePriority.UserInput) { _ in }
+                        activeSwipeKey.value = rowKey
+                    },
+                    onDragStopped: { velocity in
+                        let offset = anchoredState.offset
+                        let trailingFull = allowsTrailingFullSwipe && -offset > rowWidthPxState.value * swipeFullSwipeFraction
+                        let leadingFull = allowsLeadingFullSwipe && offset > rowWidthPxState.value * swipeFullSwipeFraction
+                        if trailingFull || leadingFull {
+                            let button = trailingFull ? trailingFullSwipeTarget : leadingFullSwipeTarget
+                            if button?.role == ButtonRole.destructive && onDestructiveDelete != nil {
+                                anchoredState.animateTo(trailingFull ? SwipeAnchor.trailingFull : SwipeAnchor.leadingFull)
+                            }
+                            button?.action?()
+                            if button?.role == ButtonRole.destructive, let onDestructiveDelete {
+                                onDestructiveDelete()
+                            }
+                            anchoredState.animateTo(SwipeAnchor.closed)
+                        } else {
+                            let projectedOffset = offset + velocity * swipeVelocityProjectionSeconds
+                            let target: SwipeAnchor
+                            if offset > Float(0) && projectedOffset > leadingOpenPx * Float(0.5) && leadingButtons.size > 0 {
+                                target = SwipeAnchor.leadingOpen
+                            } else if offset < Float(0) && projectedOffset < trailingOpenPx * Float(0.5) && trailingButtons.size > 0 {
+                                target = SwipeAnchor.trailingOpen
+                            } else {
+                                target = SwipeAnchor.closed
+                            }
+                            anchoredState.animateTo(target)
+                        }
+                        if anchoredState.currentValue == SwipeAnchor.closed && activeSwipeKey.value == rowKey {
+                            activeSwipeKey.value = nil
+                        }
+                    }
+                )
             ) {
                 RenderItem(content: content, level: level, context: context, styling: styling)
                 /* Subtle scrim that intensifies with swipe progress so the row
@@ -1243,22 +1454,24 @@ public final class List : View, Renderable {
         }
     }
 
-    @Composable private func RenderReorderableItem(reorderableState: ReorderableLazyListState, key: String, modifier: Modifier, content: @Composable (Modifier) -> Void) {
+    @Composable private func RenderReorderableItem(reorderableState: ReorderableLazyListState, key: String, modifier: Modifier, decorationModifier: Modifier, isMoveEnabled: Bool, content: @Composable (Modifier) -> Void) {
         ReorderableItem(state: reorderableState, key: key, defaultDraggingModifier: modifier) { dragging in
-            var itemModifier = Modifier.detectReorderAfterLongPress(reorderableState)
-            if dragging {
-                let elevation = animateDpAsState(8.dp)
-                itemModifier = itemModifier.shadow(elevation.value)
+            var itemModifier: Modifier = Modifier
+            if isMoveEnabled {
+                itemModifier = itemModifier.detectReorderAfterLongPress(reorderableState)
             }
-            content(itemModifier)
+            let elevation = animateDpAsState(targetValue: dragging ? 8.dp : 0.dp, animationSpec: tween(durationMillis: 200))
+            content(itemModifier.shadow(elevation.value).then(decorationModifier))
         }
     }
 
-    @Composable private func RenderSectionHeader(content: Renderable, context: ComposeContext, modifier: Modifier = Modifier, styling: ListStyling, isTop: Bool) {
+    /// - Parameter expansion: Makes the header toggle its section with a chevron, or nil if the header does not toggle.
+    @Composable private func RenderSectionHeader(content: Renderable, context: ComposeContext, modifier: Modifier = Modifier, styling: ListStyling, isTop: Bool, expansion: ListSectionExpansion? = nil) {
         let backgroundColor = BackgroundColor(styling: styling, isItem: false)
         let containerModifier = modifier.fillMaxWidth()
-            .zIndex(Float(0.5))
-            .background(backgroundColor)
+            .heightIn(min: styling.style == .plain ? 0.dp : Self.verticalItemInset.dp)
+            .zIndex(styling.style == .plain ? Float(0.5) : Float(-0.5))
+            .background(styling.style == .plain ? backgroundColor : androidx.compose.ui.graphics.Color.Transparent)
             .then(context.modifier)
         var contentModifier = Modifier.fillMaxWidth()
         if isTop && styling.style != .plain {
@@ -1272,12 +1485,53 @@ public final class List : View, Renderable {
                     $0.set_listSectionHeaderStyle(styling.style)
                     return ComposeResult.ok
                 } in: {
-                    content.Render(context: context.content(modifier: contentModifier))
+                    if let expansion {
+                        RenderCollapsibleSectionHeader(content: content, context: context, modifier: contentModifier, expansion: expansion)
+                    } else {
+                        content.Render(context: context.content(modifier: contentModifier))
+                    }
                 }
             }
-            if styling.style != ListStyle.plain {
-                RenderRoundedCorners(isTop: true, fill: backgroundColor)
+        }
+    }
+
+    /// Render a header that toggles its section, with a trailing chevron that turns down while expanded, as on iOS.
+    @Composable private func RenderCollapsibleSectionHeader(content: Renderable, context: ComposeContext, modifier: Modifier, expansion: ListSectionExpansion) {
+        let contentContext = context.content()
+        let rotationAngle = Float(expansion.isExpanded ? 90 : 0).asAnimatable(context: contentContext)
+        let isRTL = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+        let tint = (EnvironmentValues.shared._tint ?? Color.accentColor).colorImpl()
+        let toggleModifier = Modifier.clickable(role: Role.Button) {
+            withAnimation { expansion.toggle() }
+        }
+        Row(modifier: toggleModifier.then(modifier), verticalAlignment: androidx.compose.ui.Alignment.CenterVertically) {
+            Box(modifier: Modifier.padding(end: 8.dp).weight(Float(1.0))) {
+                content.Render(context: contentContext)
             }
+            Icon(modifier = Modifier.rotate(rotationAngle.value), imageVector: isRTL ? Icons.Outlined.KeyboardArrowLeft : Icons.Outlined.KeyboardArrowRight, contentDescription: nil, tint: tint)
+        }
+    }
+
+    /// Render section content that collapses when any of its enclosing sections collapses.
+    ///
+    /// Collapsed rows stay in the lazy list with no height, so item indices, scrolling to an ID, and moves are unaffected.
+    /// - Parameters:
+    ///   - expansions: The expansions of the enclosing collapsible sections. Empty if the content never collapses.
+    ///   - modifier: The lazy item's placement modifier, which must stay on the item's root layout.
+    @Composable private func RenderCollapsible(expansions: [ListSectionExpansion], modifier: Modifier, content: @Composable (Modifier) -> Void) {
+        guard !expansions.isEmpty else {
+            content(modifier)
+            return
+        }
+        var isExpanded = true
+        for expansion in expansions {
+            // Read every expansion so the content observes each enclosing section
+            isExpanded = expansion.isExpanded && isExpanded
+        }
+        // Expand and collapse only within an animation, as on iOS
+        let isAnimated = Animation.current(isAnimating: false) != nil
+        AnimatedVisibility(visible: isExpanded, modifier: modifier, enter: isAnimated ? expandVertically() : EnterTransition.None, exit: isAnimated ? shrinkVertically() : ExitTransition.None) {
+            content(Modifier)
         }
     }
 
@@ -1292,10 +1546,8 @@ public final class List : View, Renderable {
             }
             RenderItem(content: footerContent, level: 0, context: context, modifier: modifier, styling: styling, isItem: false)
         } else {
-            let backgroundColor = BackgroundColor(styling: styling, isItem: false)
-            let containerModifier = modifier.offset(y: -1.dp) // Cover last row's divider
-                .zIndex(Float(0.5))
-                .background(backgroundColor)
+            let containerModifier = modifier.heightIn(min: Self.verticalItemInset.dp)
+                .zIndex(Float(-0.5))
                 .then(context.modifier)
             let contentModifier = Modifier.fillMaxWidth().padding(horizontal: Self.horizontalItemInset.dp, vertical: Self.verticalItemInset.dp)
             Box(modifier: containerModifier, contentAlignment: androidx.compose.ui.Alignment.TopCenter) {
@@ -1307,14 +1559,13 @@ public final class List : View, Renderable {
                         content.Render(context: context.content(modifier: contentModifier))
                     }
                 }
-                RenderRoundedCorners(isTop: false, fill: backgroundColor)
             }
         }
     }
 
     /// - Warning: Only call for non-.plain styles or with a positive safe area height. This is distinct from having this function detect
     /// .plain and zero-height and return without rendering. That causes .plain style lists to have a weird rubber banding effect on overscroll.
-    @Composable private func RenderHeader(styling: ListStyling, safeAreaHeight: Dp, hasTopSection: Bool) {
+    @Composable private func RenderHeader(styling: ListStyling, safeAreaHeight: Dp) {
         var height = safeAreaHeight
         if styling.style != .plain {
             height += Self.verticalInset.dp
@@ -1322,77 +1573,43 @@ public final class List : View, Renderable {
         let backgroundColor = BackgroundColor(styling: styling, isItem: false)
         let modifier = Modifier.fillMaxWidth()
             .height(height)
-            .zIndex(Float(0.5))
+            .zIndex(styling.style == .plain ? Float(0.5) : Float(-1.0))
             .background(backgroundColor)
-        Box(modifier: modifier, contentAlignment: androidx.compose.ui.Alignment.BottomCenter) {
-            if !hasTopSection && styling.style != .plain {
-                RenderRoundedCorners(isTop: true, fill: backgroundColor)
-            }
-        }
+        Box(modifier: modifier)
     }
 
     /// - Warning: Only call for non-.plain styles or with a positive safe area height. This is distinct from having this function detect
     /// .plain and zero-height and return without rendering. That causes .plain style lists to have a weird rubber banding effect on overscroll.
     @Composable private func RenderFooter(styling: ListStyling, modifier: Modifier = Modifier, safeAreaHeight: Dp, hasBottomSection: Bool) {
         var height = safeAreaHeight
-        var offset = 0.dp
         if styling.style != .plain {
             height += Self.verticalInset.dp
-            offset = -1.dp // Cover last row's divider
         }
         let backgroundColor = BackgroundColor(styling: styling, isItem: false)
+        // Grouped rows clip their own corners. This spacer must not paint over
+        // section content while its placement animates to the new list height.
         let containerModifier = modifier.fillMaxWidth()
             .height(height)
-            .offset(y: offset)
-            .zIndex(Float(0.5))
-            .background(backgroundColor)
-        Box(modifier: containerModifier, contentAlignment: androidx.compose.ui.Alignment.TopCenter) {
-            if !hasBottomSection && styling.style != .plain {
-                RenderRoundedCorners(isTop: false, fill: backgroundColor)
-            }
-        }
-    }
-
-    @Composable private func RenderRoundedCorners(isTop: Bool, fill: androidx.compose.ui.graphics.Color) {
-        let shape = GenericShape { size, _ in
-            let rect = Rect(left: Float(0.0), top: Float(0.0), right: size.width, bottom: size.height)
-            let rectPath = androidx.compose.ui.graphics.Path()
-            rectPath.addRect(rect)
-            let roundRect: RoundRect
-            if isTop {
-                roundRect = RoundRect(rect, topLeft: CornerRadius(size.height), topRight: CornerRadius(size.height))
-            } else {
-                roundRect = RoundRect(rect, bottomLeft: CornerRadius(size.height), bottomRight: CornerRadius(size.height))
-            }
-            let roundedRectPath = androidx.compose.ui.graphics.Path()
-            roundedRectPath.addRoundRect(roundRect)
-            addPath(combine(PathOperation.Difference, rectPath, roundedRectPath))
-        }
-        let offset = isTop ? listSectionCornerRadius.dp : -listSectionCornerRadius.dp
-        let modifier = Modifier
-            .fillMaxWidth()
-            .height(listSectionCornerRadius.dp)
-            .offset(y: offset)
-            .clip(shape)
-            .background(fill)
-        Box(modifier: modifier)
+            .zIndex(hasBottomSection ? Float(-0.5) : Float(0.5))
+            .background(styling.style == .plain ? backgroundColor : androidx.compose.ui.graphics.Color.Transparent)
+        Box(modifier: containerModifier)
     }
 
     @Composable private func RenderSearchField(state: SearchableState, context: ComposeContext, styling: ListStyling, safeAreaHeight: Dp) {
-        var modifier = Modifier.background(BackgroundColor(styling: styling, isItem: false))
-        if styling.style == ListStyle.plain {
-            modifier = modifier.padding(top: Self.verticalInset.dp + safeAreaHeight, start: Self.horizontalInset.dp, end: Self.horizontalInset.dp, bottom: Self.verticalInset.dp)
-        } else {
-            modifier = modifier.padding(top: Self.verticalInset.dp + safeAreaHeight)
-        }
-        modifier = modifier.fillMaxWidth()
+        // Inset styles already pad the whole list horizontally, and non-plain styles follow the field with a header spacer
+        let horizontalPadding = styling.hasInsetRows ? 0.0 : Self.horizontalInset
+        let bottomPadding = styling.style == .plain ? Self.verticalInset : 0.0
+        let modifier = Modifier.background(BackgroundColor(styling: styling, isItem: false))
+            .padding(start: horizontalPadding.dp, top: Self.verticalInset.dp + safeAreaHeight, end: horizontalPadding.dp, bottom: bottomPadding.dp)
+            .fillMaxWidth()
         SearchField(state: state, context: context.content(modifier: modifier))
     }
 
+    /// The list's background color, or a row's background color when `isItem` is true.
     @Composable private func BackgroundColor(styling: ListStyling, isItem: Bool) -> androidx.compose.ui.graphics.Color {
         if !isItem && styling.backgroundVisibility == Visibility.hidden {
             return Color.clear.colorImpl()
-        } else if styling.style == ListStyle.plain {
+        } else if isItem || styling.style == .plain || styling.style == .inset {
             return Color.background.colorImpl()
         } else {
             return Color.systemBarBackground.colorImpl()
@@ -1446,16 +1663,49 @@ public func List<Data, ObjectType>(_ data: Binding<Data>, id: (ObjectType) -> An
 }
 #endif
 
+/// A list's appearance. `.automatic` and `.sidebar` render as `.insetGrouped`, which is the iOS default, and `.sidebar` sections collapse.
+// SKIP INSERT: @Stable // Immutable, so Compose can skip row functions that take it
 struct ListStyling: Equatable {
     let style: ListStyle
     let backgroundVisibility: Visibility
+    let cornerRadius: CGFloat
 
-    func withStyle(_ style: ListStyle) -> ListStyling {
-        return ListStyling(style: style, backgroundVisibility: backgroundVisibility)
+    /// Whether rows are inset from the list's edges in rounded sections, rather than spanning the list.
+    var hasInsetRows: Bool {
+        return style != .plain && style != .grouped
     }
 }
 
 #if SKIP
+/// How a collapsible list section expands: through its `Section(isExpanded:)` binding, or through the list's sidebar state.
+struct ListSectionExpansion {
+    let key: String
+    let binding: Binding<Bool>?
+    let collapsedKeys: MutableState<Set<String>>
+
+    /// Reading this in a composable observes the section's expansion.
+    var isExpanded: Bool {
+        if let binding {
+            return binding.wrappedValue
+        }
+        return !collapsedKeys.value.contains(key)
+    }
+
+    func toggle() {
+        if let binding {
+            binding.wrappedValue = !binding.wrappedValue
+            return
+        }
+        var keys = collapsedKeys.value
+        if keys.contains(key) {
+            keys.remove(key)
+        } else {
+            keys.insert(key)
+        }
+        collapsedKeys.value = keys
+    }
+}
+
 @Stable struct ListArguments: Equatable {
     let headerSafeAreaHeight: Dp
     let footerSafeAreaHeight: Dp
@@ -1463,6 +1713,9 @@ struct ListStyling: Equatable {
 }
 #endif
 
+/// The behavior and appearance of a list.
+///
+/// Raw values match the `identifier` of each SkipSwiftUI list style, which bridges them.
 public struct ListStyle: RawRepresentable, Equatable {
     public let rawValue: Int
 
@@ -1470,20 +1723,22 @@ public struct ListStyle: RawRepresentable, Equatable {
         self.rawValue = rawValue
     }
 
+    /// The platform default, which is `.insetGrouped`.
     public static let automatic = ListStyle(rawValue: 0) // For bridging
 
-    @available(*, unavailable)
+    /// An inset grouped list whose section headers collapse and expand their sections.
     public static let sidebar = ListStyle(rawValue: 1) // For bridging
 
-    @available(*, unavailable)
+    /// Rows inset from the list's edges in rounded sections, on the grouped background.
     public static let insetGrouped = ListStyle(rawValue: 2) // For bridging
 
-    @available(*, unavailable)
+    /// Full-width rows on the grouped background.
     public static let grouped = ListStyle(rawValue: 3) // For bridging
 
-    @available(*, unavailable)
+    /// Rows inset from the list's edges in rounded sections, on the plain background.
     public static let inset = ListStyle(rawValue: 4) // For bridging
 
+    /// Full-width rows with pinned section headers.
     public static let plain = ListStyle(rawValue: 5) // For bridging
 }
 
@@ -1542,6 +1797,15 @@ extension View {
         return self
     }
 
+    // SKIP @bridge
+    public func listSectionCornerRadius(_ radius: CGFloat) -> any View {
+        #if SKIP
+        return environment(\._listSectionCornerRadius, max(0.0, radius), affectsEvaluate: false)
+        #else
+        return self
+        #endif
+    }
+
     public func listStyle(_ style: ListStyle) -> some View {
         #if SKIP
         return environment(\._listStyle, style, affectsEvaluate: false)
@@ -1569,9 +1833,20 @@ extension View {
         return self
     }
 
-    @available(*, unavailable)
+    /// Replaces the row's default insets. Pass `nil` to use the default insets.
+    ///
+    /// The row keeps its minimum height, so small insets do not shrink a short row.
     public func listRowInsets(_ insets: EdgeInsets?) -> some View {
+        #if SKIP
+        return ModifiedContent(content: self, modifier: ListItemModifier(insets: insets))
+        #else
         return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func listRowInsets(bridgedTop: Double, bridgedLeading: Double, bridgedBottom: Double, bridgedTrailing: Double) -> any View {
+        return listRowInsets(EdgeInsets(top: bridgedTop, leading: bridgedLeading, bottom: bridgedBottom, trailing: bridgedTrailing))
     }
 
     // SKIP @bridge
@@ -1596,27 +1871,33 @@ extension View {
 }
 
 #if SKIP
+/// Carries a row's `listRowBackground`, `listRowSeparator`, and `listRowInsets` values. Immutable.
 final class ListItemModifier: RenderModifier {
     let background: View?
     let separator: Visibility?
+    let insets: EdgeInsets?
 
-    init(background: View? = nil, separator: Visibility? = nil) {
+    init(background: View? = nil, separator: Visibility? = nil, insets: EdgeInsets? = nil) {
         self.background = background
         self.separator = separator
+        self.insets = insets
         super.init()
     }
 
+    /// Merges the row's list item modifiers. The outermost value of each property wins.
     static func combined(for renderable: Renderable) -> ListItemModifier {
         var background: View? = nil
         var separator: Visibility? = nil
+        var insets: EdgeInsets? = nil
         renderable.forEachModifier {
             if let listItemModifier = $0 as? ListItemModifier {
                 background = background ?? listItemModifier.background
                 separator = separator ?? listItemModifier.separator
+                insets = insets ?? listItemModifier.insets
             }
             return nil
         }
-        return ListItemModifier(background: background, separator: separator)
+        return ListItemModifier(background: background, separator: separator, insets: insets)
     }
 }
 #endif
