@@ -354,8 +354,8 @@ final class ScrollViewDriver: ScrollDriver {
     }
 
     var geometry: ScrollGeometry {
-        // As on iOS, the content's padding is reported as insets: the offset is -insets at the start, and the content
-        // and container sizes leave the insets out
+        // As on iOS, the content's padding is reported as insets: the offset is -insets at the start, and the content and
+        // container sizes leave the insets out
         let start = Double(insets.start) / Double(density)
         let end = Double(insets.end) / Double(density)
         let offset = Double(state.value) / Double(density) - start
@@ -452,23 +452,22 @@ final class LazyScrollDriver: ScrollDriver {
     /// The space at the top and bottom of the content that bars cover, in points, which aligning a view leaves clear.
     /// It is part of the content, as a list's header and footer items are.
     let contentInsets = mutableStateOf(EdgeInsets())
-    /// Whether geometry reports the container's content padding, such as for `safeAreaInset`, as its insets. A list
-    /// reports `contentInsets` instead.
-    let reportsPaddingAsInsets: Bool
+    /// Whether this is a `List`, whose container is its full size on iOS. A lazy stack or grid scrolls as a `ScrollView`,
+    /// whose container leaves out its insets.
+    let isList: Bool
     /// Sparse Fenwick trees of measured list item sizes and measured item counts, keyed by one-based index. They let
     /// geometry use the visible stride for unmeasured items and exact corrections for measured ones.
     private var measuredSizeTree: kotlin.collections.MutableMap<Int, Double> = mutableMapOf()
     private var measuredCountTree: kotlin.collections.MutableMap<Int, Int> = mutableMapOf()
     private var measuredSizes: kotlin.collections.MutableMap<Int, Int> = mutableMapOf()
     private var measuredItemsCount = 0
-    private var measuredItemsRevision = -1
 
-    init(list: LazyListState? = nil, grid: LazyGridState? = nil, items: MutableState<LazyItemCollector>, density: Float, reportsPaddingAsInsets: Bool = true) {
+    init(list: LazyListState? = nil, grid: LazyGridState? = nil, items: MutableState<LazyItemCollector>, density: Float, isList: Bool = false) {
         self.list = list
         self.grid = grid
         self.items = items
         self.density = density
-        self.reportsPaddingAsInsets = reportsPaddingAsInsets
+        self.isList = isList
     }
 
     var interactionSource: InteractionSource {
@@ -490,39 +489,39 @@ final class LazyScrollDriver: ScrollDriver {
         } else {
             extent = (offset: Double(firstIndex) * stride + Double(firstOffset), length: Double(total) * stride)
         }
-        // As on iOS, the offset is -insets at the start, and the content size leaves out the insets
-        let insets: EdgeInsets
-        var length = max(0.0, extent.length - Double(spacing)) / scale
-        var container = CGSize(width: Double(viewport.width) / scale, height: Double(viewport.height) / scale)
-        if reportsPaddingAsInsets {
-            // The padding is outside the items, and the container leaves it out
-            let start = Double(list?.layoutInfo.beforeContentPadding ?? grid!.layoutInfo.beforeContentPadding) / scale
-            let end = Double(list?.layoutInfo.afterContentPadding ?? grid!.layoutInfo.afterContentPadding) / scale
-            insets = isVertical ? EdgeInsets(top: start, leading: 0.0, bottom: end, trailing: 0.0) : EdgeInsets(top: 0.0, leading: start, bottom: 0.0, trailing: end)
-            if isVertical {
-                container.height = max(0.0, container.height - start - end)
-            } else {
-                container.width = max(0.0, container.width - start - end)
-            }
-        } else {
-            // A list's header and footer items hold its insets
-            insets = contentInsets.value
-            length = max(0.0, length - (isVertical ? insets.top + insets.bottom : insets.leading + insets.trailing))
+        // As on iOS, the insets are the content padding, such as for safeAreaInset, plus a list's header and footer
+        // space. The offset is -insets at the start, and the content size leaves the insets out
+        let paddingStart = Double(list?.layoutInfo.beforeContentPadding ?? grid!.layoutInfo.beforeContentPadding) / scale
+        let paddingEnd = Double(list?.layoutInfo.afterContentPadding ?? grid!.layoutInfo.afterContentPadding) / scale
+        let itemInsets = contentInsets.value
+        let insets = isVertical ? EdgeInsets(top: paddingStart + itemInsets.top, leading: 0.0, bottom: paddingEnd + itemInsets.bottom, trailing: 0.0) : EdgeInsets(top: 0.0, leading: paddingStart + itemInsets.leading, bottom: 0.0, trailing: paddingEnd + itemInsets.trailing)
+        // A list's header and footer items are part of the measured content, while the padding is not
+        let itemInsetLength = isVertical ? itemInsets.top + itemInsets.bottom : itemInsets.leading + itemInsets.trailing
+        let length = max(0.0, max(0.0, extent.length - Double(spacing)) / scale - itemInsetLength)
+        let visibleSize = CGSize(width: Double(viewport.width) / scale, height: Double(viewport.height) / scale)
+        var container = visibleSize
+        if !isList {
+            // A lazy stack or grid scrolls as a ScrollView, whose container leaves out its insets
+            container = CGSize(width: max(0.0, visibleSize.width - insets.leading - insets.trailing), height: max(0.0, visibleSize.height - insets.top - insets.bottom))
         }
         let offset = extent.offset / scale - (isVertical ? insets.top : insets.leading)
-        return ScrollGeometry(contentOffset: isVertical ? CGPoint(x: 0.0, y: offset) : CGPoint(x: offset, y: 0.0), contentSize: isVertical ? CGSize(width: container.width, height: length) : CGSize(width: length, height: container.height), contentInsets: insets, containerSize: container)
+        var geometry = ScrollGeometry(contentOffset: isVertical ? CGPoint(x: 0.0, y: offset) : CGPoint(x: offset, y: 0.0), contentSize: isVertical ? CGSize(width: visibleSize.width, height: length) : CGSize(width: length, height: visibleSize.height), contentInsets: insets, containerSize: container)
+        if isList {
+            geometry.visibleSize = visibleSize
+        }
+        return geometry
     }
 
     /// The estimated offset and length of a list's content in pixels, corrected by measured item sizes.
     private func measuredExtent(visible: kotlin.collections.List<(index: Int, start: Int, end: Int)>, total: Int, firstIndex: Int, firstOffset: Int, stride: Double) -> (offset: Double, length: Double) {
-        // Indexes change meaning when the collected items are rebuilt, even when their count stays the same
-        let itemsRevision = items.value.revision
-        if total != measuredItemsCount || itemsRevision != measuredItemsRevision {
+        // A new item count can shift every index, so start over. Changes that keep the count are corrected as their rows
+        // are measured again, which matches how iOS estimates lazy content. The items are rebuilt on every recomposition,
+        // so they can't tell a real change from an unrelated one
+        if total != measuredItemsCount {
             measuredSizeTree.clear()
             measuredCountTree.clear()
             measuredSizes.clear()
             measuredItemsCount = total
-            measuredItemsRevision = itemsRevision
         }
         let spacing = list!.layoutInfo.mainAxisItemSpacing
         for item in visible {
