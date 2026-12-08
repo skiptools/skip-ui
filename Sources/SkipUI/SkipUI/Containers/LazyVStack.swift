@@ -80,7 +80,7 @@ public struct LazyVStack : View, Renderable {
                 })
                 let density = LocalDensity.current.density
                 let driver = remember(listState) { LazyScrollDriver(list: listState, items: itemCollector, density: density) }
-                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
+                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, context: context)
 
                 EnvironmentValues.shared.setValues {
                     $0.set_scrollTargetBehavior(nil)
