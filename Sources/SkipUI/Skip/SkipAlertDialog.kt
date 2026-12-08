@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,36 +76,40 @@ fun SkipAlertDialog(
     tonalElevation: Dp = AlertDialogDefaults.TonalElevation,
     properties: DialogProperties = DialogProperties(),
 ) {
+    // A dialog has its own window registry. Keep its content under the presenting view's state holder.
+    val contentState = rememberSaveableStateHolder()
     Dialog(onDismissRequest = onDismissRequest, properties = properties) {
-        Box(
-            modifier = modifier
-                .sizeIn(minWidth = DialogMinWidth, maxWidth = DialogMaxWidth)
-                .then(Modifier.semantics { paneTitle = "Dialog" }),
-            propagateMinConstraints = true,
-        ) {
-            SkipAlertDialogContent(
-                buttons = {
-                    SkipAlertDialogFlowRow(
-                        mainAxisSpacing = ButtonsMainAxisSpacing,
-                        crossAxisSpacing = ButtonsCrossAxisSpacing,
-                    ) {
-                        for (btn in neutralButtons) { btn() }
-                        dismissButton?.let { it() }
-                        confirmButton()
-                    }
-                },
-                icon = icon,
-                title = title,
-                text = text,
-                textFields = textFields,
-                shape = shape,
-                containerColor = containerColor,
-                tonalElevation = tonalElevation,
-                buttonContentColor = MaterialTheme.colorScheme.primary,
-                iconContentColor = iconContentColor,
-                titleContentColor = titleContentColor,
-                textContentColor = textContentColor,
-            )
+        contentState.SaveableStateProvider(true) {
+            Box(
+                modifier = modifier
+                    .sizeIn(minWidth = DialogMinWidth, maxWidth = DialogMaxWidth)
+                    .then(Modifier.semantics { paneTitle = "Dialog" }),
+                propagateMinConstraints = true,
+            ) {
+                SkipAlertDialogContent(
+                    buttons = {
+                        SkipAlertDialogFlowRow(
+                            mainAxisSpacing = ButtonsMainAxisSpacing,
+                            crossAxisSpacing = ButtonsCrossAxisSpacing,
+                        ) {
+                            for (btn in neutralButtons) { btn() }
+                            dismissButton?.let { it() }
+                            confirmButton()
+                        }
+                    },
+                    icon = icon,
+                    title = title,
+                    text = text,
+                    textFields = textFields,
+                    shape = shape,
+                    containerColor = containerColor,
+                    tonalElevation = tonalElevation,
+                    buttonContentColor = MaterialTheme.colorScheme.primary,
+                    iconContentColor = iconContentColor,
+                    titleContentColor = titleContentColor,
+                    textContentColor = textContentColor,
+                )
+            }
         }
     }
 }
