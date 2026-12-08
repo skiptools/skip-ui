@@ -90,25 +90,14 @@ public struct LazyVGrid: View, Renderable {
                         gridState.animateScrollToItem(0)
                     }
                 })
-                let scrollToID = ScrollToIDAction(key: gridState) { id in
-                    if let itemIndex = itemCollector.value.index(for: id) {
-                        coroutineScope.launch {
-                            if Animation.isInWithAnimation {
-                                gridState.animateScrollToItem(itemIndex)
-                            } else {
-                                gridState.scrollToItem(itemIndex)
-                            }
-                        }
-                    }
-                }
-                PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: scrollToID)
-
-                // Observe scroll position changes and contribute them via preferences
-                ContributeScrollPosition(context: context, scrollState: gridState, itemCollector: itemCollector.value) { gridState.firstVisibleItemIndex }
+                let density = LocalDensity.current.density
+                let driver = remember(gridState) { LazyScrollDriver(grid: gridState, items: itemCollector, density: density) }
+                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, context: context)
 
                 // When scrolling, the edge effects belong to this container, not to scroll containers in its items
                 EnvironmentValues.shared.setValues {
                     $0.set_scrollTargetBehavior(nil)
+                    $0.clearScrollContainerValues()
                     if isScrollEnabled {
                         $0.set_scrollEdgeEffects(nil)
                     }
@@ -121,8 +110,8 @@ public struct LazyVGrid: View, Renderable {
                     }
                     // Keep the content clear of any bars we extend beneath
                     if safeAreaExpansion.top > 0 || safeAreaExpansion.bottom > 0 {
-                        let density = LocalDensity.current
-                        contentPadding = contentPadding.adding(PaddingValues(top: with(density) { safeAreaExpansion.top.toDp() }, bottom: with(density) { safeAreaExpansion.bottom.toDp() }))
+                        let layoutDensity = LocalDensity.current
+                        contentPadding = contentPadding.adding(PaddingValues(top: with(layoutDensity) { safeAreaExpansion.top.toDp() }, bottom: with(layoutDensity) { safeAreaExpansion.bottom.toDp() }))
                     }
                     EnvironmentValues.shared.setValues {
                         $0.set_contentPadding(EdgeInsets())

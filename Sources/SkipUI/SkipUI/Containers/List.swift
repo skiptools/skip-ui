@@ -64,6 +64,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -171,17 +172,22 @@ public final class List : View, Renderable {
         let backgroundVisibility = EnvironmentValues.shared._scrollContentBackground ?? Visibility.visible
         let styling = ListStyling(style: style, backgroundVisibility: backgroundVisibility, cornerRadius: EnvironmentValues.shared._listSectionCornerRadius)
         let itemContext = context.content()
+        // The list acts on the scroll position and reports its geometry, so scroll views in its rows must not
+        let scrollPosition = EnvironmentValues.shared._scrollPosition
+        let onScrollGeometryChange = EnvironmentValues.shared._onScrollGeometryChange
 
-        // When we layout, extend into safe areas that are due to system bars, not into any app chrome
+        // When we layout, extend into safe areas that are due to system bars or that content scrolls beneath, such as
+        // safeAreaInset views, but not into any app chrome
         let safeArea = EnvironmentValues.shared._safeArea
         var ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
         ignoresSafeAreaEdges.formIntersection(safeArea?.absoluteSystemBarEdges ?? [])
         // With edge effects, also extend beneath the bars of our navigation stack
         let scrollEdgeEffects = EnvironmentValues.shared._scrollEdgeEffects
         let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
-        ignoresSafeAreaEdges.formUnion(scrollEdgeEffectBars)
-        ComposeContainer(scrollAxes: .vertical, modifier: context.modifier, fillWidth: true, fillHeight: true, then: Modifier.background(BackgroundColor(styling: styling, isItem: false))) { modifier in
-            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: scrollEdgeEffectBars.union(Edge.Set.bottom), modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
+        // Apply the background inside the safe area layout, which covers any expansion. The safe area layout's own node is
+        // centered over its expansion, so a background there could spill over neighboring views
+        ComposeContainer(scrollAxes: .vertical, modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
+            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges.union(scrollEdgeEffectBars), checkEdges: scrollEdgeEffectBars.union(Edge.Set.bottom), scrollInto: [.top, .bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
                 let scrollEdgeEffectTopPx = scrollEdgeEffectBars.contains(Edge.Set.top) ? safeAreaExpansion.top : 0
                 let scrollEdgeEffectBottomPx = scrollEdgeEffectBars.contains(Edge.Set.bottom) ? safeAreaExpansion.bottom : 0
                 contributeScrollEdgeEffectBars(context: context, topBarPx: scrollEdgeEffectTopPx, bottomBarPx: scrollEdgeEffectBottomPx)
@@ -205,17 +211,29 @@ public final class List : View, Renderable {
                     containerModifier = modifier
                 }
                 containerModifier = containerModifier.scrollDismissesKeyboardMode(EnvironmentValues.shared.scrollDismissesKeyboardMode)
-                
+                    .background(BackgroundColor(styling: styling, isItem: false))
+
                 Box(modifier: containerModifier) {
                     let density = LocalDensity.current
-                    let headerSafeAreaHeight = with(density) { safeAreaExpansion.top.toDp() }
-                    let footerSafeAreaHeight = with(density) { safeAreaExpansion.bottom.toDp() }
-                    // The edge effects belong to the list, not to scroll containers in its rows
+                    // System bar expansion uses header and footer items. Expansion beneath bars and safe areas that content
+                    // scrolls beneath uses content padding, which can arrive after first layout without shifting the scroll position
+                    let topExpansion = with(density) { safeAreaExpansion.top.toDp() }
+                    let bottomExpansion = with(density) { safeAreaExpansion.bottom.toDp() }
+                    let headerSafeAreaHeight = ignoresSafeAreaEdges.contains(.top) ? topExpansion : 0.dp
+                    let footerSafeAreaHeight = ignoresSafeAreaEdges.contains(.bottom) ? bottomExpansion : 0.dp
+                    let scrollTopPadding = ignoresSafeAreaEdges.contains(.top) ? 0.0 : Double(topExpansion.value)
+                    let scrollBottomPadding = ignoresSafeAreaEdges.contains(.bottom) ? 0.0 : Double(bottomExpansion.value)
                     EnvironmentValues.shared.setValues {
+                        $0.clearScrollContainerValues()
+                        // The edge effects belong to the list, not to scroll containers in its rows
                         $0.set_scrollEdgeEffects(nil)
+                        if scrollTopPadding > 0.0 || scrollBottomPadding > 0.0 {
+                            let padding = $0._contentPadding
+                            $0.set_contentPadding(EdgeInsets(top: padding.top + scrollTopPadding, leading: padding.leading, bottom: padding.bottom + scrollBottomPadding, trailing: padding.trailing))
+                        }
                         return ComposeResult.ok
                     } in: {
-                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectTopPx: scrollEdgeEffectTopPx, scrollEdgeEffectBottomPx: scrollEdgeEffectBottomPx))
+                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectTopPx: scrollEdgeEffectTopPx, scrollEdgeEffectBottomPx: scrollEdgeEffectBottomPx), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange)
                     }
                     if let refreshState {
                         PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: with(density) { scrollEdgeEffectTopPx.toDp() }))
@@ -225,7 +243,7 @@ public final class List : View, Renderable {
         }
     }
 
-    @Composable private func RenderList(context: ComposeContext, styling: ListStyling, arguments: ListArguments) {
+    @Composable private func RenderList(context: ComposeContext, styling: ListStyling, arguments: ListArguments, scrollPosition: Binding<ScrollPosition>?, onScrollGeometryChange: ((ScrollGeometry) -> Void)?) {
         let renderables: kotlin.collections.List<Renderable>
         if let forEach {
             renderables = forEach.EvaluateLazyItems(level: 0, context: context)
@@ -271,18 +289,15 @@ public final class List : View, Renderable {
                 reorderableState.listState.animateScrollToItem(0)
             }
         })
-        let scrollToID = ScrollToIDAction(key: reorderableState.listState) { id in
-            if let itemIndex = itemCollector.value.index(for: id) {
-                coroutineScope.launch {
-                    if Animation.isInWithAnimation {
-                        reorderableState.listState.animateScrollToItem(itemIndex)
-                    } else {
-                        reorderableState.listState.scrollToItem(itemIndex)
-                    }
-                }
-            }
+        let density = LocalDensity.current.density
+        let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density, isList: true) }
+        // The header and footer reserve the space beneath any bars: views scrolled to align within it, and geometry
+        // reports it as the content insets
+        let insets = EdgeInsets(top: Double(arguments.headerSafeAreaHeight.value), leading: 0.0, bottom: Double(arguments.footerSafeAreaHeight.value), trailing: 0.0)
+        SideEffect {
+            driver.contentInsets.value = insets
         }
-        PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: scrollToID)
+        ScrollDriverEffects(driver, position: scrollPosition, onGeometryChange: onScrollGeometryChange, context: context)
         let isSystemBackground = styling.style != .plain && styling.style != .inset && styling.backgroundVisibility != Visibility.hidden
         // We contribute top bar preferences even without knowing we're safe area-adjacent for multiple reasons:
         // - When there is a search bar we may not be adjacent to the top safe area, but we should act like it
@@ -325,6 +340,11 @@ public final class List : View, Renderable {
         }
         let listRowSpacing = EnvironmentValues.shared._listRowSpacing
         let listVerticalArrangement = listRowSpacing != nil ? Arrangement.spacedBy(listRowSpacing!.dp) : Arrangement.Top
+        // Rows don't receive the list's content padding, so lazy containers in them don't apply it again
+        EnvironmentValues.shared.setValues {
+            $0.set_contentPadding(EdgeInsets())
+            return ComposeResult.ok
+        } in: {
         LazyColumn(state: reorderableState.listState, modifier: modifier.scrollEdgeEffects(arguments.scrollEdgeEffects, state: reorderableState.listState, topBarPx: arguments.scrollEdgeEffectTopPx, bottomBarPx: arguments.scrollEdgeEffectBottomPx, washColor: BackgroundColor(styling: styling, isItem: false)).onPlaced { _ in
             if forceUnanimatedItems.value && !isCoveredByKeyboard && !isSearching {
                 // Reattach after the immediate layout has established the new positions.
@@ -679,6 +699,7 @@ public final class List : View, Renderable {
                     RenderFooter(styling: styling, modifier: itemModifier, safeAreaHeight: arguments.footerSafeAreaHeight, hasBottomSection: hasBottomSection)
                 }
             }
+        }
         }
     }
 

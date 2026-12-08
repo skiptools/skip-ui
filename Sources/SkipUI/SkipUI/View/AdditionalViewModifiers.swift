@@ -50,6 +50,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -1712,9 +1713,11 @@ final class PaddingModifier: RenderModifier {
             let stripped = renderable.strip()
             if (stripped is LazyVGrid || stripped is LazyHGrid || stripped is LazyVStack || stripped is LazyHStack)
                 && renderable.forEachModifier(perform: { $0.role == .spacing ? true : nil }) == nil {
-                // Certain views apply their padding themselves
+                // Certain views apply their padding themselves, adding to any content padding they already receive, such as
+                // from safeAreaInset
+                let padding = EnvironmentValues.shared._contentPadding
                 EnvironmentValues.shared.setValues {
-                    $0.set_contentPadding(animatedInsets)
+                    $0.set_contentPadding(EdgeInsets(top: padding.top + animatedInsets.top, leading: padding.leading + animatedInsets.leading, bottom: padding.bottom + animatedInsets.bottom, trailing: padding.trailing + animatedInsets.trailing))
                     return ComposeResult.ok
                 } in: {
                     renderable.Render(context: context)
@@ -1754,8 +1757,12 @@ final class TagModifier: RenderModifier {
     }
 
     @Composable override func Render(content: Renderable, context: ComposeContext) -> Void {
+        var context = context
+        // A view with an ID is a target of the enclosing ScrollView's programmatic scrolling
+        if role == .id, let value, let registerScrollTarget = EnvironmentValues.shared._registerScrollTarget {
+            context.modifier = context.modifier.onPlaced { registerScrollTarget(value, $0) }
+        }
         if let stateSaver {
-            var context = context
             context.stateSaver = stateSaver
             androidx.compose.runtime.key(value ?? Self.defaultIdValue) {
                 super.Render(content: content, context: context)
