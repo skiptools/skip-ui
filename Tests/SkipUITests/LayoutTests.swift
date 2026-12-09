@@ -717,27 +717,75 @@ final class LayoutTests: XCSnapshotTestCase {
     }
 
     func testFrameMaxWidthRespectsParentBounds() throws {
-        // Skip on Android until the layout issue is fixed
-        // See: https://github.com/skiptools/skip-ui/issues/339
-        #if SKIP
-        throw XCTSkip("Android: .frame(maxWidth:) may expand beyond parent bounds")
-        #endif
-        
         // Create a black container (width: 12), put a white rectangle inside with
         // maxWidth: 20 (larger than parent), and add a red border.
         // Expected: The white rectangle should be constrained to width 12 (parent bounds).
+        // The outer frame bounds the ZStack, which would otherwise be offered the whole window on Android.
         XCTAssertEqual(try pixmap(content: ZStack {
             Color.black.frame(width: 12.0, height: 6.0)
             Color.white
                 .frame(maxWidth: 20.0, maxHeight: 4.0)
                 .border(Color.red, width: 1)
-        }), """
+        }
+        .frame(width: 12.0, height: 6.0)), """
         . . . . . . . . . . . .
         . . . . . . . . . . . .
         .                     .
         .                     .
         . . . . . . . . . . . .
         . . . . . . . . . . . .
+        """)
+    }
+
+    func testFrameMaxHeightRespectsParentBounds() throws {
+        // The white rectangle's parent is 6x12, inside a 6x16 black container that shows any overflow.
+        XCTAssertEqual(try pixmap(content: ZStack {
+            Color.black.frame(width: 6.0, height: 16.0)
+            Color.white
+                .frame(maxWidth: 4.0, maxHeight: 20.0)
+                .border(Color.red, width: 1)
+                .frame(width: 6.0, height: 12.0)
+        }
+        .frame(width: 6.0, height: 16.0)), """
+        . . . . . .
+        . . . . . .
+        . . . . . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . . . . . .
+        . . . . . .
+        . . . . . .
+        """)
+    }
+
+    func testFrameMinMaxRespectsParentBounds() throws {
+        // A min below the parent's size doesn't let max exceed it either.
+        XCTAssertEqual(try pixmap(content: ZStack {
+            Color.black.frame(width: 16.0, height: 10.0)
+            Color.white
+                .frame(minWidth: 2.0, maxWidth: 20.0, minHeight: 2.0, maxHeight: 20.0)
+                .border(Color.red, width: 1)
+                .frame(width: 12.0, height: 6.0)
+        }
+        .frame(width: 16.0, height: 10.0)), """
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . .                     . . .
+        . . .                     . . .
+        . . .                     . . .
+        . . .                     . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
         """)
     }
 
