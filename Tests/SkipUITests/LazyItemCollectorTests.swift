@@ -232,6 +232,24 @@ final class LazyItemCollectorTests: XCTestCase {
         XCTAssertFalse(fixture.collector.hasActiveMove)
     }
 
+    func testIndexLandsOnHeaderForSectionsFirstItemOnly() {
+        // Arrange
+        let fixture = CollectorFixture()
+        fixture.initialize()
+
+        // Act
+        fixture.collector.objectItems(["a"], { $0 as? String }, nil, nil, 0, { _, _ in EmptyView() })
+        _ = fixture.collector.sectionHeader(listOf(), "first", nil)
+        fixture.collector.indexedItems(10..<13, { $0 as? Int }, nil, nil, 0, { _, _ in EmptyView() })
+        _ = fixture.collector.sectionFooter(listOf(), "first")
+
+        // Assert
+        XCTAssertEqual(fixture.collector.index(for: "a", landsOnHeader: true), 1)
+        XCTAssertEqual(fixture.collector.index(for: 10, landsOnHeader: true), 4)
+        XCTAssertEqual(fixture.collector.index(for: 11, landsOnHeader: true), 7)
+        XCTAssertEqual(fixture.collector.index(for: 10), 6)
+    }
+
     func testBindingShrinkAndReinitializePreserveLiveIdentityLookup() {
         // Arrange
         let fixture = CollectorFixture()
