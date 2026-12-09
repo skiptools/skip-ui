@@ -275,15 +275,14 @@ final class SkipUITests: SkipUITestCase {
             rule.onNodeWithTag("disabled").performClick()
             try check(rule, id: "label", hasText: "Counter: 11")
 
-            // Two custom styles stacked on one container keep working after the parent recomposes
-            rule.onNodeWithTag("stacked").performClick()
-            try check(rule, id: "label", hasText: "Counter: 1011")
-
             let nestedButton = rule.onNodeWithTag("disabled.inherited")
             nestedButton.assertIsNotEnabled()
             nestedButton.performClick()
             try check(rule, id: "label", hasText: "Counter: 11")
 
+            // Two custom styles stacked on one container keep working after the parent recomposes
+            rule.onNodeWithTag("stacked").performClick()
+            try check(rule, id: "label", hasText: "Counter: 1011")
             #endif
         })
     }
