@@ -51,7 +51,11 @@ public struct Toggle : View, Renderable {
 
     /// Create a toggle from a `ToggleStyleConfiguration`, rendered in the style that the current style overrides.
     public init(_ configuration: ToggleStyleConfiguration) {
+        #if SKIP
+        self.init(isOn: configuration.$isOn, label: { configuration.label })
+        #else
         self.init(isOn: configuration.isOn, label: { configuration.label })
+        #endif
     }
 
     #if SKIP
@@ -164,12 +168,27 @@ public struct ToggleStyleConfiguration {
     /// A view that describes the purpose of the toggle.
     public let label: ToggleStyleConfiguration.Label
 
+    #if SKIP
+    /// The binding behind `isOn`. Skip maps `configuration.$isOn` to this, as SwiftUI's `@Binding` would.
+    public let _isOn: Binding<Bool>
+
+    /// Whether the toggle is on. Use `$isOn` for a binding to it.
+    public var isOn: Bool {
+        get { _isOn.wrappedValue }
+        nonmutating set { _isOn.wrappedValue = newValue }
+    }
+    #else
     /// A binding to a state property that indicates whether the toggle is on.
     public let isOn: Binding<Bool>
+    #endif
 
     init(label: ToggleStyleConfiguration.Label, isOn: Binding<Bool>) {
         self.label = label
+        #if SKIP
+        self._isOn = isOn
+        #else
         self.isOn = isOn
+        #endif
     }
 }
 
@@ -288,7 +307,7 @@ final class ToggleStyleModifier: EnvironmentModifier {
         self.style = style
         super.init()
         self.action = { environment in
-            let parent = environment._toggleStyle
+            let parent = environment._toggleStyleToStackOn()
             // Re-applying this modifier within its own scope must not make the style its own parent
             if parent?.source !== self {
                 environment.set_toggleStyle(StackedToggleStyle(style: style, parent: parent, source: self))
@@ -319,7 +338,7 @@ final class BridgedToggleStyle : ToggleStyle {
     }
 
     private func bridgedConfiguration(for configuration: ToggleStyleConfiguration, environmentSupports: [String: EnvironmentSupport]) -> ToggleStyleBridgedConfiguration {
-        return ToggleStyleBridgedConfiguration(label: configuration.label, getIsOn: { configuration.isOn.wrappedValue }, setIsOn: { configuration.isOn.wrappedValue = $0 }, environmentSupports: environmentSupports)
+        return ToggleStyleBridgedConfiguration(label: configuration.label, getIsOn: { configuration.isOn }, setIsOn: { configuration.isOn = $0 }, environmentSupports: environmentSupports)
     }
 }
 
