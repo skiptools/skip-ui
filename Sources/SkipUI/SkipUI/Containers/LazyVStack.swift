@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 #elseif canImport(CoreGraphics)
@@ -70,31 +72,29 @@ public struct LazyVStack : View, Renderable {
                 PreferenceValues.shared.contribute(context: context, key: ToolbarPreferenceKey.self, value: ToolbarPreferences(scrollableState: listState, for: [ToolbarPlacement.bottomBar]))
                 PreferenceValues.shared.contribute(context: context, key: TabBarPreferenceKey.self, value: ToolbarBarPreferences(scrollableState: listState))
             }
-            IgnoresSafeAreaLayout(expandInto: [], checkEdges: [.bottom], modifier: modifier, logTag: "LazyVStack") { _, _ in
+            // When scrolling with edge effects, extend beneath the bars of our navigation stack
+            let scrollEdgeEffects = isScrollEnabled ? EnvironmentValues.shared._scrollEdgeEffects : nil
+            let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
+            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), modifier: modifier, logTag: "LazyVStack") { safeAreaExpansion, safeAreaEdges in
+                let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 // Integrate with our scroll-to-top and ScrollViewReader
                 PreferenceValues.shared.contribute(context: context, key: ScrollToTopPreferenceKey.self, value: ScrollToTopAction(key: listState) {
                     coroutineScope.launch {
                         listState.animateScrollToItem(0)
                     }
                 })
-                let scrollToID = ScrollToIDAction(key: listState) { id in
-                    if let itemIndex = itemCollector.value.index(for: id) {
-                        coroutineScope.launch {
-                            if Animation.isInWithAnimation {
-                                listState.animateScrollToItem(itemIndex)
-                            } else {
-                                listState.scrollToItem(itemIndex)
-                            }
-                        }
-                    }
-                }
-                PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: scrollToID)
+                let density = LocalDensity.current.density
+                let driver = remember(listState) { LazyScrollDriver(list: listState, items: itemCollector, density: density) }
+                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, context: context)
 
-                // Observe scroll position changes and contribute them via preferences
-                ContributeScrollPosition(context: context, scrollState: listState, itemCollector: itemCollector.value) { listState.firstVisibleItemIndex }
-
+                // When scrolling, the edge effects belong to this container, not to scroll containers in its items
                 EnvironmentValues.shared.setValues {
                     $0.set_scrollTargetBehavior(nil)
+                    $0.clearScrollContainerValues()
+                    if isScrollEnabled {
+                        $0.set_scrollEdgeEffects(nil)
+                    }
                     return ComposeResult.ok
                 } in: {
                     // Combine contentPadding with contentMargins additively
@@ -102,11 +102,16 @@ public struct LazyVStack : View, Renderable {
                     if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
                         contentPadding = contentPadding.adding(contentMargins)
                     }
+                    // Keep the content clear of any bars we extend beneath
+                    if safeAreaExpansion.top > 0 || safeAreaExpansion.bottom > 0 {
+                        let layoutDensity = LocalDensity.current
+                        contentPadding = contentPadding.adding(PaddingValues(top: with(layoutDensity) { safeAreaExpansion.top.toDp() }, bottom: with(layoutDensity) { safeAreaExpansion.bottom.toDp() }))
+                    }
                     EnvironmentValues.shared.setValues {
                         $0.set_contentPadding(EdgeInsets())
                         return ComposeResult.ok
                     } in: {
-                    LazyColumn(state: listState, modifier: Modifier.fillMaxWidth(), verticalArrangement: columnArrangement, horizontalAlignment: columnAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                    LazyColumn(state: listState, modifier: Modifier.fillMaxWidth().scrollEdgeEffects(scrollEdgeEffects, state: listState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()), verticalArrangement: columnArrangement, horizontalAlignment: columnAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                         itemCollector.value.initialize(
                             startItemIndex: isSearchable ? 1 : 0,
                             item: { renderable, _ in
@@ -136,7 +141,7 @@ public struct LazyVStack : View, Renderable {
                                     factory(objectsBinding, index, scopedContext).Render(context: scopedContext)
                                 }
                             },
-                            sectionHeader: { content, _ in
+                            sectionHeader: { content, _, _ in
                                 for renderable in content {
                                     item {
                                         renderable.Render(context: context.content(scope: self))

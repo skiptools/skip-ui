@@ -22,6 +22,7 @@ import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.currentComposer
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -329,6 +330,8 @@ extension EnvironmentValues {
             return EnvironmentSupport(builtinValue: horizontalSizeClass?.rawValue)
         case "isEnabled":
             return EnvironmentSupport(builtinValue: isEnabled)
+        case "isPresented":
+            return EnvironmentSupport(builtinValue: isPresented)
         case "isSearching":
             return EnvironmentSupport(builtinValue: isSearching)
         case "layoutDirection":
@@ -390,6 +393,8 @@ extension EnvironmentValues {
         case "isEnabled":
             setisEnabled(value as? Bool != false)
             return true
+        case "isPresented":
+            return false
         case "isSearching":
             return false
         case "horizontalSizeClass":
@@ -475,6 +480,14 @@ extension EnvironmentValues {
     public var isEnabled: Bool {
         get { builtinValue(key: "isEnabled", defaultValue: { true }) as! Bool }
         set { setBuiltinValue(key: "isEnabled", value: newValue, defaultValue: { true }) }
+    }
+
+
+    /// Whether the view is in a presented sheet, full screen cover, or pushed navigation destination.
+    ///
+    /// This becomes `false` as soon as the presentation is dismissed, while the view is still animating out.
+    public var isPresented: Bool {
+        return _isPresented?.value == true
     }
 
     public var isSearching: Bool {
@@ -649,7 +662,6 @@ extension EnvironmentValues {
     var isFocused: Bool
     var isHoverEffectEnabled: Bool
     var isLuminanceReduced: Bool
-    var isPresented: Bool
     var isSceneCaptured: Bool
     var supportsMultipleWindows: Bool
 
@@ -755,6 +767,12 @@ extension EnvironmentValues {
     var _isHitTestingEnabled: Bool {
         get { builtinValue(key: "_isHitTestingEnabled", defaultValue: { true }) as! Bool }
         set { setBuiltinValue(key: "_isHitTestingEnabled", value: newValue, defaultValue: { true }) }
+    }
+
+    /// Presentation state of the enclosing presentation, read through ``isPresented``.
+    var _isPresented: androidx.compose.runtime.State<Bool>? {
+        get { builtinValue(key: "_isPresented", defaultValue: { nil }) as! androidx.compose.runtime.State<Bool>? }
+        set { setBuiltinValue(key: "_isPresented", value: newValue, defaultValue: { nil }) }
     }
 
     var _isSearching: MutableState<Bool>? {
@@ -960,6 +978,29 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_scrollDisabled", value: newValue, defaultValue: { false }) }
     }
 
+    var _scrollEdgeEffects: ScrollEdgeEffects? {
+        get { builtinValue(key: "_scrollEdgeEffects", defaultValue: { nil }) as! ScrollEdgeEffects? }
+        set { setBuiltinValue(key: "_scrollEdgeEffects", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// The edges where the navigation stack has bars that scroll containers can draw their edge effects beneath.
+    var _scrollEdgeEffectBars: Edge.Set {
+        get { builtinValue(key: "_scrollEdgeEffectBars", defaultValue: { Edge.Set(rawValue: 0) }) as! Edge.Set }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBars", value: newValue, defaultValue: { Edge.Set(rawValue: 0) }) }
+    }
+
+    /// Where the navigation stack's bars are, so that scroll containers can draw their edge effects beneath them.
+    var _scrollEdgeEffectBarBounds: ScrollEdgeEffectBarBounds? {
+        get { builtinValue(key: "_scrollEdgeEffectBarBounds", defaultValue: { nil }) as! ScrollEdgeEffectBarBounds? }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBarBounds", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// The nearest background style, which scroll edge effects wash content toward.
+    var _scrollEdgeEffectBackground: ShapeStyle? {
+        get { builtinValue(key: "_scrollEdgeEffectBackground", defaultValue: { nil }) as! ShapeStyle? }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBackground", value: newValue, defaultValue: { nil }) }
+    }
+
     var _scrollIndicatorVisibility: ScrollIndicatorVisibility {
         get { builtinValue(key: "_scrollIndicatorVisibility", defaultValue: { ScrollIndicatorVisibility.automatic }) as! ScrollIndicatorVisibility }
         set { setBuiltinValue(key: "_scrollIndicatorVisibility", value: newValue, defaultValue: { ScrollIndicatorVisibility.automatic }) }
@@ -968,6 +1009,23 @@ extension EnvironmentValues {
     var _scrollTargetBehavior: ScrollTargetBehavior? {
         get { builtinValue(key: "_scrollTargetBehavior", defaultValue: { nil }) as! ScrollTargetBehavior? }
         set { setBuiltinValue(key: "_scrollTargetBehavior", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// Called by the nearest scroll container as its geometry changes.
+    var _onScrollGeometryChange: ((ScrollGeometry) -> Void)? {
+        get { builtinValue(key: "_onScrollGeometryChange", defaultValue: { nil }) as! ((ScrollGeometry) -> Void)? }
+        set { setBuiltinValue(key: "_onScrollGeometryChange", value: newValue, defaultValue: { nil }) }
+    }
+
+    var _scrollPosition: Binding<ScrollPosition>? {
+        get { builtinValue(key: "_scrollPosition", defaultValue: { nil }) as! Binding<ScrollPosition>? }
+        set { setBuiltinValue(key: "_scrollPosition", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// Records a laid out view with an ID as a target of the enclosing `ScrollView`'s programmatic scrolling.
+    var _registerScrollTarget: ((Any, LayoutCoordinates) -> Void)? {
+        get { builtinValue(key: "_registerScrollTarget", defaultValue: { nil }) as! ((Any, LayoutCoordinates) -> Void)? }
+        set { setBuiltinValue(key: "_registerScrollTarget", value: newValue, defaultValue: { nil }) }
     }
 
     /// While `_scrollAxes` contains the effective scroll directions, this property contains the nominal directions

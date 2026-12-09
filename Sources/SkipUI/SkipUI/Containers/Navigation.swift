@@ -61,6 +61,7 @@ import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +73,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -142,18 +144,18 @@ public struct NavigationStack : View, Renderable {
     #if SKIP
     @Composable public override func Render(context: ComposeContext) {
         // Have to use rememberSaveable for e.g. a nav stack in each tab
-        let destinations = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<NavigationDestinations>, Any>) { mutableStateOf(Preference<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self))
+        let destinations = rememberSaveableState(stateSaver: context.stateSaver) { Preference<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self)
         }
         // Make this collector non-erasable so that destinations defined at e.g. the root nav stack layer don't disappear when you push
         let destinationsCollector = PreferenceCollector<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self, state: destinations, isErasable: false)
-        let destinationLayoutHints = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<NavigationDestinationLayoutHintsMap>, Any>) { mutableStateOf(Preference<NavigationDestinationLayoutHintsMap>(key: NavigationDestinationLayoutHintsPreferenceKey.self))
+        let destinationLayoutHints = rememberSaveableState(stateSaver: context.stateSaver) { Preference<NavigationDestinationLayoutHintsMap>(key: NavigationDestinationLayoutHintsPreferenceKey.self)
         }
         let destinationLayoutHintsCollector = PreferenceCollector<NavigationDestinationLayoutHintsMap>(key: NavigationDestinationLayoutHintsPreferenceKey.self, state: destinationLayoutHints, isErasable: false)
         let reducedDestinations = destinations.value.reduced
         let reducedDestinationLayoutHints = destinationLayoutHints.value.reduced
         let mergedDestinations = mergeNavigationDestinationsWithLayoutHints(reducedDestinations, layoutHints: reducedDestinationLayoutHints)
         let navBackStack = rememberNavBackStack(SkipNavigationStackRootKey.root)
-        let navigator = rememberSaveable(stateSaver: context.stateSaver as! Saver<Navigator, Any>) { mutableStateOf(Navigator(navBackStack: navBackStack, destinations: mergedDestinations, destinationKeyTransformer: destinationKeyTransformer)) }
+        let navigator = rememberSaveableState(stateSaver: context.stateSaver) { Navigator(navBackStack: navBackStack, destinations: mergedDestinations, destinationKeyTransformer: destinationKeyTransformer) }
         navigator.value.didCompose(navBackStack: navBackStack, destinations: mergedDestinations, path: path, navigationPath: navigationPath, keyboardController: LocalSoftwareKeyboardController.current)
 
         // SKIP INSERT: val providedNavigator = LocalNavigator provides navigator.value
@@ -173,11 +175,11 @@ public struct NavigationStack : View, Renderable {
                             }
                             // These preferences are per-entry, but if we put them in RenderEntry then their initial values don't show
                             // during the navigation animation. We have to collect them here
-                            let title = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<Text>, Any>) { mutableStateOf(Preference<Text>(key: NavigationTitlePreferenceKey.self)) }
+                            let title = rememberSaveableState(stateSaver: state.stateSaver) { Preference<Text>(key: NavigationTitlePreferenceKey.self) }
                             let titleCollector = PreferenceCollector<Text>(key: NavigationTitlePreferenceKey.self, state: title)
-                            let toolbarPreferences = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<ToolbarPreferences>, Any>) { mutableStateOf(Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self)) }
+                            let toolbarPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self) }
                             let toolbarPreferencesCollector = PreferenceCollector<ToolbarPreferences>(key: ToolbarPreferenceKey.self, state: toolbarPreferences)
-                            let toolbarContentPreferences = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<ToolbarContentPreferences>, Any>) { mutableStateOf(Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self)) }
+                            let toolbarContentPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
                             let toolbarContentPreferencesCollector = PreferenceCollector<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self, state: toolbarContentPreferences)
                             let arguments = NavigationEntryArguments(isRoot: true, state: state, safeArea: safeArea, ignoresSafeAreaEdges: ignoresSafeAreaEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
                             PreferenceValues.shared.collectPreferences([titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
@@ -192,14 +194,17 @@ public struct NavigationStack : View, Renderable {
                             }
                             // These preferences are per-entry, but if we put them in RenderEntry then their initial values don't show
                             // during the navigation animation. We have to collect them here
-                            let title = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<Text>, Any>) { mutableStateOf(Preference<Text>(key: NavigationTitlePreferenceKey.self)) }
+                            let title = rememberSaveableState(stateSaver: state.stateSaver) { Preference<Text>(key: NavigationTitlePreferenceKey.self) }
                             let titleCollector = PreferenceCollector<Text>(key: NavigationTitlePreferenceKey.self, state: title)
-                            let toolbarPreferences = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<ToolbarPreferences>, Any>) { mutableStateOf(Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self)) }
+                            let toolbarPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self) }
                             let toolbarPreferencesCollector = PreferenceCollector<ToolbarPreferences>(key: ToolbarPreferenceKey.self, state: toolbarPreferences)
-                            let toolbarContentPreferences = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<ToolbarContentPreferences>, Any>) { mutableStateOf(Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self)) }
+                            let toolbarContentPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
                             let toolbarContentPreferencesCollector = PreferenceCollector<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self, state: toolbarContentPreferences)
+                            // Derived so that only views reading `isPresented` recompose when this entry is popped
+                            let isPresented = remember(state.id) { derivedStateOf { navigator.value.isViewPresented(id: state.id) } }
                             EnvironmentValues.shared.setValues {
                                 $0.setdismiss(DismissAction(action: { navigator.value.navigateBack() }))
+                                $0.set_isPresented(isPresented)
                                 return ComposeResult.ok
                             } in: {
                                 let arguments = NavigationEntryArguments(isRoot: false, state: state, safeArea: safeArea, ignoresSafeAreaEdges: ignoresSafeAreaEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
@@ -286,11 +291,19 @@ public struct NavigationStack : View, Renderable {
         let searchFieldOffsetPx = rememberSaveable(stateSaver: context.stateSaver as! Saver<Float, Any>) { mutableStateOf(Float(0.0)) }
         let searchFieldScrollConnection = remember { SearchFieldScrollConnection(heightPx: searchFieldHeightPx, offsetPx: searchFieldOffsetPx) }
 
-        let searchableStatePreference = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<SearchableState?>, Any>) { mutableStateOf(Preference<SearchableState?>(key: SearchableStatePreferenceKey.self)) }
+        let searchableStatePreference = rememberSaveableState(stateSaver: context.stateSaver) { Preference<SearchableState?>(key: SearchableStatePreferenceKey.self) }
         let searchableStateCollector = PreferenceCollector<SearchableState?>(key: SearchableStatePreferenceKey.self, state: searchableStatePreference)
 
-        let scrollToTop = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<ScrollToTopAction>, Any>) { mutableStateOf(Preference<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self)) }
+        let scrollToTop = rememberSaveableState(stateSaver: context.stateSaver) { Preference<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self) }
         let scrollToTopCollector = PreferenceCollector<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self, state: scrollToTop)
+
+        // Scroll containers with edge effects extend beneath our bars and draw the effects there. Bars without
+        // a background of their own then drop their default one, so that the effects show through
+        let scrollEdgeEffectBars = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self) }
+        let scrollEdgeEffectBarsCollector = PreferenceCollector<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self, state: scrollEdgeEffectBars)
+        let scrollEdgeEffectBarBounds = remember { ScrollEdgeEffectBarBounds() }
+        let topBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.top) && topBarPreferences?.background == nil && topBarPreferences?.backgroundVisibility != Visibility.visible
+        let bottomBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.bottom) && bottomBarPreferences?.background == nil && bottomBarPreferences?.backgroundVisibility != Visibility.visible
 
         let initialScrollBehavior = isInlineTitleDisplayMode ? TopAppBarDefaults.pinnedScrollBehavior() : TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
         // Determine the final scrollBehavior early by checking if the environment value would modify it
@@ -377,7 +390,7 @@ public struct NavigationStack : View, Renderable {
                     // properly interpolate between the title text colors
                     let topBarHasColorScheme = topBarPreferences?.colorScheme != nil
                     let isSystemBackground = topBarPreferences?.isSystemBackground == true || reservesInitialRootTopBar
-                    if topBarPreferences?.backgroundVisibility == Visibility.hidden {
+                    if topBarPreferences?.backgroundVisibility == Visibility.hidden || topBarShowsScrollEdgeEffect {
                         topBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                         unscrolledTopBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                         topBarBackgroundForBrush = nil
@@ -547,7 +560,7 @@ public struct NavigationStack : View, Renderable {
                 let unscrolledBottomBarBackgroundColor: androidx.compose.ui.graphics.Color
                 let bottomBarBackgroundForBrush: ShapeStyle?
                 let bottomBarHasColorScheme = bottomBarPreferences?.colorScheme != nil
-                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden {
+                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden || bottomBarShowsScrollEdgeEffect {
                     bottomBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                     unscrolledBottomBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                     bottomBarBackgroundForBrush = nil
@@ -678,12 +691,13 @@ public struct NavigationStack : View, Renderable {
                 }
 
                 // Top bar aligned to top
-                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.TopCenter)) {
+                // Track where the bars are, so that scroll edge effects follow them as they move
+                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.TopCenter).onGloballyPositioned { scrollEdgeEffectBarBounds.topBarBottomPx.value = $0.boundsInRoot().bottom }) {
                     topBar()
                 }
 
                 // Bottom bar aligned to bottom
-                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.BottomCenter)) {
+                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.BottomCenter).onGloballyPositioned { scrollEdgeEffectBarBounds.bottomBarTopPx.value = $0.boundsInRoot().top }) {
                     bottomBar()
                 }
 
@@ -713,7 +727,7 @@ public struct NavigationStack : View, Renderable {
                 let bottomPadding: Dp
 
                 let topBarUnderlayColor: androidx.compose.ui.graphics.Color?
-                if topBarPreferences?.backgroundVisibility == Visibility.hidden {
+                if topBarPreferences?.backgroundVisibility == Visibility.hidden || topBarShowsScrollEdgeEffect {
                     topBarUnderlayColor = nil
                 } else if topBarPreferences?.backgroundVisibility == Visibility.visible {
                     topBarUnderlayColor = topBarPreferences?.background?.asColor(opacity: 1.0, animationContext: nil) ?? Color.systemBarBackground.colorImpl()
@@ -743,7 +757,7 @@ public struct NavigationStack : View, Renderable {
                 }
 
                 let bottomBarUnderlayColor: androidx.compose.ui.graphics.Color?
-                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden {
+                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden || bottomBarShowsScrollEdgeEffect {
                     bottomBarUnderlayColor = nil
                 } else if bottomBarPreferences?.backgroundVisibility == Visibility.visible {
                     bottomBarUnderlayColor = bottomBarPreferences?.background?.asColor(opacity: 1.0, animationContext: nil) ?? Color.systemBarBackground.colorImpl()
@@ -764,6 +778,14 @@ public struct NavigationStack : View, Renderable {
                 }
 
                 contentModifier = contentModifier.padding(top: topPadding, bottom: bottomPadding)
+                // Scroll containers with edge effects can extend beneath these bars
+                var barEdges: Edge.Set = []
+                if showsTopBar {
+                    barEdges.insert(Edge.Set.top)
+                }
+                if bottomBarHeightPx.value > Float(0.0) {
+                    barEdges.insert(Edge.Set.bottom)
+                }
                 Box(modifier: contentModifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
                     var topPadding = 0.dp
                     let searchableState: SearchableState? = arguments.isRoot ? (EnvironmentValues.shared._searchableState ?? searchableStatePreference.value.reduced) : nil
@@ -789,11 +811,15 @@ public struct NavigationStack : View, Renderable {
                         $0.set_searchableState(searchableState)
                         $0.set_isNavigationRoot(arguments.isRoot)
                         $0.set_nestedScrollConnection(scrollBehavior.nestedScrollConnection)
+                        $0.set_scrollEdgeEffectBars(barEdges)
+                        $0.set_scrollEdgeEffectBarBounds(scrollEdgeEffectBarBounds)
+                        // Content is drawn over our own background
+                        $0.set_scrollEdgeEffectBackground(nil)
                         return ComposeResult.ok
                     } in: {
                         // Elevate the top padding modifier so that content always has the same context, allowing it to avoid recomposition
                         Box(modifier: Modifier.padding(top: topPadding)) {
-                            PreferenceValues.shared.collectPreferences([searchableStateCollector, scrollToTopCollector]) {
+                            PreferenceValues.shared.collectPreferences([searchableStateCollector, scrollToTopCollector, scrollEdgeEffectBarsCollector]) {
                                 content(context.content())
                             }
                         }
@@ -913,6 +939,10 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
     private var navigationPath: Binding<NavigationPath>?
 
     private var backStackState: [String: BackStackState] = [:]
+    // Shared by all entries. Navigation3 can keep an entry's saved state after we prune its BackStackState, then
+    // restore it when the same value is pushed again. A per-entry saver would be new and empty at that point, so
+    // every rememberSaveable in the entry would restore null. Keys are unique and values are held weakly by key.
+    private let stateSaver = ComposeStateSaver()
     final class BackStackState {
         let id: String
         let route: String
@@ -1030,7 +1060,7 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
         guard navBackStack.size >= 1, navBackStack.firstOrNull() is SkipNavigationStackRootKey else {
             return nil
         }
-        let rootState = BackStackState(id: rootId, route: Self.rootRoute)
+        let rootState = BackStackState(id: rootId, route: Self.rootRoute, stateSaver: stateSaver)
         backStackState[rootId] = rootState
         return rootState
     }
@@ -1199,7 +1229,7 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
         let entryId = stableEntryId(forKey: pushKey)
         var state = backStackState[entryId]
         if state == nil {
-            state = BackStackState(id: entryId, route: route, destination: destination, targetValue: targetValue, layoutHints: layoutHints)
+            state = BackStackState(id: entryId, route: route, destination: destination, targetValue: targetValue, layoutHints: layoutHints, stateSaver: stateSaver)
             backStackState[entryId] = state
         }
         if let binding {

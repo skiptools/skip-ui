@@ -11,9 +11,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
 #endif
@@ -62,25 +61,17 @@ public struct LazyHStack : View, Renderable {
             // Integrate with ScrollViewReader
             let listState = rememberLazyListState()
             let flingBehavior = scrollTargetBehavior is ViewAlignedScrollTargetBehavior ? rememberSnapFlingBehavior(listState, SnapPosition.Start) : ScrollableDefaults.flingBehavior()
-            let coroutineScope = rememberCoroutineScope()
-            let scrollToID = ScrollToIDAction(key: listState) { id in
-                if let itemIndex = itemCollector.value.index(for: id) {
-                    coroutineScope.launch {
-                        if Animation.isInWithAnimation {
-                            listState.animateScrollToItem(itemIndex)
-                        } else {
-                            listState.scrollToItem(itemIndex)
-                        }
-                    }
-                }
-            }
-            PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: scrollToID)
+            let density = LocalDensity.current.density
+            let driver = remember(listState) { LazyScrollDriver(list: listState, items: itemCollector, density: density) }
+            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, context: context)
 
-            // Observe scroll position changes and contribute them via preferences
-            ContributeScrollPosition(context: context, scrollState: listState, itemCollector: itemCollector.value) { listState.firstVisibleItemIndex }
-
+            // When scrolling, the edge effects belong to this container, not to scroll containers in its items
             EnvironmentValues.shared.setValues {
                 $0.set_scrollTargetBehavior(nil)
+                $0.clearScrollContainerValues()
+                if isScrollEnabled {
+                    $0.set_scrollEdgeEffects(nil)
+                }
                 return ComposeResult.ok
             } in: {
                 // Combine contentPadding with contentMargins additively
@@ -120,7 +111,7 @@ public struct LazyHStack : View, Renderable {
                                 factory(objectsBinding, index, context.content(scope: self)).Render(context: context.content(scope: self))
                             }
                         },
-                        sectionHeader: { content, _ in
+                        sectionHeader: { content, _, _ in
                             for renderable in content {
                                 item {
                                     renderable.Render(context: context.content(scope: self))

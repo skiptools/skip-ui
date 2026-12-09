@@ -1842,6 +1842,10 @@ Support levels:
     </tr>
     <tr>
       <td>✅</td>
+      <td><code>.listRowInsets</code></td>
+    </tr>
+    <tr>
+      <td>✅</td>
       <td><code>.listRowSeparator</code></td>
     </tr>
     <tr>
@@ -1946,6 +1950,20 @@ Support levels:
     <tr>
       <td>✅</td>
       <td><code>.onReceive</code></td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.onScrollGeometryChange</code></summary>
+              <ul>
+                <li>Works with <code>ScrollView</code>, <code>List</code>, <code>LazyHStack</code>, <code>LazyVStack</code>, <code>LazyHGrid</code>, and <code>LazyVGrid</code></li>
+                <li>In <code>List</code> and lazy containers, the content offset and size estimate the size of items that haven't been laid out from the measured ones</li>
+                <li>Content padding, such as for <code>safeAreaInset</code>, and the space a <code>List</code>'s header and footer reserve beneath bars are reported as <code>contentInsets</code></li>
+                <li>As on iOS, a <code>ScrollView</code>'s <code>containerSize</code> leaves out its insets, while a <code>List</code>'s is its full size</li>
+              </ul>
+          </details>
+       </td>
     </tr>
     <tr>
       <td>✅</td>
@@ -2083,6 +2101,30 @@ Support levels:
        </td>
     </tr>
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.safeAreaInset</code></summary>
+              <ul>
+                  <li>The inset insets the safe area, so <code>.ignoresSafeArea</code> extends beneath it and <code>GeometryReader</code> includes it in <code>safeAreaInsets</code>.</li>
+                  <li>A <code>List</code> or <code>ScrollView</code> that reaches the inset, including inside a <code>NavigationStack</code> or stack, scrolls beneath it. App chrome such as a tab bar or bottom toolbar does not.</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.safeAreaPadding</code></summary>
+              <ul>
+                  <li>The padding insets the safe area, so <code>.ignoresSafeArea</code> extends beneath it and <code>GeometryReader</code> includes it in <code>safeAreaInsets</code>.</li>
+                  <li>A <code>List</code> or <code>ScrollView</code> that reaches the padding, including inside a <code>NavigationStack</code> or stack, scrolls beneath it. App chrome such as a tab bar or bottom toolbar does not.</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
       <td>✅</td>
       <td><code>.saturation</code></td>
     </tr>
@@ -2150,6 +2192,37 @@ Support levels:
        </td>
     </tr>	  
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.scrollEdgeEffectHidden</code></summary>
+              <ul>
+                  <li><code>func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View</code></li>
+                  <li>Hiding an edge turns its effect off, and its bar keeps its usual look. On its own, this modifier changes nothing</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.scrollEdgeEffectStyle</code></summary>
+              <ul>
+                  <li><code>func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View</code></li>
+                  <li>Applies to vertical <code>ScrollView</code>, <code>List</code>, <code>LazyVStack</code> and <code>LazyVGrid</code> containers in a <code>NavigationStack</code>, at the top and bottom edges</li>
+                  <li>A container with edge effects extends beneath the stack's navigation bar and bottom toolbar, which drop their default backgrounds. While content is scrolled beneath a bar, the bar region blurs it and washes it toward the background</li>
+                  <li><code>.hard</code> stops sharply at the bar's edge with a divider line, while <code>.soft</code> fades out a little way past it. <code>nil</code> restores <code>.automatic</code></li>
+                  <li><code>.automatic</code> gives each bar its standard look: <code>.hard</code> beneath the navigation bar, and the bottom toolbar's usual look</li>
+                  <li>Only the stack's navigation bar and bottom toolbar show effects. Edges without one, including a <code>TabView</code>'s tab bar, show no effect</li>
+                  <li>Edges without a style keep their bars' usual look</li>
+                  <li>Content washes toward the nearest solid <code>.background</code> color, or the default background. That background also fills the bar regions the container extends beneath</li>
+                  <li>Blurring needs Android 12 or later. Earlier versions only wash the content out</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
       <td>🟠</td>
       <td>
           <details>
@@ -2173,15 +2246,13 @@ Support levels:
        </td>
     </tr>
     <tr>
-      <td>🟠</td>
+      <td>🟢</td>
       <td>
           <details>
               <summary><code>.scrollPosition</code></summary>
               <ul>
-                <li>Only <code>scrollPosition(id: Binding&lt;(some Hashable)?>)</code> is supported</li>
-                <li>Only works with lazy containers: <code>LazyHStack</code>, <code>LazyVStack</code>, <code>LazyHGrid</code>, <code>LazyVGrid</code>, and <code>List</code></li>
-                <li>The <code>anchor</code> parameter is not supported</li>
-                <li><code>scrollPosition(_ position: Binding&lt;ScrollPosition>, anchor: UnitPoint? = nil)</code> is not supported</li>
+                <li><code>scrollPosition(id:anchor:)</code> and <code>scrollPosition(_ position: Binding&lt;ScrollPosition>, anchor:)</code></li>
+                <li>Works with <code>ScrollView</code>, <code>List</code>, <code>LazyHStack</code>, <code>LazyVStack</code>, <code>LazyHGrid</code>, and <code>LazyVGrid</code></li>
                 <li>See <a href="#scrolling">Scrolling</a></li>
               </ul>
           </details>
@@ -3220,6 +3291,24 @@ The closure receives the modified view's measured width and height in points. `V
 
 Rows without explicit guides retain their existing separator insets. These guides only position separators; they do not change row content placement or separator visibility. Other alignment guides, custom `AlignmentID`s, baseline guides, and explicit-guide subscripts are not currently supported.
 
+#### Collapsible Sections
+
+In a `.sidebar` list, section headers show a chevron, and tapping one collapses and expands its section. Sections without a header do not collapse. To control a section's expansion yourself, use `Section(isExpanded:)`. As on iOS, its header toggles the binding only in a `.sidebar` list; in other styles, the binding alone shows and hides the section:
+
+```swift
+@State var isExpanded = true
+
+List {
+    Section("Favorites", isExpanded: $isExpanded) {
+        Text("Row 1")
+        Text("Row 2")
+    }
+}
+.listStyle(.sidebar)
+```
+
+Collapsed sections hide their rows and footer. Changes animate only inside `withAnimation`, which tapping a header uses.
+
 #### List Limitations
 
 - Compose requires that every `id` value in a `List` is unique. This applies even if your list consists of multiple `Sections` or uses multiple `ForEach` components to define its content.
@@ -3507,9 +3596,9 @@ With these updates in place, your app should extend below the system bars. If yo
 `ScrollView` generally works just as on iOS, but is subject to several limitations on its content. While you must be aware of these limitations, they should not prove too difficult to work with in practice:
 
 - The `UnitRect` parameter to `ScrollView` and `ScrollViewProxy` is ignored.
-- `ScrollViewProxy` works only for `List` and lazy containers: `LazyHStack`, `LazyVStack`, `LazyHGrid`, and `LazyVGrid`.
-- `.scrollPosition(id:)` works only for lazy containers (`List`, `LazyHStack`, `LazyVStack`, `LazyHGrid`, `LazyVGrid`). The `anchor` parameter is not supported.
-- `.scrollPosition(_ position: Binding<ScrollPosition>, anchor: UnitPoint? = nil)` is not supported.
+- `ScrollViewProxy` and `.scrollPosition` scroll to views identified by `ForEach` or `.id` in a `ScrollView`, and to `ForEach` items in `List` and lazy containers.
+- As on iOS, the user's scrolling writes the ID of the view at the position's anchor (the top leading corner by default) back to the `.scrollPosition` binding.
+- In `List` and lazy containers, scrolling to an offset or an item that isn't laid out yet estimates the size of unmeasured items from the visible ones.
 - If you place a lazy container in a `ScrollView`, it must be the **only** content of that `ScrollView`.
 - The content of any `ScrollView` with the `.scrollTargetBehavior` modifier applied must be a single lazy container with the `.scrollTargetLayout` modifier applied, as in the following example:
 

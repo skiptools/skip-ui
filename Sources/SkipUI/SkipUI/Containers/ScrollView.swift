@@ -15,18 +15,18 @@ import androidx.compose.material.pullrefresh.PullRefreshState
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChanged
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.launch
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
@@ -55,7 +55,7 @@ public struct ScrollView : View, Renderable {
     // SKIP INSERT: @OptIn(ExperimentalMaterialApi::class)
     @Composable override func Render(context: ComposeContext) {
         // Some components in Compose have their own scrolling built in
-        let builtinScrollAxisSet = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<Axis.Set>, Any>) { mutableStateOf(Preference<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self)) }
+        let builtinScrollAxisSet = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self) }
         let builtinScrollAxisSetCollector = PreferenceCollector<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self, state: builtinScrollAxisSet)
 
         let scrollState = rememberScrollState()
@@ -63,7 +63,12 @@ public struct ScrollView : View, Renderable {
         let isScrollDisabled = EnvironmentValues.shared._scrollDisabled
         let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.vertical)
         let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.horizontal)
-        var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll, horizontal: wantsHorizontalScroll)
+        let scrollsContent = wantsVerticalScroll || wantsHorizontalScroll
+        let density = LocalDensity.current.density
+        let driver = remember(scrollState, wantsVerticalScroll) { ScrollViewDriver(state: scrollState, isVertical: wantsVerticalScroll, density: density) }
+        var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll, horizontal: wantsHorizontalScroll).onSizeChanged { driver.viewportSize.value = $0 }
+        let scrollEdgeEffects = wantsVerticalScroll ? EnvironmentValues.shared._scrollEdgeEffects : nil
+        let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
         var effectiveScrollAxes: Axis.Set = []
         if wantsVerticalScroll {
             // Fill the height so a drag below short content still reaches the scroll node, which `pullRefresh` listens to.
@@ -82,6 +87,11 @@ public struct ScrollView : View, Renderable {
             scrollModifier = scrollModifier.horizontalScroll(scrollState, enabled: !isScrollDisabled)
             effectiveScrollAxes.insert(Axis.Set.horizontal)
         }
+        if scrollsContent {
+            // Integrate with ScrollViewReader, the scroll position and scroll geometry
+            scrollModifier = scrollModifier.onPlaced { driver.content = $0 }.onSizeChanged { driver.contentSize.value = $0 }
+            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, context: context)
+        }
 
         let contentContext = context.content()
         ComposeContainer(scrollAxes: effectiveScrollAxes, modifier: context.modifier, fillWidth: axes.contains(.horizontal), fillHeight: axes.contains(.vertical)) { modifier in
@@ -89,7 +99,31 @@ public struct ScrollView : View, Renderable {
                 PreferenceValues.shared.contribute(context: context, key: ToolbarPreferenceKey.self, value: ToolbarPreferences(scrollableState: scrollState, for: [ToolbarPlacement.bottomBar]))
                 PreferenceValues.shared.contribute(context: context, key: TabBarPreferenceKey.self, value: ToolbarBarPreferences(scrollableState: scrollState))
             }
-            IgnoresSafeAreaLayout(expandInto: [], checkEdges: [.bottom], modifier: modifier, logTag: "ScrollView") { _, safeAreaEdges in
+            // Extend beneath any safe area that content scrolls beneath along our axes, such as safeAreaInset views
+            var scrollIntoEdges: Edge.Set = []
+            if axes.contains(.vertical) {
+                scrollIntoEdges.formUnion(Edge.Set.vertical)
+            }
+            if axes.contains(.horizontal) {
+                scrollIntoEdges.formUnion(Edge.Set.horizontal)
+            }
+            // When scrolling with edge effects, also extend beneath the bars of our navigation stack
+            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), scrollInto: scrollIntoEdges, modifier: modifier, logTag: "ScrollView") { safeAreaExpansion, safeAreaEdges in
+                let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
+                // Pad the content by the expansion so that it scrolls beneath, rather than starting beneath, those safe areas
+                let density = LocalDensity.current
+                let isRTL = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+                let expansionInsets = with(density) { EdgeInsets(top: Double(safeAreaExpansion.top.toDp().value), leading: Double((isRTL ? safeAreaExpansion.right : safeAreaExpansion.left).toDp().value), bottom: Double(safeAreaExpansion.bottom.toDp().value), trailing: Double((isRTL ? safeAreaExpansion.left : safeAreaExpansion.right).toDp().value)) }
+                let isManagingScroll = wantsVerticalScroll || wantsHorizontalScroll
+                if isManagingScroll {
+                    // The content's coordinates include this padding, which views scrolled to align clear of
+                    let insets = wantsVerticalScroll ? (start: Float(expansionInsets.top) * density.density, end: Float(expansionInsets.bottom) * density.density) : (start: Float(expansionInsets.leading) * density.density, end: Float(expansionInsets.trailing) * density.density)
+                    SideEffect {
+                        driver.insets = insets
+                    }
+                }
+
                 var containerModifier: Modifier = Modifier
                 if wantsVerticalScroll {
                     containerModifier = containerModifier.fillMaxHeight()
@@ -119,12 +153,15 @@ public struct ScrollView : View, Renderable {
                 Box(modifier: containerModifier) {
                     // Apply content margins as padding to the scrolling content only when this ScrollView is managing scroll
                     // (when a lazy container is the child, it manages its own scroll and will apply margins itself)
-                    let finalScrollModifier: Modifier
-                    if (wantsVerticalScroll || wantsHorizontalScroll), let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                        finalScrollModifier = scrollModifier.padding(contentMargins)
-                    } else {
-                        finalScrollModifier = scrollModifier
+                    var finalScrollModifier = scrollModifier
+                    if isManagingScroll {
+                        finalScrollModifier = finalScrollModifier.padding(start: expansionInsets.leading.dp, top: expansionInsets.top.dp, end: expansionInsets.trailing.dp, bottom: expansionInsets.bottom.dp)
+                        if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
+                            finalScrollModifier = finalScrollModifier.padding(contentMargins)
+                        }
                     }
+                    // Draw the edge effects in the regions of any bars we extend beneath
+                    finalScrollModifier = Modifier.scrollEdgeEffects(scrollEdgeEffects, state: scrollState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()).then(finalScrollModifier)
 
                     Column(modifier: finalScrollModifier) {
                         if wantsVerticalScroll {
@@ -136,6 +173,17 @@ public struct ScrollView : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_scrollViewAxes(axes)
+                            if scrollsContent {
+                                $0.clearScrollContainerValues()
+                                // The edge effects belong to this ScrollView, not to scroll containers inside it
+                                $0.set_scrollEdgeEffects(nil)
+                                $0.set_registerScrollTarget { driver.targets[$0] = $1 }
+                            }
+                            if !isManagingScroll && expansionInsets != EdgeInsets() {
+                                // A lazy container child manages the scroll, and applies content padding itself
+                                let padding = $0._contentPadding
+                                $0.set_contentPadding(EdgeInsets(top: padding.top + expansionInsets.top, leading: padding.leading + expansionInsets.leading, bottom: padding.bottom + expansionInsets.bottom, trailing: padding.trailing + expansionInsets.trailing))
+                            }
                             return ComposeResult.ok
                         } in: {
                             PreferenceValues.shared.collectPreferences([builtinScrollAxisSetCollector]) {
@@ -144,7 +192,7 @@ public struct ScrollView : View, Renderable {
                         }
                     }
                     if let refreshState {
-                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
+                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: with(density) { (barsBeneath.contains(Edge.Set.top) ? safeAreaExpansion.top : 0).toDp() }))
                     }
                 }
             }
@@ -160,13 +208,12 @@ public struct ScrollView : View, Renderable {
 // SKIP @bridge
 public struct ScrollViewProxy {
     #if SKIP
-    let scrollToID: (Any) -> Void
+    let scrollToID: (Any, UnitPoint?) -> Void
     #endif
 
     public func scrollTo(_ id: Any, anchor: UnitPoint? = nil) {
         #if SKIP
-        // Warning: anchor is currently ignored
-        scrollToID(id)
+        scrollToID(id, anchor)
         #endif
     }
 
@@ -193,9 +240,18 @@ public struct ScrollViewReader : View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        let scrollToID = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<ScrollToIDAction>, Any>) { mutableStateOf(Preference<ScrollToIDAction>(key: ScrollToIDPreferenceKey.self)) }
+        let scrollToID = rememberSaveableState(stateSaver: context.stateSaver) { Preference<ScrollToIDAction>(key: ScrollToIDPreferenceKey.self) }
         let scrollToIDCollector = PreferenceCollector<ScrollToIDAction>(key: ScrollToIDPreferenceKey.self, state: scrollToID)
-        let scrollProxy = ScrollViewProxy(scrollToID: scrollToID.value.reduced.action)
+        // Skip Fuse can retain the proxy through JNI after this reader leaves composition.
+        // Resolve the current action without holding the lazy layout alive.
+        let scrollProxy = remember(scrollToID) {
+            let scrollToIDReference = WeakReference(scrollToID)
+            return ScrollViewProxy(scrollToID: { id, anchor in
+                if let state = scrollToIDReference.get() {
+                    state.value.reduced.action(id, anchor)
+                }
+            })
+        }
         PreferenceValues.shared.collectPreferences([scrollToIDCollector]) {
             content(scrollProxy).Compose(context)
         }
@@ -228,10 +284,21 @@ struct ScrollToTopAction : Equatable {
 }
 
 struct ScrollToIDPreferenceKey: PreferenceKey {
-    static let defaultValue = ScrollToIDAction(key: nil, action: { _ in })
+    static let defaultValue = ScrollToIDAction(key: nil, action: { _, _ in })
 
     static func reduce(value: inout ScrollToIDAction, nextValue: () -> ScrollToIDAction) {
-        value = nextValue()
+        // As on iOS, a reader scrolls whichever of its scroll views holds the ID, such as a list beneath a horizontal
+        // menu. Each scroll view ignores IDs it doesn't hold
+        let previous = value
+        let next = nextValue()
+        guard previous.key != nil else {
+            value = next
+            return
+        }
+        value = ScrollToIDAction(key: [previous.key, next.key], action: { id, anchor in
+            previous.action(id, anchor)
+            next.action(id, anchor)
+        })
     }
 }
 
@@ -239,7 +306,7 @@ struct ScrollToIDAction : Equatable {
     // Key the action on the listState/gridState/etc that performs the scrolling, so that on
     // recompose when the remembered state might change, the preference action is updated
     let key: Any?
-    let action: (Any) -> Void
+    let action: (Any, UnitPoint?) -> Void
 
     static func ==(lhs: ScrollToIDAction, rhs: ScrollToIDAction) -> Bool {
         return lhs.key == rhs.key
@@ -253,45 +320,7 @@ struct BuiltinScrollAxisSetPreferenceKey: PreferenceKey {
         value.formUnion(nextValue())
     }
 }
-
-/// Holds the current scroll position ID for visible items in a scroll view.
-struct ScrollPositionState {
-    let id: AnyHashable?
-}
-
-struct ScrollPositionPreferenceKey: PreferenceKey {
-    static let defaultValue = ScrollPositionState(id: nil)
-
-    static func reduce(value: inout ScrollPositionState, nextValue: () -> ScrollPositionState) {
-        value = nextValue()
-    }
-}
-
-/// Observe a lazy container's first visible item and contribute its ID as the scroll position preference.
-///
-/// This must remain its own composable: the first visible index changes continually while scrolling, and reading
-/// the resulting state in the lazy container's scope would recompose the container and all of its visible items.
-@Composable func ContributeScrollPosition(context: ComposeContext, scrollState: Any, itemCollector: LazyItemCollector, firstVisibleItemIndex: () -> Int) {
-    let scrollPositionState = remember { mutableStateOf<ScrollPositionState?>(nil) }
-    let currentItemCollector = rememberUpdatedState(itemCollector)
-    LaunchedEffect(scrollState) {
-        snapshotFlow { firstVisibleItemIndex() }
-        .distinctUntilChanged()
-        .collect { index in
-            let id = currentItemCollector.value.id(for: index)
-            scrollPositionState.value = ScrollPositionState(id: id)
-        }
-    }
-    if let scrollPosition = scrollPositionState.value {
-        PreferenceValues.shared.contribute(context: context, key: ScrollPositionPreferenceKey.self, value: scrollPosition)
-    }
-}
 #endif
-
-public struct ScrollPosition {
-    @available(*, unavailable)
-    public init() {}
-}
 
 public enum ScrollBounceBehavior {
     case automatic
@@ -306,10 +335,10 @@ public enum ScrollDismissesKeyboardMode: Int {
     case never = 4 // For bridging
 }
 
-public enum ScrollEdgeEffectStyle : Hashable {
-    case automatic
-    case hard
-    case soft
+public enum ScrollEdgeEffectStyle : Int, Hashable {
+    case automatic = 0 // For bridging
+    case hard = 1 // For bridging
+    case soft = 2 // For bridging
 }
 
 public enum ScrollIndicatorVisibility : Int, Equatable {
@@ -432,14 +461,48 @@ extension View {
         #endif
     }
 
-    @available(*, unavailable)
-    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View {
+    /// Sets how content looks while it is scrolled beneath the bars at `edges` of the scroll containers in this view.
+    ///
+    /// A vertical scroll container with edge effects extends beneath the top and bottom bars of its navigation stack, and
+    /// those bars drop their backgrounds. Content scrolled beneath a bar is blurred and washed toward the background:
+    /// `.hard` stops sharply at the bar's edge with a divider line, while `.soft` fades out a little way past it.
+    /// `.automatic` gives each bar its standard look: `.hard` beneath the top bar, and the bottom bar's usual look.
+    /// A `nil` style restores `.automatic`. Only the top and bottom edges have effects, and only beneath a bar. A
+    /// background set around the container also fills the bar regions it extends beneath.
+    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> any View {
+        #if SKIP
+        return updatingScrollEdgeEffects(of: self) { $0.settingStyle(style, for: edges) }
+        #else
         return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func scrollEdgeEffectStyle(bridgedStyle: Int?, bridgedEdges: Int) -> any View {
+        let style = bridgedStyle == nil ? nil : ScrollEdgeEffectStyle(rawValue: bridgedStyle!) ?? .automatic
+        return scrollEdgeEffectStyle(style, for: Edge.Set(rawValue: bridgedEdges))
     }
 
     @available(*, unavailable)
     public func scrollEdgeEffectDisabled(_ disabled: Bool = true, for edges: Edge.Set = .all) -> some View {
         return self
+    }
+
+    /// Hides the scroll edge effects on `edges` of the scroll containers in this view.
+    ///
+    /// Hidden edges show no effect, and their bars keep their usual look. Edges that no style was set for have no
+    /// effect to hide.
+    public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> any View {
+        #if SKIP
+        return updatingScrollEdgeEffects(of: self) { $0.settingHidden(hidden, for: edges) }
+        #else
+        return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func scrollEdgeEffectHidden(_ hidden: Bool, bridgedEdges: Int) -> any View {
+        return scrollEdgeEffectHidden(hidden, for: Edge.Set(rawValue: bridgedEdges))
     }
 
     // Note: Android Compose does not display scroll indicators by default with verticalScroll/horizontalScroll,
@@ -469,30 +532,6 @@ extension View {
     @available(*, unavailable)
     public func scrollIndicatorsFlash(trigger value: some Equatable) -> some View {
         return self
-    }
-
-    public func scrollPosition(id: Binding<(some Hashable)?>, anchor: UnitPoint? = nil) -> some View {
-        #if SKIP
-        guard anchor == nil else {
-            fatalError("scrollPosition(id:anchor:) is only supported on Android with nil anchor")
-        }
-        return onPreferenceChange(ScrollPositionPreferenceKey.self) { newValue in
-            id.wrappedValue = newValue.id
-        }
-        #else
-        return self
-        #endif
-    }
-
-    // SKIP @bridge
-    public func scrollPosition(getId: @escaping () -> AnyHashable?, setId: @escaping (AnyHashable?) -> Void) -> any View {
-        #if SKIP
-        return onPreferenceChange(ScrollPositionPreferenceKey.self) { newValue in
-            setId(newValue.id)
-        }
-        #else
-        return self
-        #endif
     }
 
     @available(*, unavailable)

@@ -2,8 +2,24 @@
 #if SKIP
 import android.os.Parcel
 import android.os.Parcelable
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.SaverScope
+import androidx.compose.runtime.saveable.rememberSaveable
+
+/// Like `rememberSaveable(stateSaver:)` with `mutableStateOf(initialValue())`, but recreates the initial value when the saved
+/// value cannot be restored.
+///
+/// `ComposeStateSaver` keeps values that cannot go in the Bundle in memory, so it restores `nil` when that memory is gone, for
+/// example after process death or with a newly created saver. Compose would put that `nil` in the restored state, so use this
+/// function for state whose value must not be `nil`.
+@Composable func rememberSaveableState<Value>(stateSaver: Saver<Any?, Any>, initialValue: @escaping () -> Value) -> MutableState<Value> {
+    // SKIP INSERT: @Suppress("UNCHECKED_CAST")
+    // SKIP INSERT: val saver = Saver<Value, Any>(save = { value -> with(stateSaver) { save(value) } }, restore = { saved -> (stateSaver.restore(saved) as Value?) ?: initialValue() })
+    return rememberSaveable(stateSaver: saver) { mutableStateOf(initialValue()) }
+}
 
 /// Use to make a Bundle-saveable string from a SwiftUI value.
 ///
