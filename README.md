@@ -2198,7 +2198,7 @@ Support levels:
               <summary><code>.scrollEdgeEffectHidden</code></summary>
               <ul>
                   <li><code>func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View</code></li>
-                  <li>Content still scrolls beneath the bars at hidden edges, but shows there unchanged</li>
+                  <li>Hiding an edge turns its effect off, and its bar keeps its usual look. On its own, this modifier changes nothing</li>
               </ul>
           </details>
        </td>
@@ -2210,10 +2210,13 @@ Support levels:
               <summary><code>.scrollEdgeEffectStyle</code></summary>
               <ul>
                   <li><code>func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View</code></li>
-                  <li>Applies to vertical <code>ScrollView</code>, <code>List</code>, <code>LazyVStack</code> and <code>LazyVGrid</code> containers in a <code>NavigationStack</code></li>
+                  <li>Applies to vertical <code>ScrollView</code>, <code>List</code>, <code>LazyVStack</code> and <code>LazyVGrid</code> containers in a <code>NavigationStack</code>, at the top and bottom edges</li>
                   <li>A container with edge effects extends beneath the stack's navigation bar and bottom toolbar, which drop their default backgrounds. While content is scrolled beneath a bar, the bar region blurs it and washes it toward the background</li>
-                  <li><code>.hard</code> stops sharply at the bar's edge, while <code>.soft</code> and <code>.automatic</code> fade out a little way past it. <code>nil</code> restores <code>.automatic</code></li>
-                  <li>Edges without a bar show no effect. Without this modifier or <code>.scrollEdgeEffectHidden</code>, bars keep their usual look</li>
+                  <li><code>.hard</code> stops sharply at the bar's edge with a divider line, while <code>.soft</code> fades out a little way past it. <code>nil</code> restores <code>.automatic</code></li>
+                  <li><code>.automatic</code> gives each bar its standard look: <code>.hard</code> beneath the navigation bar, and the bottom toolbar's usual look</li>
+                  <li>Only the stack's navigation bar and bottom toolbar show effects. Edges without one, including a <code>TabView</code>'s tab bar, show no effect</li>
+                  <li>Edges without a style keep their bars' usual look</li>
+                  <li>Content washes toward the nearest solid <code>.background</code> color, or the default background. That background also fills the bar regions the container extends beneath</li>
                   <li>Blurring needs Android 12 or later. Earlier versions only wash the content out</li>
               </ul>
           </details>
