@@ -342,3 +342,23 @@ final class TextTests: XCSnapshotTestCase {
         return map.split(separator: "\n", omittingEmptySubsequences: false).filter({ $0.contains(".") }).count
     }
 }
+
+/// Transpiled fixtures for `TextLinkAccessibilityTests.kt`, which checks the links that TalkBack activates.
+func markdownLinkAccessibilityFixture(isEnabled: Bool, onOpen: @escaping (URL) -> Void) -> some View {
+    return linkAccessibilityFixture(Text("Tap [intercept](example://markdown) here"), isEnabled: isEnabled, onOpen: onOpen)
+}
+
+func attributedLinkAccessibilityFixture(isEnabled: Bool, onOpen: @escaping (URL) -> Void) -> some View {
+    var value = AttributedString("Tap intercept here")
+    value[value.range(of: "intercept")!].link = URL(string: "example://attributed")
+    return linkAccessibilityFixture(Text(value), isEnabled: isEnabled, onOpen: onOpen)
+}
+
+private func linkAccessibilityFixture(_ text: Text, isEnabled: Bool, onOpen: @escaping (URL) -> Void) -> some View {
+    return text
+        .environment(\.openURL, OpenURLAction { url in
+            onOpen(url)
+            return OpenURLAction.Result.handled
+        })
+        .disabled(!isEnabled)
+}
