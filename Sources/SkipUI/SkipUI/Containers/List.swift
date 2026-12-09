@@ -181,10 +181,15 @@ public final class List : View, Renderable {
         let safeArea = EnvironmentValues.shared._safeArea
         var ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
         ignoresSafeAreaEdges.formIntersection(safeArea?.absoluteSystemBarEdges ?? [])
+        // With edge effects, also extend beneath the bars of our navigation stack
+        let scrollEdgeEffects = EnvironmentValues.shared._scrollEdgeEffects
+        let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
         // Apply the background inside the safe area layout, which covers any expansion. The safe area layout's own node is
         // centered over its expansion, so a background there could spill over neighboring views
         ComposeContainer(scrollAxes: .vertical, modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
-            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: [.bottom], scrollInto: [.top, .bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
+            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges.union(scrollEdgeEffectBars), checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), scrollInto: [.top, .bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
+                let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 var containerModifier: Modifier
                 let refreshing = remember { mutableStateOf(false) }
                 let refreshAction = EnvironmentValues.shared.refresh
@@ -209,8 +214,8 @@ public final class List : View, Renderable {
 
                 Box(modifier: containerModifier) {
                     let density = LocalDensity.current
-                    // System bar expansion uses header and footer items. Expansion beneath safe areas that content scrolls
-                    // beneath uses content padding, which can arrive after first layout without shifting the scroll position
+                    // System bar expansion uses header and footer items. Expansion beneath bars and safe areas that content
+                    // scrolls beneath uses content padding, which can arrive after first layout without shifting the scroll position
                     let topExpansion = with(density) { safeAreaExpansion.top.toDp() }
                     let bottomExpansion = with(density) { safeAreaExpansion.bottom.toDp() }
                     let headerSafeAreaHeight = ignoresSafeAreaEdges.contains(.top) ? topExpansion : 0.dp
@@ -219,16 +224,18 @@ public final class List : View, Renderable {
                     let scrollBottomPadding = ignoresSafeAreaEdges.contains(.bottom) ? 0.0 : Double(bottomExpansion.value)
                     EnvironmentValues.shared.setValues {
                         $0.clearScrollContainerValues()
+                        // The edge effects belong to the list, not to scroll containers in its rows
+                        $0.set_scrollEdgeEffects(nil)
                         if scrollTopPadding > 0.0 || scrollBottomPadding > 0.0 {
                             let padding = $0._contentPadding
                             $0.set_contentPadding(EdgeInsets(top: padding.top + scrollTopPadding, leading: padding.leading, bottom: padding.bottom + scrollBottomPadding, trailing: padding.trailing))
                         }
                         return ComposeResult.ok
                     } in: {
-                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange)
+                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectBars: barsBeneath), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange)
                     }
                     if let refreshState {
-                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
+                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: with(density) { (barsBeneath.contains(Edge.Set.top) ? safeAreaExpansion.top : 0).toDp() }))
                     }
                 }
             }
@@ -337,7 +344,7 @@ public final class List : View, Renderable {
             $0.set_contentPadding(EdgeInsets())
             return ComposeResult.ok
         } in: {
-        LazyColumn(state: reorderableState.listState, modifier: modifier.onPlaced { _ in
+        LazyColumn(state: reorderableState.listState, modifier: modifier.scrollEdgeEffects(arguments.scrollEdgeEffects, state: reorderableState.listState, bars: arguments.scrollEdgeEffectBars, washColor: BackgroundColor(styling: styling, isItem: false)).onPlaced { _ in
             if forceUnanimatedItems.value && !isCoveredByKeyboard && !isSearching {
                 // Reattach after the immediate layout has established the new positions.
                 rearmingItems.value = true
@@ -1712,6 +1719,8 @@ struct ListSectionExpansion {
     let headerSafeAreaHeight: Dp
     let footerSafeAreaHeight: Dp
     let safeAreaEdges: Edge.Set
+    let scrollEdgeEffects: ScrollEdgeEffects?
+    let scrollEdgeEffectBars: Edge.Set
 }
 #endif
 

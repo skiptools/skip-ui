@@ -956,6 +956,29 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_scrollDisabled", value: newValue, defaultValue: { false }) }
     }
 
+    var _scrollEdgeEffects: ScrollEdgeEffects? {
+        get { builtinValue(key: "_scrollEdgeEffects", defaultValue: { nil }) as! ScrollEdgeEffects? }
+        set { setBuiltinValue(key: "_scrollEdgeEffects", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// The edges where the navigation stack has bars that scroll containers can draw their edge effects beneath.
+    var _scrollEdgeEffectBars: Edge.Set {
+        get { builtinValue(key: "_scrollEdgeEffectBars", defaultValue: { Edge.Set(rawValue: 0) }) as! Edge.Set }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBars", value: newValue, defaultValue: { Edge.Set(rawValue: 0) }) }
+    }
+
+    /// Where the navigation stack's bars are, so that scroll containers can draw their edge effects beneath them.
+    var _scrollEdgeEffectBarBounds: ScrollEdgeEffectBarBounds? {
+        get { builtinValue(key: "_scrollEdgeEffectBarBounds", defaultValue: { nil }) as! ScrollEdgeEffectBarBounds? }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBarBounds", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// The nearest background style, which scroll edge effects wash content toward.
+    var _scrollEdgeEffectBackground: ShapeStyle? {
+        get { builtinValue(key: "_scrollEdgeEffectBackground", defaultValue: { nil }) as! ShapeStyle? }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBackground", value: newValue, defaultValue: { nil }) }
+    }
+
     var _scrollIndicatorVisibility: ScrollIndicatorVisibility {
         get { builtinValue(key: "_scrollIndicatorVisibility", defaultValue: { ScrollIndicatorVisibility.automatic }) as! ScrollIndicatorVisibility }
         set { setBuiltinValue(key: "_scrollIndicatorVisibility", value: newValue, defaultValue: { ScrollIndicatorVisibility.automatic }) }

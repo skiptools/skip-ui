@@ -67,6 +67,8 @@ public struct ScrollView : View, Renderable {
         let density = LocalDensity.current.density
         let driver = remember(scrollState, wantsVerticalScroll) { ScrollViewDriver(state: scrollState, isVertical: wantsVerticalScroll, density: density) }
         var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll, horizontal: wantsHorizontalScroll).onSizeChanged { driver.viewportSize.value = $0 }
+        let scrollEdgeEffects = wantsVerticalScroll ? EnvironmentValues.shared._scrollEdgeEffects : nil
+        let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
         var effectiveScrollAxes: Axis.Set = []
         if wantsVerticalScroll {
             // Fill the height so a drag below short content still reaches the scroll node, which `pullRefresh` listens to.
@@ -105,7 +107,10 @@ public struct ScrollView : View, Renderable {
             if axes.contains(.horizontal) {
                 scrollIntoEdges.formUnion(Edge.Set.horizontal)
             }
-            IgnoresSafeAreaLayout(expandInto: [], checkEdges: [.bottom], scrollInto: scrollIntoEdges, modifier: modifier, logTag: "ScrollView") { safeAreaExpansion, safeAreaEdges in
+            // When scrolling with edge effects, also extend beneath the bars of our navigation stack
+            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), scrollInto: scrollIntoEdges, modifier: modifier, logTag: "ScrollView") { safeAreaExpansion, safeAreaEdges in
+                let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 // Pad the content by the expansion so that it scrolls beneath, rather than starting beneath, those safe areas
                 let density = LocalDensity.current
                 let isRTL = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
@@ -155,6 +160,8 @@ public struct ScrollView : View, Renderable {
                             finalScrollModifier = finalScrollModifier.padding(contentMargins)
                         }
                     }
+                    // Draw the edge effects in the regions of any bars we extend beneath
+                    finalScrollModifier = Modifier.scrollEdgeEffects(scrollEdgeEffects, state: scrollState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()).then(finalScrollModifier)
 
                     Column(modifier: finalScrollModifier) {
                         if wantsVerticalScroll {
@@ -168,6 +175,8 @@ public struct ScrollView : View, Renderable {
                             $0.set_scrollViewAxes(axes)
                             if scrollsContent {
                                 $0.clearScrollContainerValues()
+                                // The edge effects belong to this ScrollView, not to scroll containers inside it
+                                $0.set_scrollEdgeEffects(nil)
                                 $0.set_registerScrollTarget { driver.targets[$0] = $1 }
                             }
                             if !isManagingScroll && expansionInsets != EdgeInsets() {
@@ -183,7 +192,7 @@ public struct ScrollView : View, Renderable {
                         }
                     }
                     if let refreshState {
-                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
+                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: with(density) { (barsBeneath.contains(Edge.Set.top) ? safeAreaExpansion.top : 0).toDp() }))
                     }
                 }
             }
@@ -326,10 +335,10 @@ public enum ScrollDismissesKeyboardMode: Int {
     case never = 4 // For bridging
 }
 
-public enum ScrollEdgeEffectStyle : Hashable {
-    case automatic
-    case hard
-    case soft
+public enum ScrollEdgeEffectStyle : Int, Hashable {
+    case automatic = 0 // For bridging
+    case hard = 1 // For bridging
+    case soft = 2 // For bridging
 }
 
 public enum ScrollIndicatorVisibility : Int, Equatable {
@@ -452,14 +461,48 @@ extension View {
         #endif
     }
 
-    @available(*, unavailable)
-    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View {
+    /// Sets how content looks while it is scrolled beneath the bars at `edges` of the scroll containers in this view.
+    ///
+    /// A vertical scroll container with edge effects extends beneath the top and bottom bars of its navigation stack, and
+    /// those bars drop their backgrounds. Content scrolled beneath a bar is blurred and washed toward the background:
+    /// `.hard` stops sharply at the bar's edge with a divider line, while `.soft` fades out a little way past it.
+    /// `.automatic` gives each bar its standard look: `.hard` beneath the top bar, and the bottom bar's usual look.
+    /// A `nil` style restores `.automatic`. Only the top and bottom edges have effects, and only beneath a bar. A
+    /// background set around the container also fills the bar regions it extends beneath.
+    public func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> any View {
+        #if SKIP
+        return updatingScrollEdgeEffects(of: self) { $0.settingStyle(style, for: edges) }
+        #else
         return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func scrollEdgeEffectStyle(bridgedStyle: Int?, bridgedEdges: Int) -> any View {
+        let style = bridgedStyle == nil ? nil : ScrollEdgeEffectStyle(rawValue: bridgedStyle!) ?? .automatic
+        return scrollEdgeEffectStyle(style, for: Edge.Set(rawValue: bridgedEdges))
     }
 
     @available(*, unavailable)
     public func scrollEdgeEffectDisabled(_ disabled: Bool = true, for edges: Edge.Set = .all) -> some View {
         return self
+    }
+
+    /// Hides the scroll edge effects on `edges` of the scroll containers in this view.
+    ///
+    /// Hidden edges show no effect, and their bars keep their usual look. Edges that no style was set for have no
+    /// effect to hide.
+    public func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> any View {
+        #if SKIP
+        return updatingScrollEdgeEffects(of: self) { $0.settingHidden(hidden, for: edges) }
+        #else
+        return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func scrollEdgeEffectHidden(_ hidden: Bool, bridgedEdges: Int) -> any View {
+        return scrollEdgeEffectHidden(hidden, for: Edge.Set(rawValue: bridgedEdges))
     }
 
     // Note: Android Compose does not display scroll indicators by default with verticalScroll/horizontalScroll,
