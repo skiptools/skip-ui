@@ -277,6 +277,23 @@ extension EnvironmentValues {
         lastSetValues[compositionLocal] = value ?? Unit
     }
 
+    /// Returning evaluation provides a fresh stacked value on every pass. A nested modifier in the same restart
+    /// scope must not subscribe to that value, or each evaluation schedules another one.
+    @Composable private func stackedBuiltinValue(key: AnyHashable) -> Any? {
+        let current = ReadBridgedEnvironmentValue(compositionLocal(key: key, defaultValue: { nil }))
+        return current == Unit ? nil : current
+    }
+
+    /// The button style that a `ButtonStyleModifier` stacks its style on.
+    @Composable func _buttonStyleToStackOn() -> StackedButtonStyle? {
+        return stackedBuiltinValue(key: "_buttonStyle") as! StackedButtonStyle?
+    }
+
+    /// The toggle style that a `ToggleStyleModifier` stacks its style on.
+    @Composable func _toggleStyleToStackOn() -> StackedToggleStyle? {
+        return stackedBuiltinValue(key: "_toggleStyle") as! StackedToggleStyle?
+    }
+
     // MARK: - Builtin EnvironmentValues bridging
     // Note: Must be matched by equivalent code in SkipSwiftUI.EnvironmentValues
 
