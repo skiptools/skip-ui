@@ -274,6 +274,10 @@ final class SkipUITests: SkipUITestCase {
             // Disabled custom-styled button doesn't fire
             rule.onNodeWithTag("disabled").performClick()
             try check(rule, id: "label", hasText: "Counter: 11")
+
+            // Two custom styles stacked on one container keep working after the parent recomposes
+            rule.onNodeWithTag("stacked").performClick()
+            try check(rule, id: "label", hasText: "Counter: 1011")
             #endif
         })
     }
@@ -296,6 +300,12 @@ final class SkipUITests: SkipUITestCase {
                     .buttonStyle(TestButtonStyle())
                     .disabled(true)
                     .accessibilityIdentifier("disabled")
+                VStack {
+                    Button("Stacked") { counter += 1000 }
+                        .accessibilityIdentifier("stacked")
+                }
+                .buttonStyle(TestPrimitiveButtonStyle())
+                .buttonStyle(TestButtonStyle())
             }
         }
     }
@@ -313,6 +323,115 @@ final class SkipUITests: SkipUITestCase {
         func makeBody(configuration: Configuration) -> some View {
             Button(configuration)
                 .padding()
+        }
+    }
+
+    func testToggleStyleConfigurationIsOn() throws {
+        #if !SKIP
+        throw XCTSkip("SwiftUI's ToggleStyleConfiguration has no public initializer")
+        #else
+        var value = false
+        let binding = Binding(get: { value }, set: { value = $0 })
+        let configuration = ToggleStyleConfiguration(label: ToggleStyleConfiguration.Label(content: Text("Label")), isOn: binding)
+
+        // isOn reads and writes through the binding
+        XCTAssertFalse(configuration.isOn)
+        configuration.isOn = true
+        XCTAssertTrue(value)
+        value = false
+        XCTAssertFalse(configuration.isOn)
+
+        // $isOn is the binding itself
+        configuration.$isOn.wrappedValue = true
+        XCTAssertTrue(value)
+        XCTAssertTrue(configuration.isOn)
+        #endif
+    }
+
+    func testCustomToggleStyles() throws {
+        try testUI(view: {
+            CustomToggleStyleTestView().accessibilityIdentifier("test-view")
+        }, eval: { rule in
+            try check(rule, id: "checkbox.state", hasText: "checkbox: false")
+            try check(rule, id: "binding.state", hasText: "binding: false")
+            try check(rule, id: "nested.state", hasText: "nested: false")
+            #if SKIP
+            // A style that reads and toggles `configuration.isOn` as a Bool
+            rule.onAllNodesWithText("unchecked", useUnmergedTree: true).assertCountEquals(2)
+            rule.onNodeWithTag("checkbox").performClick()
+            try check(rule, id: "checkbox.state", hasText: "checkbox: true")
+            rule.onAllNodesWithText("checked", useUnmergedTree: true).assertCountEquals(1)
+            rule.onNodeWithTag("checkbox").performClick()
+            try check(rule, id: "checkbox.state", hasText: "checkbox: false")
+            rule.onAllNodesWithText("checked", useUnmergedTree: true).assertCountEquals(0)
+
+            // A style that passes `configuration.$isOn` on to another toggle
+            rule.onNodeWithTag("binding.switch", useUnmergedTree: true).performClick()
+            try check(rule, id: "binding.state", hasText: "binding: true")
+
+            // Nested styles: the border style's Toggle(configuration) renders in the checkbox style it overrides
+            rule.onNodeWithText("bordered", useUnmergedTree: true).assertExists()
+            rule.onNodeWithText("Nested", useUnmergedTree: true).performClick()
+            try check(rule, id: "nested.state", hasText: "nested: true")
+            rule.onAllNodesWithText("checked", useUnmergedTree: true).assertCountEquals(1)
+            #endif
+        })
+    }
+    struct CustomToggleStyleTestView: View {
+        @State var checkbox = false
+        @State var binding = false
+        @State var nested = false
+        var body: some View {
+            VStack {
+                Text(verbatim: "checkbox: \(checkbox)")
+                    .accessibilityIdentifier("checkbox.state")
+                Text(verbatim: "binding: \(binding)")
+                    .accessibilityIdentifier("binding.state")
+                Text(verbatim: "nested: \(nested)")
+                    .accessibilityIdentifier("nested.state")
+                Toggle("Checkbox", isOn: $checkbox)
+                    .toggleStyle(TestCheckboxToggleStyle())
+                    .accessibilityIdentifier("checkbox")
+                Toggle("Binding", isOn: $binding)
+                    .toggleStyle(TestBindingToggleStyle())
+                VStack {
+                    Toggle("Nested", isOn: $nested)
+                }
+                .toggleStyle(TestBorderToggleStyle())
+                .toggleStyle(TestCheckboxToggleStyle())
+            }
+        }
+    }
+    struct TestCheckboxToggleStyle: ToggleStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            Button {
+                configuration.isOn.toggle()
+            } label: {
+                HStack {
+                    configuration.label
+                    Text(configuration.isOn ? "checked" : "unchecked")
+                }
+            }
+        }
+    }
+    struct TestBindingToggleStyle: ToggleStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack {
+                configuration.label
+                Toggle("Switch", isOn: configuration.$isOn)
+                    .labelsHidden()
+                    .accessibilityIdentifier("binding.switch")
+            }
+        }
+    }
+    struct TestBorderToggleStyle: ToggleStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack {
+                Text("bordered")
+                Toggle(configuration)
+            }
+            .padding()
+            .border(Color.red)
         }
     }
 
