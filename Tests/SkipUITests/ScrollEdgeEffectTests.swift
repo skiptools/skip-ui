@@ -14,7 +14,7 @@ import androidx.compose.ui.platform.testTag
 
 /// Verifies how `scrollEdgeEffectStyle(_:for:)` and `scrollEdgeEffectHidden(_:for:)` combine, and which scroll container draws them.
 ///
-/// Probes describe the effects they see as `top,leading,bottom,trailing`, with `-` for a hidden edge or no effects at all.
+/// Probes describe the effects they see as `top,bottom`, with `-` for an edge that shows no effect.
 final class ScrollEdgeEffectTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createComposeRule()
 
@@ -24,8 +24,10 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
         #if !SKIP
         throw XCTSkip("Android-only")
         #else
-        let effects = ScrollEdgeEffects().settingStyle(ScrollEdgeEffectStyle.soft, for: Edge.Set.vertical)
-        XCTAssertEqual(scrollEdgeEffectsDescription(effects), "soft,automatic,soft,automatic")
+        XCTAssertEqual(scrollEdgeEffectsDescription(ScrollEdgeEffects().settingStyle(ScrollEdgeEffectStyle.soft, for: Edge.Set.vertical)), "soft,soft")
+        XCTAssertEqual(scrollEdgeEffectsDescription(ScrollEdgeEffects().settingStyle(ScrollEdgeEffectStyle.soft, for: Edge.Set.top)), "soft,-")
+        // Effects are only drawn beneath top and bottom bars
+        XCTAssertEqual(scrollEdgeEffectsDescription(ScrollEdgeEffects().settingStyle(ScrollEdgeEffectStyle.soft, for: Edge.Set.horizontal)), "-,-")
         #endif
     }
 
@@ -33,8 +35,20 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
         #if !SKIP
         throw XCTSkip("Android-only")
         #else
-        let effects = ScrollEdgeEffects().settingStyle(ScrollEdgeEffectStyle.hard, for: Edge.Set.all).settingStyle(nil, for: Edge.Set.top)
-        XCTAssertEqual(scrollEdgeEffectsDescription(effects), "automatic,hard,hard,hard")
+        let effects = ScrollEdgeEffects().settingStyle(ScrollEdgeEffectStyle.soft, for: Edge.Set.all).settingStyle(nil, for: Edge.Set.top)
+        XCTAssertEqual(effects.top, nil)
+        XCTAssertEqual(scrollEdgeEffectsDescription(effects), "hard,soft")
+        #endif
+    }
+
+    func testAutomaticGivesEachBarItsStandardLook() throws {
+        #if !SKIP
+        throw XCTSkip("Android-only")
+        #else
+        // Hard beneath the top bar, and the bottom bar's usual look
+        let effects = ScrollEdgeEffects().settingStyle(ScrollEdgeEffectStyle.automatic, for: Edge.Set.all)
+        XCTAssertEqual(scrollEdgeEffectsDescription(effects), "hard,-")
+        XCTAssertEqual(effects.effectEdges, Edge.Set.top)
         #endif
     }
 
@@ -43,8 +57,8 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
         throw XCTSkip("Android-only")
         #else
         let effects = ScrollEdgeEffects().settingStyle(ScrollEdgeEffectStyle.soft, for: Edge.Set.all).settingHidden(true, for: Edge.Set.bottom)
-        XCTAssertEqual(scrollEdgeEffectsDescription(effects), "soft,soft,-,soft")
-        XCTAssertEqual(scrollEdgeEffectsDescription(effects.settingHidden(false, for: Edge.Set.all)), "soft,soft,soft,soft")
+        XCTAssertEqual(scrollEdgeEffectsDescription(effects), "soft,-")
+        XCTAssertEqual(scrollEdgeEffectsDescription(effects.settingHidden(false, for: Edge.Set.all)), "soft,soft")
         #endif
     }
 
@@ -54,7 +68,18 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
         #else
         // Hiding first and setting a style later still leaves the edge hidden
         let effects = ScrollEdgeEffects().settingHidden(true, for: Edge.Set.top).settingStyle(ScrollEdgeEffectStyle.hard, for: Edge.Set.vertical)
-        XCTAssertEqual(scrollEdgeEffectsDescription(effects), "-,automatic,hard,automatic")
+        XCTAssertEqual(scrollEdgeEffectsDescription(effects), "-,hard")
+        #endif
+    }
+
+    func testHidingWithoutAStyleShowsNoEffects() throws {
+        #if !SKIP
+        throw XCTSkip("Android-only")
+        #else
+        // Hiding is an opt-out, so hidden or shown edges without a style show nothing
+        XCTAssertEqual(scrollEdgeEffectsDescription(ScrollEdgeEffects().settingHidden(true, for: Edge.Set.all)), "-,-")
+        XCTAssertEqual(scrollEdgeEffectsDescription(ScrollEdgeEffects().settingHidden(true, for: Edge.Set.bottom)), "-,-")
+        XCTAssertEqual(scrollEdgeEffectsDescription(ScrollEdgeEffects().settingHidden(true, for: Edge.Set.all).settingHidden(false, for: Edge.Set.all)), "-,-")
         #endif
     }
 
@@ -70,7 +95,7 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
                 .scrollEdgeEffectStyle(.soft, for: .all)
                 .Compose()
         }
-        composeRule.onNodeWithTag("probe").assertTextEquals("hard,soft,soft,soft")
+        composeRule.onNodeWithTag("probe").assertTextEquals("hard,soft")
         #endif
     }
 
@@ -80,11 +105,11 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
         #else
         composeRule.setContent {
             ScrollEdgeEffectProbe(tag: "probe")
-                .scrollEdgeEffectHidden(true, for: .horizontal)
-                .scrollEdgeEffectStyle(.automatic, for: .all)
+                .scrollEdgeEffectHidden(true, for: .top)
+                .scrollEdgeEffectStyle(.soft, for: .all)
                 .Compose()
         }
-        composeRule.onNodeWithTag("probe").assertTextEquals("automatic,-,automatic,-")
+        composeRule.onNodeWithTag("probe").assertTextEquals("-,soft")
         #endif
     }
 
@@ -98,7 +123,7 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
                 .scrollEdgeEffectStyle(bridgedStyle: ScrollEdgeEffectStyle.soft.rawValue, bridgedEdges: Edge.Set.vertical.rawValue)
                 .Compose()
         }
-        composeRule.onNodeWithTag("probe").assertTextEquals("soft,automatic,-,automatic")
+        composeRule.onNodeWithTag("probe").assertTextEquals("soft,-")
         #endif
     }
 
@@ -115,7 +140,7 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
             .scrollEdgeEffectStyle(.soft, for: .all)
             .Compose()
         }
-        composeRule.onNodeWithTag("probe").assertTextEquals("-,-,-,-")
+        composeRule.onNodeWithTag("probe").assertTextEquals("-,-")
         #endif
     }
 
@@ -132,7 +157,7 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
             .scrollEdgeEffectStyle(.soft, for: .all)
             .Compose()
         }
-        composeRule.onNodeWithTag("probe").assertTextEquals("-,-,-,-")
+        composeRule.onNodeWithTag("probe").assertTextEquals("-,-")
         #endif
     }
 
@@ -147,7 +172,7 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
             .scrollEdgeEffectStyle(.hard, for: .all)
             .Compose()
         }
-        composeRule.onNodeWithTag("probe").assertTextEquals("-,-,-,-")
+        composeRule.onNodeWithTag("probe").assertTextEquals("-,-")
         #endif
     }
 
@@ -163,7 +188,7 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
             .scrollEdgeEffectStyle(.soft, for: .top)
             .Compose()
         }
-        composeRule.onNodeWithTag("probe").assertTextEquals("soft,automatic,automatic,automatic")
+        composeRule.onNodeWithTag("probe").assertTextEquals("soft,-")
         #endif
     }
 
@@ -200,6 +225,28 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
         #endif
     }
 
+    func testHiddenEffectsLeaveTheBars() throws {
+        #if !SKIP
+        throw XCTSkip("Android-only")
+        #else
+        composeRule.setContent {
+            NavigationStack {
+                VStack {
+                    ScrollEdgeEffectBarsProbe(tag: "hiddenOnly")
+                        .scrollEdgeEffectHidden()
+                    ScrollEdgeEffectBarsProbe(tag: "hiddenTop")
+                        .scrollEdgeEffectHidden(true, for: .top)
+                        .scrollEdgeEffectStyle(.soft, for: .all)
+                }
+                .navigationTitle("Title")
+            }
+            .Compose()
+        }
+        composeRule.onNodeWithTag("hiddenOnly").assertTextEquals("none")
+        composeRule.onNodeWithTag("hiddenTop").assertTextEquals("none")
+        #endif
+    }
+
     func testNoBarsOutsideNavigationStack() throws {
         #if !SKIP
         throw XCTSkip("Android-only")
@@ -215,13 +262,14 @@ final class ScrollEdgeEffectTests: SkipUITestCase {
 }
 
 #if SKIP
-/// Describes `effects` as `top,leading,bottom,trailing`.
+/// Describes `effects` as `top,bottom`.
 func scrollEdgeEffectsDescription(_ effects: ScrollEdgeEffects?) -> String {
-    let edges: [Edge] = [Edge.top, Edge.leading, Edge.bottom, Edge.trailing]
+    let edges: [Edge] = [Edge.top, Edge.bottom]
     return edges.map { edge in
         switch effects?.style(for: edge) {
         case ScrollEdgeEffectStyle.automatic:
-            return "automatic"
+            // Automatic always resolves to a style or none
+            return "unresolved"
         case ScrollEdgeEffectStyle.hard:
             return "hard"
         case ScrollEdgeEffectStyle.soft:
