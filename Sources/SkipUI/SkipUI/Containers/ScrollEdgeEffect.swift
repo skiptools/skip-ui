@@ -6,6 +6,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -82,6 +84,17 @@ func updatingScrollEdgeEffects(of view: View, _ update: @escaping (ScrollEdgeEff
         environment.set_scrollEdgeEffects(update(environment._scrollEdgeEffects ?? ScrollEdgeEffects()))
         return ComposeResult.ok
     })
+}
+
+/// Where the bars of a navigation stack are, in root coordinates.
+///
+/// The navigation stack updates these as its bars move, such as while a large title collapses, and scroll containers
+/// read them while drawing, so the effects follow the bars without recomposing.
+final class ScrollEdgeEffectBarBounds {
+    /// The bottom of the top bar.
+    let topBarBottomPx: MutableState<Float> = mutableStateOf(Float(0.0))
+    /// The top of the bottom bar, or 0 before it is placed.
+    let bottomBarTopPx: MutableState<Float> = mutableStateOf(Float(0.0))
 }
 
 /// The bar edges that a vertical scroll container with `effects` extends beneath.

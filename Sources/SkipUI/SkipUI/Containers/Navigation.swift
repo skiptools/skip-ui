@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -300,6 +301,7 @@ public struct NavigationStack : View, Renderable {
         // a background of their own then drop their default one, so that the effects show through
         let scrollEdgeEffectBars = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self) }
         let scrollEdgeEffectBarsCollector = PreferenceCollector<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self, state: scrollEdgeEffectBars)
+        let scrollEdgeEffectBarBounds = remember { ScrollEdgeEffectBarBounds() }
         let topBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.top) && topBarPreferences?.background == nil && topBarPreferences?.backgroundVisibility != Visibility.visible
         let bottomBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.bottom) && bottomBarPreferences?.background == nil && bottomBarPreferences?.backgroundVisibility != Visibility.visible
 
@@ -689,12 +691,13 @@ public struct NavigationStack : View, Renderable {
                 }
 
                 // Top bar aligned to top
-                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.TopCenter)) {
+                // Track where the bars are, so that scroll edge effects follow them as they move
+                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.TopCenter).onGloballyPositioned { scrollEdgeEffectBarBounds.topBarBottomPx.value = $0.boundsInRoot().bottom }) {
                     topBar()
                 }
 
                 // Bottom bar aligned to bottom
-                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.BottomCenter)) {
+                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.BottomCenter).onGloballyPositioned { scrollEdgeEffectBarBounds.bottomBarTopPx.value = $0.boundsInRoot().top }) {
                     bottomBar()
                 }
 
@@ -809,6 +812,9 @@ public struct NavigationStack : View, Renderable {
                         $0.set_isNavigationRoot(arguments.isRoot)
                         $0.set_nestedScrollConnection(scrollBehavior.nestedScrollConnection)
                         $0.set_scrollEdgeEffectBars(barEdges)
+                        $0.set_scrollEdgeEffectBarBounds(scrollEdgeEffectBarBounds)
+                        // Content is drawn over our own background
+                        $0.set_scrollEdgeEffectBackground(nil)
                         return ComposeResult.ok
                     } in: {
                         // Elevate the top padding modifier so that content always has the same context, allowing it to avoid recomposition

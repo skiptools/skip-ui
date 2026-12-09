@@ -967,6 +967,12 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_scrollEdgeEffectBars", value: newValue, defaultValue: { Edge.Set(rawValue: 0) }) }
     }
 
+    /// Where the navigation stack's bars are, so that scroll containers can draw their edge effects beneath them.
+    var _scrollEdgeEffectBarBounds: ScrollEdgeEffectBarBounds? {
+        get { builtinValue(key: "_scrollEdgeEffectBarBounds", defaultValue: { nil }) as! ScrollEdgeEffectBarBounds? }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBarBounds", value: newValue, defaultValue: { nil }) }
+    }
+
     /// The nearest background style, which scroll edge effects wash content toward.
     var _scrollEdgeEffectBackground: ShapeStyle? {
         get { builtinValue(key: "_scrollEdgeEffectBackground", defaultValue: { nil }) as! ShapeStyle? }
