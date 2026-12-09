@@ -967,6 +967,12 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_scrollEdgeEffectBars", value: newValue, defaultValue: { Edge.Set(rawValue: 0) }) }
     }
 
+    /// The nearest background style, which scroll edge effects wash content toward.
+    var _scrollEdgeEffectBackground: ShapeStyle? {
+        get { builtinValue(key: "_scrollEdgeEffectBackground", defaultValue: { nil }) as! ShapeStyle? }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBackground", value: newValue, defaultValue: { nil }) }
+    }
+
     var _scrollIndicatorVisibility: ScrollIndicatorVisibility {
         get { builtinValue(key: "_scrollIndicatorVisibility", defaultValue: { ScrollIndicatorVisibility.automatic }) as! ScrollIndicatorVisibility }
         set { setBuiltinValue(key: "_scrollIndicatorVisibility", value: newValue, defaultValue: { ScrollIndicatorVisibility.automatic }) }
