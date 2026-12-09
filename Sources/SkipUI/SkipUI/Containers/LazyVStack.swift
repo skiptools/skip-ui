@@ -75,8 +75,9 @@ public struct LazyVStack : View, Renderable {
             // When scrolling with edge effects, extend beneath the bars of our navigation stack
             let scrollEdgeEffects = isScrollEnabled ? EnvironmentValues.shared._scrollEdgeEffects : nil
             let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
-            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectBars.union(Edge.Set.bottom), modifier: modifier, logTag: "LazyVStack") { safeAreaExpansion, _ in
-                contributeScrollEdgeEffectBars(context: context, topBarPx: safeAreaExpansion.top, bottomBarPx: safeAreaExpansion.bottom)
+            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), modifier: modifier, logTag: "LazyVStack") { safeAreaExpansion, safeAreaEdges in
+                let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 // Integrate with our scroll-to-top and ScrollViewReader
                 PreferenceValues.shared.contribute(context: context, key: ScrollToTopPreferenceKey.self, value: ScrollToTopAction(key: listState) {
                     coroutineScope.launch {
@@ -110,7 +111,7 @@ public struct LazyVStack : View, Renderable {
                         $0.set_contentPadding(EdgeInsets())
                         return ComposeResult.ok
                     } in: {
-                    LazyColumn(state: listState, modifier: Modifier.fillMaxWidth().scrollEdgeEffects(scrollEdgeEffects, state: listState, topBarPx: safeAreaExpansion.top, bottomBarPx: safeAreaExpansion.bottom, washColor: Color.background.colorImpl()), verticalArrangement: columnArrangement, horizontalAlignment: columnAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                    LazyColumn(state: listState, modifier: Modifier.fillMaxWidth().scrollEdgeEffects(scrollEdgeEffects, state: listState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()), verticalArrangement: columnArrangement, horizontalAlignment: columnAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                         itemCollector.value.initialize(
                             startItemIndex: isSearchable ? 1 : 0,
                             item: { renderable, _ in

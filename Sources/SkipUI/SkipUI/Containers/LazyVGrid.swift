@@ -82,8 +82,9 @@ public struct LazyVGrid: View, Renderable {
             // When scrolling with edge effects, extend beneath the bars of our navigation stack
             let scrollEdgeEffects = isScrollEnabled ? EnvironmentValues.shared._scrollEdgeEffects : nil
             let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
-            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectBars.union(Edge.Set.bottom), modifier: modifier, logTag: "LazyVGrid") { safeAreaExpansion, _ in
-                contributeScrollEdgeEffectBars(context: context, topBarPx: safeAreaExpansion.top, bottomBarPx: safeAreaExpansion.bottom)
+            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), modifier: modifier, logTag: "LazyVGrid") { safeAreaExpansion, safeAreaEdges in
+                let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 // Integrate with our scroll-to-top and ScrollViewReader
                 PreferenceValues.shared.contribute(context: context, key: ScrollToTopPreferenceKey.self, value: ScrollToTopAction(key: gridState) {
                     coroutineScope.launch {
@@ -117,7 +118,7 @@ public struct LazyVGrid: View, Renderable {
                         $0.set_contentPadding(EdgeInsets())
                         return ComposeResult.ok
                     } in: {
-                    LazyVerticalGrid(state: gridState, modifier: Modifier.fillMaxWidth().scrollEdgeEffects(scrollEdgeEffects, state: gridState, topBarPx: safeAreaExpansion.top, bottomBarPx: safeAreaExpansion.bottom, washColor: Color.background.colorImpl()), columns: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                    LazyVerticalGrid(state: gridState, modifier: Modifier.fillMaxWidth().scrollEdgeEffects(scrollEdgeEffects, state: gridState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()), columns: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                         itemCollector.value.initialize(
                             startItemIndex: isSearchable ? 1 : 0,
                             item: { renderable, _ in

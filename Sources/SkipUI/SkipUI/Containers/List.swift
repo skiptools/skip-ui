@@ -187,10 +187,9 @@ public final class List : View, Renderable {
         // Apply the background inside the safe area layout, which covers any expansion. The safe area layout's own node is
         // centered over its expansion, so a background there could spill over neighboring views
         ComposeContainer(scrollAxes: .vertical, modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
-            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges.union(scrollEdgeEffectBars), checkEdges: scrollEdgeEffectBars.union(Edge.Set.bottom), scrollInto: [.top, .bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
-                let scrollEdgeEffectTopPx = scrollEdgeEffectBars.contains(Edge.Set.top) ? safeAreaExpansion.top : 0
-                let scrollEdgeEffectBottomPx = scrollEdgeEffectBars.contains(Edge.Set.bottom) ? safeAreaExpansion.bottom : 0
-                contributeScrollEdgeEffectBars(context: context, topBarPx: scrollEdgeEffectTopPx, bottomBarPx: scrollEdgeEffectBottomPx)
+            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges.union(scrollEdgeEffectBars), checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), scrollInto: [.top, .bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
+                let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 var containerModifier: Modifier
                 let refreshing = remember { mutableStateOf(false) }
                 let refreshAction = EnvironmentValues.shared.refresh
@@ -233,10 +232,10 @@ public final class List : View, Renderable {
                         }
                         return ComposeResult.ok
                     } in: {
-                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectTopPx: scrollEdgeEffectTopPx, scrollEdgeEffectBottomPx: scrollEdgeEffectBottomPx), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange)
+                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectBars: barsBeneath), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange)
                     }
                     if let refreshState {
-                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: with(density) { scrollEdgeEffectTopPx.toDp() }))
+                        PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: with(density) { (barsBeneath.contains(Edge.Set.top) ? safeAreaExpansion.top : 0).toDp() }))
                     }
                 }
             }
@@ -345,7 +344,7 @@ public final class List : View, Renderable {
             $0.set_contentPadding(EdgeInsets())
             return ComposeResult.ok
         } in: {
-        LazyColumn(state: reorderableState.listState, modifier: modifier.scrollEdgeEffects(arguments.scrollEdgeEffects, state: reorderableState.listState, topBarPx: arguments.scrollEdgeEffectTopPx, bottomBarPx: arguments.scrollEdgeEffectBottomPx, washColor: BackgroundColor(styling: styling, isItem: false)).onPlaced { _ in
+        LazyColumn(state: reorderableState.listState, modifier: modifier.scrollEdgeEffects(arguments.scrollEdgeEffects, state: reorderableState.listState, bars: arguments.scrollEdgeEffectBars, washColor: BackgroundColor(styling: styling, isItem: false)).onPlaced { _ in
             if forceUnanimatedItems.value && !isCoveredByKeyboard && !isSearching {
                 // Reattach after the immediate layout has established the new positions.
                 rearmingItems.value = true
@@ -1721,8 +1720,7 @@ struct ListSectionExpansion {
     let footerSafeAreaHeight: Dp
     let safeAreaEdges: Edge.Set
     let scrollEdgeEffects: ScrollEdgeEffects?
-    let scrollEdgeEffectTopPx: Int
-    let scrollEdgeEffectBottomPx: Int
+    let scrollEdgeEffectBars: Edge.Set
 }
 #endif
 
