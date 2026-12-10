@@ -320,6 +320,11 @@ public struct Animation : Hashable {
         return recentWithAnimationAnimation != nil
     }
 
+    static var scrollToIsAnimated: Bool {
+        let transaction = StateTracking.currentTransaction as? Transaction
+        return ScrollToMotion.shouldAnimate(hasAnimation: transaction?.animation != nil, disablesAnimations: transaction?.disablesAnimations == true)
+    }
+
     /// Internal implementation of global `withAnimation` SwiftUI function. Pushes a
     /// `Transaction` carrying `animation` onto the per-thread `StateTracking` stack for the
     /// body's duration so that observable writes get the per-slot transaction stamp that

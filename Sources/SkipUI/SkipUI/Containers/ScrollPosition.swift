@@ -244,7 +244,7 @@ private func alignedOffset(start: Float, length: Float, viewport: Float, current
 @Composable func ScrollDriverEffects(_ driver: ScrollDriver, position: Binding<ScrollPosition>?, onGeometryChange: ((ScrollGeometry) -> Void)?, context: ComposeContext) {
     let coroutineScope = rememberCoroutineScope()
     PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: ScrollToIDAction(key: driver) { id, anchor in
-        let isAnimated = Animation.isInWithAnimation
+        let isAnimated = Animation.scrollToIsAnimated
         coroutineScope.launch {
             driver.scrollToLaidOut(ScrollPosition(id: id, anchor: anchor), animated: isAnimated)
         }
