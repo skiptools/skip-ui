@@ -11,17 +11,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 
 /// Compose a view with the given frame.
 @Composable func FrameLayout(content: Renderable, context: ComposeContext, width: CGFloat?, height: CGFloat?, alignment: Alignment) {
@@ -160,8 +163,9 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
 /// - Parameter scrollInto: Which edges to expand into, if adjacent, as far as content may scroll beneath them (see
 ///     `SafeArea.scrollableBoundsPx`). Edges in `expandInto` expand fully instead.
 /// - Parameter bottomAdjacencyTolerancePx: Distance from the bottom safe boundary still considered adjacent.
+/// - Parameter preservesEdgesDuringScale: Whether to keep the last known adjacent edges while the layout is visually scaled.
 /// - Parameter logTag: When non-empty, emits Android ``Log`` lines with tag `SkipUI.ISAL.<logTag>` (e.g. filter logcat `SkipUI.ISAL.List`).
-@Composable func IgnoresSafeAreaLayout(expandInto: Edge.Set, checkEdges: Edge.Set = [], scrollInto: Edge.Set = [], modifier: Modifier = Modifier, bottomAdjacencyTolerancePx: Float = Float(0.1), logTag: String = "", target: @Composable (IntRect, Edge.Set) -> Void) {
+@Composable func IgnoresSafeAreaLayout(expandInto: Edge.Set, checkEdges: Edge.Set = [], scrollInto: Edge.Set = [], modifier: Modifier = Modifier, bottomAdjacencyTolerancePx: Float = Float(0.1), preservesEdgesDuringScale: Bool = false, logTag: String = "", target: @Composable (IntRect, Edge.Set) -> Void) {
     guard let safeArea = EnvironmentValues.shared._safeArea else {
         if !logTag.isEmpty {
             Log.d("SkipUI.ISAL.\(logTag)", "no SafeArea in environment; skipping expansion")
@@ -234,9 +238,22 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
         $0.set_safeArea(contentSafeArea)
         return ComposeResult.ok
     } in: {
-        Layout(modifier: modifier.onGloballyPositionedInWindow {
+        Layout(modifier: modifier.onGloballyPositioned { coordinates in
+            let bounds = coordinates.boundsInWindow()
+            guard bounds != Rect.Zero else {
+                return
+            }
+            if preservesEdgesDuringScale {
+                // A predictive back gesture scales the dialog's drawing without changing its layout.
+                let origin = coordinates.localToWindow(Offset.Zero)
+                let height = Float(coordinates.size.height)
+                let bottom = coordinates.localToWindow(Offset(x: Float(0.0), y: height))
+                guard abs(bottom.y - origin.y - height) <= Float(0.5) else {
+                    return
+                }
+            }
             let probeEdges = expandInto.union(checkEdges).union(scrollInto)
-            let newEdges = adjacentSafeAreaEdges(bounds: $0, safeArea: safeArea, isRTL: isRTL, checkEdges: probeEdges, bottomTolerancePx: effectiveBottomAdjacencyTolerancePx)
+            let newEdges = adjacentSafeAreaEdges(bounds: bounds, safeArea: safeArea, isRTL: isRTL, checkEdges: probeEdges, bottomTolerancePx: effectiveBottomAdjacencyTolerancePx)
             if !logTag.isEmpty {
                 let previous = edgesState.value
                 if newEdges != previous {
