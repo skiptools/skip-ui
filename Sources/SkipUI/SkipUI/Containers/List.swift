@@ -790,7 +790,7 @@ public final class List : View, Renderable {
             let actionModifier: Modifier
             if let listItemAction {
                 let isDisabled = !EnvironmentValues.shared.isEnabled || item.forEachModifier { ($0 as? DisabledModifier)?.disabled == true ? true : nil } == true
-                actionModifier = Modifier.clickable(onClick: listItemAction, enabled: !isDisabled)
+                actionModifier = Modifier.clickable(onClick: listItemAction, enabled: !isDisabled, role: androidx.compose.ui.semantics.Role.Button)
             } else {
                 actionModifier = Modifier
             }
