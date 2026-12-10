@@ -1087,6 +1087,20 @@ Support levels:
        </td>
     </tr>
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>NavigationSplitView</code></summary>
+              <ul>
+                  <li>See <a href="#navigation">Navigation</a></li>
+                  <li>Two- and three-column initializers, with or without <code>columnVisibility</code> and <code>preferredCompactColumn</code> bindings</li>
+                  <li><code>columnVisibility</code> supports <code>.detailOnly</code> and <code>.doubleColumn</code></li>
+                  <li>No sidebar toggle button</li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
       <td>✅</td>
       <td><code>Oval</code> (<a href="https://skip.dev/docs/components/shape/">example</a>)</td>
     </tr>
@@ -1896,6 +1910,29 @@ Support levels:
       <td>🟢</td>
       <td>
           <details>
+              <summary><code>.navigationSplitViewColumnWidth</code></summary>
+              <ul>
+                  <li><code>func navigationSplitViewColumnWidth(_ width: CGFloat) -> some View</code></li>
+                  <li><code>func navigationSplitViewColumnWidth(min: CGFloat? = nil, ideal: CGFloat, max: CGFloat? = nil) -> some View</code>: uses <code>ideal</code></li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
+      <td>🟡</td>
+      <td>
+          <details>
+              <summary><code>.navigationSplitViewStyle</code></summary>
+              <ul>
+                  <li><code>.automatic</code> and <code>.balanced</code> only, as no-ops: columns always sit side by side at their preferred widths</li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
               <summary><code>.navigationTitle</code></summary>
               <ul>
                   <li><code>func navigationTitle(_ title: String) -> some View</code></li>
@@ -2394,6 +2431,7 @@ Support levels:
               <ul>
                   <li><code>func toolbar(@ViewBuilder content: () -> any View) -> some View</code></li>
                   <li><code>func toolbar(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View</code></li>
+                  <li><code>func toolbar(removing defaultItemKind: ToolbarDefaultItemKind?) -> some View</code>: <code>.sidebarToggle</code> only, as a no-op</li>
               </ul>
           </details>      
        </td>
@@ -3321,6 +3359,8 @@ Collapsed sections hide their rows and footer. Changes animate only inside `with
 SwiftUI has three primary forms of navigation: `TabView`, `NavigationStack`, and modal presentations. SkipUI has implemented all three, albeit with the restrictions explained below.
 
 SkipUI's `TabView` does yet not support SwiftUI's overflow tab behavior. Adding too many tabs will just result in too many tabs rather than SwiftUI's automatic "More" tab. Similarly, `TabSections` and other features meant for top or sidebar tab placements are ignored. Otherwise, `TabView` acts as you would expect.
+
+`NavigationSplitView` shows its columns side by side when the horizontal size class is regular, and collapses them into a single stack otherwise, following window changes such as folding or resizing. As on iOS, you can override this with `.environment(\.horizontalSizeClass, ...)`. Three-column split views show all three columns at widths of 1200dp and above, and two below that. When collapsed, the columns drill down like a stack, and back returns to the previous column. Each column can own a `NavigationStack`, whose state survives collapsing and expanding. In a column without its own stack, `NavigationLink`s show their destination in the next column.
 
 In SwiftUI, you push views onto a `NavigationStack` with `NavigationLink`. `NavigationLink` has two ways to specify its destination view: embedding the view directly, or specifying a value that is mapped to a view through the `.navigationDestination` modifier, as in the following code sample:
 
