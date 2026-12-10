@@ -293,8 +293,11 @@ public final class List : View, Renderable {
         // The header and footer reserve the space beneath any bars: views scrolled to align within it, and geometry
         // reports it as the content insets
         let insets = EdgeInsets(top: Double(arguments.headerSafeAreaHeight.value), leading: 0.0, bottom: Double(arguments.footerSafeAreaHeight.value), trailing: 0.0)
+        // Only plain section headers are sticky
+        let hasStickyHeaders = styling.style == .plain
         SideEffect {
             driver.contentInsets.value = insets
+            driver.hasStickyHeaders = hasStickyHeaders
         }
         ScrollDriverEffects(driver, position: scrollPosition, onGeometryChange: onScrollGeometryChange, context: context)
         let isSystemBackground = styling.style != .plain && styling.style != .inset && styling.backgroundVisibility != Visibility.hidden

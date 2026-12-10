@@ -455,6 +455,9 @@ final class LazyScrollDriver: ScrollDriver {
     /// Whether this is a `List`, whose container is its full size on iOS. A lazy stack or grid scrolls as a `ScrollView`,
     /// whose container leaves out its insets.
     let isList: Bool
+    /// Whether section headers are sticky, so that scrolling a section's first item to the top shows its header above it
+    /// rather than pinned over it.
+    var hasStickyHeaders = false
     /// Sparse Fenwick trees of measured list item sizes and measured item counts, keyed by one-based index. They let
     /// geometry use the visible stride for unmeasured items and exact corrections for measured ones.
     private var measuredSizeTree: kotlin.collections.MutableMap<Int, Double> = mutableMapOf()
@@ -598,10 +601,20 @@ final class LazyScrollDriver: ScrollDriver {
     func scrollTo(_ position: ScrollPosition, animated: Bool) -> Bool {
         let viewport = viewportLength
         if let id = position.viewID {
-            guard let index = items.value.index(for: id) else {
+            let anchor: Double? = position.anchor == nil ? nil : isVertical ? position.anchor!.y : position.anchor!.x
+            // As on iOS, a section's first item scrolled to the top shows its sticky header above it. At any other anchor,
+            // the header would take the item's place
+            let landsOnHeader = hasStickyHeaders && anchor == 0.0
+            guard let index = items.value.index(for: id, landsOnHeader: landsOnHeader) else {
                 return false
             }
-            let anchor: Double? = position.anchor == nil ? nil : isVertical ? position.anchor!.y : position.anchor!.x
+            if landsOnHeader {
+                // Place by index: a pinned header reports its pinned offset rather than its own, so aligning by the measured
+                // offset would barely scroll
+                let insets = contentInsets.value
+                scrollToItem(index, offset: -Int(Float(isVertical ? insets.top : insets.leading) * density), animated: animated)
+                return true
+            }
             if !visibleItems.any({ $0.index == index }) {
                 // Jump to the item with an estimated size, toward the end it would show at with the least scrolling
                 let firstIndex = list?.firstVisibleItemIndex ?? grid!.firstVisibleItemIndex
