@@ -291,7 +291,9 @@ public struct ToolbarDefaultItemKind : RawRepresentable {
     }
 
     public static let sidebarToggle = ToolbarDefaultItemKind(rawValue: 1) // For bridging
+    @available(*, unavailable)
     public static let title = ToolbarDefaultItemKind(rawValue: 2) // For bridging
+    @available(*, unavailable)
     public static let search = ToolbarDefaultItemKind(rawValue: 3) // For bridging
 }
 
@@ -315,6 +317,11 @@ extension View {
         #else
         return self
         #endif
+    }
+
+    /// A no-op: SkipUI never adds a sidebar toggle, the only kind available.
+    public func toolbar(removing defaultItemKind: ToolbarDefaultItemKind?) -> any View {
+        return self
     }
 
     public func toolbar(_ visibility: Visibility) -> any View {
