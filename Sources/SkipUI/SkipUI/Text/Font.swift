@@ -6,9 +6,11 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
@@ -48,48 +50,77 @@ public struct Font : Hashable {
     // manual offsets are applied to the default font sizes to get them to line up with SwiftUI default sizes; see TextTests.swift
 
     public static let largeTitle = Font(fontImpl: {
-        adjust(MaterialTheme.typography.titleLarge, by: Float(+9.0 + 1.0))
+        textStyle(Font.TextStyle.largeTitle, adjust(MaterialTheme.typography.titleLarge, by: Float(+9.0 + 1.0)))
     })
 
     public static let title = Font(fontImpl: {
-        adjust(MaterialTheme.typography.headlineMedium, by: Float(-2.0))
+        textStyle(Font.TextStyle.title, adjust(MaterialTheme.typography.headlineMedium, by: Float(-2.0)))
     })
 
     public static let title2 = Font(fontImpl: {
-        adjust(MaterialTheme.typography.headlineSmall, by: Float(-5.0 + 1.0))
+        textStyle(Font.TextStyle.title2, adjust(MaterialTheme.typography.headlineSmall, by: Float(-5.0 + 1.0)))
     })
 
     public static let title3 = Font(fontImpl: {
-        adjust(MaterialTheme.typography.headlineSmall, by: Float(-6.0))
+        textStyle(Font.TextStyle.title3, adjust(MaterialTheme.typography.headlineSmall, by: Float(-6.0)))
     })
 
     public static let headline = Font(fontImpl: {
-        adjust(MaterialTheme.typography.titleMedium, by: Float(0.0))
+        textStyle(Font.TextStyle.headline, adjust(MaterialTheme.typography.titleMedium, by: Float(0.0)))
     })
 
     public static let subheadline = Font(fontImpl: {
-        adjust(MaterialTheme.typography.titleSmall, by: Float(0.0))
+        textStyle(Font.TextStyle.subheadline, adjust(MaterialTheme.typography.titleSmall, by: Float(0.0)))
     })
 
     public static let body = Font(fontImpl: {
-        adjust(MaterialTheme.typography.bodyLarge, by: Float(0.0))
+        textStyle(Font.TextStyle.body, adjust(MaterialTheme.typography.bodyLarge, by: Float(0.0)))
     })
 
     public static let callout = Font(fontImpl:  {
-        adjust(MaterialTheme.typography.bodyMedium, by: Float(+1.0))
+        textStyle(Font.TextStyle.callout, adjust(MaterialTheme.typography.bodyMedium, by: Float(+1.0)))
     })
 
     public static let footnote = Font(fontImpl: {
-        adjust(MaterialTheme.typography.bodySmall, by: Float(+0.0))
+        textStyle(Font.TextStyle.footnote, adjust(MaterialTheme.typography.bodySmall, by: Float(+0.0)))
     })
 
     public static let caption = Font(fontImpl: {
-        adjust(MaterialTheme.typography.bodySmall, by: Float(-0.75))
+        textStyle(Font.TextStyle.caption, adjust(MaterialTheme.typography.bodySmall, by: Float(-0.75)))
     })
 
     public static let caption2 = Font(fontImpl:  {
-        adjust(MaterialTheme.typography.bodySmall, by: Float(-1.0))
+        textStyle(Font.TextStyle.caption2, adjust(MaterialTheme.typography.bodySmall, by: Float(-1.0)))
     })
+
+    /// A text style's Compose style: Material's, or with `Font.scaling = .dynamicType`, iOS's size
+    /// at the person's text size, its weight (only `headline` is semibold) and no line height or
+    /// letter spacing of Material's own, as SwiftUI draws it.
+    @Composable private static func textStyle(_ style: Font.TextStyle, _ material: androidx.compose.ui.text.TextStyle) -> androidx.compose.ui.text.TextStyle {
+        guard scaling == Font.Scaling.dynamicType else {
+            return material
+        }
+        let density = LocalDensity.current
+        let points = DynamicType.systemSize(style, at: DynamicTypeSize.matching(fontScale: Double(density.fontScale)))
+        let weight = style == Font.TextStyle.headline ? FontWeight.SemiBold : FontWeight.Normal
+        return material.copy(fontSize: with(density) { points.dp.toSp() }, fontWeight: weight, letterSpacing: TextUnit.Unspecified, lineHeight: TextUnit.Unspecified)
+    }
+
+    /// The Compose text size of a font of `size` points. With `Font.scaling = .compose` it is `size`
+    /// sp. With `.dynamicType`, a font relative to a text style takes the size SwiftUI gives it at
+    /// the person's text size, and a fixed one (`style` nil) keeps its size, whatever the font scale.
+    @Composable static func textSize(_ size: CGFloat, relativeTo style: Font.TextStyle?) -> TextUnit {
+        guard scaling == Font.Scaling.dynamicType else {
+            return size.sp
+        }
+        let density = LocalDensity.current
+        var points = size
+        if let style {
+            points = DynamicType.fontSize(size, relativeTo: style, at: DynamicTypeSize.matching(fontScale: Double(density.fontScale)))
+        }
+        // Compose enlarges sp by the font scale, along a curve for larger sizes; this undoes it.
+        return with(density) { points.dp.toSp() }
+    }
 
     private static func adjust(_ style: androidx.compose.ui.text.TextStyle, by amount: Float) -> androidx.compose.ui.text.TextStyle {
         guard amount != Float(0.0) else {
@@ -100,6 +131,32 @@ public struct Font : Hashable {
         return style.copy(fontSize: fontSize, lineHeight: lineHeight)
     }
     #endif
+
+    /// How text sizes follow the person's font size setting (Settings › Display › Font size).
+    public enum Scaling : Int {
+        /// Every size is in sp, which Android enlarges by its font scale, along a curve for
+        /// larger sizes. The default.
+        case compose = 0 // For bridging
+        /// As SwiftUI's Dynamic Type: the font scale chooses the matching iOS text size
+        /// (`DynamicTypeSize.matching(fontScale:)`); the text styles and fonts relative to them,
+        /// including `Font.custom(_:size:)`, take the sizes iOS gives them there; and
+        /// `Font.system(size:)` and `Font.custom(_:fixedSize:)` keep their size. `ScaledMetric`
+        /// values scale with their text style in the same way.
+        case dynamicType = 1 // For bridging
+    }
+
+    /// How text sizes follow the person's font size setting. Set it once, before the first text is drawn.
+    public static var scaling: Font.Scaling = Font.Scaling.compose
+
+    // SKIP @bridge
+    public static func bridgedScaling() -> Int {
+        return scaling.rawValue
+    }
+
+    // SKIP @bridge
+    public static func setScaling(bridgedValue: Int) {
+        scaling = Font.Scaling(rawValue: bridgedValue) ?? Font.Scaling.compose
+    }
 
     public enum TextStyle : Int, CaseIterable, Codable, Hashable {
         case largeTitle = 0 // For bridging
@@ -164,7 +221,7 @@ public struct Font : Hashable {
     public static func system(size: CGFloat, weight: Font.Weight? = nil, design: Font.Design? = nil) -> Font {
         #if SKIP
         return Font(fontImpl: {
-            androidx.compose.ui.text.TextStyle(fontSize: size.sp, fontWeight: fontWeight(for: weight), fontFamily: fontFamily(for: design))
+            androidx.compose.ui.text.TextStyle(fontSize: textSize(size, relativeTo: nil), fontWeight: fontWeight(for: weight), fontFamily: fontFamily(for: design))
         })
         #else
         fatalError()
@@ -229,8 +286,9 @@ public struct Font : Hashable {
     // SKIP @bridge
     public static func custom(_ name: String, size: CGFloat) -> Font {
         #if SKIP
+        // As in SwiftUI, a custom font scales relative to `body`.
         return Font(fontImpl: {
-            androidx.compose.ui.text.TextStyle(fontFamily: Self.findNamedFont(name, ctx: LocalContext.current), fontSize: size.sp)
+            androidx.compose.ui.text.TextStyle(fontFamily: Self.findNamedFont(name, ctx: LocalContext.current), fontSize: textSize(size, relativeTo: Font.TextStyle.body))
         })
         #else
         fatalError()
@@ -239,11 +297,11 @@ public struct Font : Hashable {
 
     public static func custom(_ name: String, size: CGFloat, relativeTo textStyle: Font.TextStyle) -> Font {
         #if SKIP
-        // size is the absolute point size at the default Dynamic Type level. Using sp units
-        // ensures it scales proportionally with Android's font size accessibility setting,
-        // which is the closest equivalent to Dynamic Type scaling on Android.
+        // size is the point size at the default Dynamic Type level. With `Font.scaling = .compose`
+        // it is in sp, which scales with Android's font size setting; with `.dynamicType` it
+        // scales as SwiftUI scales it relative to `textStyle`.
         return Font(fontImpl: {
-            androidx.compose.ui.text.TextStyle(fontFamily: Self.findNamedFont(name, ctx: LocalContext.current), fontSize: size.sp)
+            androidx.compose.ui.text.TextStyle(fontFamily: Self.findNamedFont(name, ctx: LocalContext.current), fontSize: textSize(size, relativeTo: textStyle))
         })
         #else
         fatalError()
@@ -257,7 +315,14 @@ public struct Font : Hashable {
 
     // SKIP @bridge
     public static func custom(_ name: String, fixedSize: CGFloat, unusedp: Any? = nil) -> Font {
-        return Font.custom(name, size: fixedSize)
+        #if SKIP
+        // A fixed size: in sp with `Font.scaling = .compose`, unchanged by the font scale with `.dynamicType`.
+        return Font(fontImpl: {
+            androidx.compose.ui.text.TextStyle(fontFamily: Self.findNamedFont(name, ctx: LocalContext.current), fontSize: textSize(fixedSize, relativeTo: nil))
+        })
+        #else
+        fatalError()
+        #endif
     }
 
     @available(*, unavailable)

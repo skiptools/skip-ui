@@ -38,7 +38,9 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.TextAutoSize
@@ -639,7 +641,13 @@ struct _Text: View, Renderable, Equatable {
             options = options.copy(modifier: modifier, onTextLayout: { layoutResult.value = $0 })
         }
         if let tracking = textEnvironment.tracking {
-            options = options.copy(letterSpacing: tracking.sp)
+            // Tracking is in points. With `Font.scaling = .dynamicType` it stays so, as in SwiftUI,
+            // rather than growing with the font scale as sp does.
+            if Font.scaling == Font.Scaling.dynamicType {
+                options = options.copy(letterSpacing: with(LocalDensity.current) { tracking.dp.toSp() })
+            } else {
+                options = options.copy(letterSpacing: tracking.sp)
+            }
         }
         if let lineSpacing = textEnvironment.lineSpacing {
             // SwiftUI lineSpacing adds extra space between lines (in points)
