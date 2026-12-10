@@ -1644,6 +1644,21 @@ Support levels:
       <td><code>.confirmationDialog</code> (<a href="https://skip.dev/docs/components/confirmationdialog/">example</a>)</td>
     </tr>
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.contentMargins</code></summary>
+              <ul>
+                  <li><code>func contentMargins(_ edges: Edge.Set = .all, _ insets: EdgeInsets, for placement: ContentMarginPlacement = .automatic) -> some View</code></li>
+                  <li><code>func contentMargins(_ edges: Edge.Set = .all, _ length: CGFloat?, for placement: ContentMarginPlacement = .automatic) -> some View</code></li>
+                  <li><code>func contentMargins(length: CGFloat, for placement: ContentMarginPlacement = .automatic) -> some View</code></li>
+                  <li>Applies to <code>ScrollView</code>, <code>List</code>, and lazy stacks and grids</li>
+                  <li><code>.scrollIndicators</code> placement is a no-op, since Android shows no scroll indicators</li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
       <td>🟠</td>
       <td><code>.contextMenu</code></td>
     </tr>
@@ -2223,6 +2238,17 @@ Support levels:
       <td>🟢</td>
       <td>
           <details>
+              <summary><code>.scrollDisabled</code></summary>
+              <ul>
+                  <li>Applies to <code>ScrollView</code>, lazy stacks and grids, and paged <code>TabView</code></li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
               <summary><code>.scrollDismissesKeyboard</code></summary>
               <ul>
 		    <li>In Compose, the default behavior (<code>.automatic</code>) is to never dismiss on scroll</li>
@@ -2260,6 +2286,17 @@ Support levels:
                   <li>Blurring needs Android 12 or later. Earlier versions only wash the content out</li>
               </ul>
           </details>
+       </td>
+    </tr>
+    <tr>
+      <td>🟠</td>
+      <td>
+          <details>
+              <summary><code>.scrollIndicators</code></summary>
+              <ul>
+                  <li>Accepted but a no-op, since Android shows no scroll indicators</li>
+              </ul>
+          </details>      
        </td>
     </tr>
     <tr>
