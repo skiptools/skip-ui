@@ -1376,6 +1376,8 @@ Support levels:
               <summary><code>Toggle</code> (<a href="https://skip.dev/docs/components/toggle/">example</a>)</summary>
               <ul>
                   <li><code>init(isOn: Binding&lt;Bool>, @ViewBuilder label: () -> any View)</code></li>
+                  <li><code>init(_ title: String, isOn: Binding&lt;Bool>)</code>, and the <code>LocalizedStringKey</code> and <code>LocalizedStringResource</code> variants</li>
+                  <li><code>init(_ configuration: ToggleStyleConfiguration)</code></li>
               </ul>
           </details>      
        </td>
@@ -1601,7 +1603,8 @@ Support levels:
                   <li><code>.borderless</code></li>
                   <li><code>.bordered</code></li>
                   <li><code>.borderedProminent</code></li>
-                  <li>Custom styles are not supported</li>
+                  <li>Custom <code>ButtonStyle</code> and <code>PrimitiveButtonStyle</code> types, with <code>makeBody(configuration:)</code></li>
+                  <li><code>Button(_ configuration: PrimitiveButtonStyleConfiguration)</code></li>
               </ul>
           </details>      
        </td>
@@ -2427,6 +2430,19 @@ Support levels:
       <td>🟢</td>
       <td>
           <details>
+              <summary><code>.toggleStyle</code></summary>
+              <ul>
+                  <li><code>.automatic</code></li>
+                  <li><code>.switch</code></li>
+                  <li>Custom <code>ToggleStyle</code> types, with <code>makeBody(configuration:)</code></li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
               <summary><code>.toolbar</code></summary>
               <ul>
                   <li><code>func toolbar(@ViewBuilder content: () -> any View) -> some View</code></li>
@@ -2840,6 +2856,7 @@ SwiftUI has many built-in environment keys. These keys are defined in `Environme
 - `font`
 - `horizontalSizeClass`
 - `isEnabled`
+- `isPresented` (read-only)
 - `isSearching` (read-only)
 - `layoutDirection`
 - `legibilityWeight` (read-only)
