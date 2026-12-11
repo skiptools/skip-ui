@@ -69,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.SideEffect
@@ -311,6 +312,19 @@ public struct NavigationStack : View, Renderable {
         case .automatic:
             showTopBar = showsTopBarAutomatically
         }
+        // In the Box layout, a bar hidden after it has shown floats: it stays composed and slides away over the content,
+        // so that hiding and showing it never resizes scrolling content. A bar hidden from the start is never composed.
+        // Content's toolbar preferences reach us a frame after we first compose, so the bar only counts as shown once it
+        // has stayed visible for longer than that: a hidden preference arriving sooner cancels this effect
+        let topBarHasShown = remember { mutableStateOf(false) }
+        LaunchedEffect(showTopBar) {
+            if showTopBar && !topBarHasShown.value {
+                withFrameNanos { _ in }
+                withFrameNanos { _ in }
+                topBarHasShown.value = true
+            }
+        }
+        let isTopBarFloatingHidden = EnvironmentValues.shared._layoutImplementationVersion >= 2 && topBarPreferences?.visibility == Visibility.hidden && showsTopBarAutomatically && topBarHasShown.value
         let searchFieldPadding = 16.dp
         let density = LocalDensity.current
         let searchFieldHeightPx = with(density) { searchFieldHeight.dp.toPx() + searchFieldPadding.toPx() }
@@ -357,13 +371,14 @@ public struct NavigationStack : View, Renderable {
                 isInitialRootPreferencePass.value = false
             }
         }
-        let showsTopBar = showTopBar || reservesInitialRootTopBar
+        // A floating bar hidden at runtime stays composed and keeps its place in the layout: only its slide hides it
+        let showsTopBar = showTopBar || reservesInitialRootTopBar || isTopBarFloatingHidden
         if showsTopBar {
             modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
         }
         modifier = modifier.then(context.modifier)
 
-        let shouldReserveInitialTopBarSpace = showTopBar || reservesInitialRootTopBar
+        let shouldReserveInitialTopBarSpace = showsTopBar
         let estimatedCollapsedTopBarHeight = 64.dp
         let estimatedExpandedTopBarHeight = 112.dp
         let estimatedTopBarHeight = isInlineTitleDisplayMode ? estimatedCollapsedTopBarHeight : estimatedExpandedTopBarHeight
@@ -390,13 +405,15 @@ public struct NavigationStack : View, Renderable {
         let hasCurrentTopBarMeasurement = measuredTopBarIsInline.value == isInlineTitleDisplayMode && (isPresentedAsSheet || safeAreaMatchesMeasuredTopBar) && topBarBottomPx.value > Float(0.0)
         let effectiveTopBarBottomPx = shouldReserveInitialTopBarSpace ? presentationTopPx + (hasCurrentTopBarMeasurement ? topBarBottomPx.value : estimatedTopBarBottomInPresentationPx) : Float(0.0)
         let isSystemBackground = topBarPreferences?.isSystemBackground == true
+        let floatingTopBar = rememberFloatingBar(isHidden: isTopBarFloatingHidden, animation: Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation, label: "NavigationTopBarSlide")
         let topBar: @Composable () -> Void = {
             let animation: Animation = Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation ?? Animation.linear(duration: 0)
             let animationSpec: AnimationSpec<Any> = animation.asAnimationSpec()
             let moveEdgeTop = MoveTransition(edge: .top)
             let topBarEnter = moveEdgeTop.asEnterTransition(spec: animationSpec)
             let topBarExit = moveEdgeTop.asExitTransition(spec: animationSpec)
-            AnimatedVisibility(visible: showsTopBar, modifier: Modifier.fillMaxWidth(), enter: topBarEnter, exit: topBarExit, label: "NavigationTopBar") {
+            // A floating bar hidden at runtime stays visible here and slides away instead, without resizing the content
+            AnimatedVisibility(visible: showsTopBar, modifier: Modifier.fillMaxWidth().slidingAway(floatingTopBar).hiddenBarSemantics(isHidden: isTopBarFloatingHidden), enter: topBarEnter, exit: topBarExit, label: "NavigationTopBar") {
                 DisposableEffect(true) {
                     onDispose {
                         topBarBottomPx.value = Float(0.0)
@@ -464,6 +481,8 @@ public struct NavigationStack : View, Renderable {
                                 }
                                 measuredTopBarSafeAreaTopPx.value = safeAreaTopPx
                                 measuredTopBarPresentationTopPx.value = presentationTopPx
+                                // The bar slides off the screen entirely when hidden
+                                floatingTopBar.heightPx.value = heightPx
                             }
                         if !topBarHasColorScheme || isOverlapped, let topBarBackgroundForBrush {
                             let opacity = topBarHasColorScheme ? 1.0 : isInlineTitleDisplayMode ? min(1.0, Double(scrollBehavior.state.overlappedFraction * 5)) : Double(scrollBehavior.state.collapsedFraction)
@@ -713,15 +732,6 @@ public struct NavigationStack : View, Renderable {
         } else {
             // New Box layout (version >= 2)
             Box(modifier: modifier.background(Color.background.colorImpl()).fillMaxSize()) {
-                // Calculate safe area for content by insetting by topBar and bottomBar heights
-                var contentSafeArea: SafeArea?
-                if let safeArea = arguments.safeArea {
-                    let clampedTopBarBottomPxValue: Float = max(effectiveTopBarBottomPx, safeArea.safeBoundsPx.top)
-                    contentSafeArea = safeArea
-                        .insetting(.top, to: clampedTopBarBottomPxValue)
-                        .insetting(.bottom, to: bottomBarTopPx.value)
-                }
-
                 // Top bar aligned to top
                 // Track where the bars are, so that scroll edge effects follow them as they move
                 Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.TopCenter).onGloballyPositioned { scrollEdgeEffectBarBounds.topBarBottomPx.value = $0.boundsInRoot().bottom }) {
@@ -755,8 +765,29 @@ public struct NavigationStack : View, Renderable {
                     topBarBottomDp = 0.dp
                 }
 
-                let topPadding = arguments.ignoresSafeAreaEdges.contains(.top) ? max(topBarBottomDp, safeTopDp) : topBarBottomDp
+                // Content insets itself by the bar's space, and gives it back while a floating bar slides away. Scrolling
+                // content runs beneath the bar instead, padding its own content by the bar's space so that hiding and
+                // showing the bar never moves it. Whole pixels, so that the padding and the safe area agree exactly
+                let hiddenTopPaddingPx = arguments.ignoresSafeAreaEdges.contains(.top) ? Float(with(density) { safeTopDp.roundToPx() }) : Float(0.0)
+                let topPaddingPx = max(Float(with(density) { topBarBottomDp.roundToPx() }), hiddenTopPaddingPx)
+                let topPadding = with(density) { topPaddingPx.toDp() }
                 let bottomPadding: Dp
+
+                var contentSafeArea: SafeArea?
+                if let safeArea = arguments.safeArea {
+                    contentSafeArea = safeArea
+                        .insetting(.top, to: max(presentationTopPx + topPaddingPx, safeArea.safeBoundsPx.top))
+                        .insetting(.bottom, to: bottomBarTopPx.value)
+                    if showsTopBar {
+                        contentSafeArea = contentSafeArea?.scrollingBeneathTop(to: max(presentationTopPx + hiddenTopPaddingPx, safeArea.safeBoundsPx.top))
+                    }
+                }
+                let contentSafeTopPx = contentSafeArea?.safeBoundsPx.top ?? Float(0.0)
+                let topBarSpacePx = topPaddingPx - hiddenTopPaddingPx
+                SideEffect {
+                    floatingTopBar.spacePx.value = topBarSpacePx
+                    floatingTopBar.safeTopPx.value = contentSafeTopPx
+                }
 
                 let topBarUnderlayColor: androidx.compose.ui.graphics.Color?
                 if topBarPreferences?.backgroundVisibility == Visibility.hidden || topBarShowsScrollEdgeEffect {
@@ -770,10 +801,12 @@ public struct NavigationStack : View, Renderable {
                 }
 
                 if showsTopBar && topPadding.value > Float(0.0), let topBarUnderlayColor {
+                    // Slide the underlay with the bar, behind it
                     Box(
                         modifier: Modifier
                             .zIndex(Float(1.0))
                             .align(androidx.compose.ui.Alignment.TopCenter)
+                            .slidingAway(floatingTopBar)
                             .fillMaxWidth()
                             .height(topPadding)
                             .background(topBarUnderlayColor)
@@ -809,7 +842,7 @@ public struct NavigationStack : View, Renderable {
                     ) {}
                 }
 
-                contentModifier = contentModifier.padding(top: topPadding, bottom: bottomPadding)
+                contentModifier = contentModifier.padding(bottom: bottomPadding).floatingBarTopPadding(floatingTopBar, topPx: topPaddingPx)
                 // Scroll containers with edge effects can extend beneath these bars
                 var barEdges: Edge.Set = []
                 if showsTopBar {
@@ -844,6 +877,7 @@ public struct NavigationStack : View, Renderable {
                         $0.set_isNavigationRoot(arguments.isRoot)
                         $0.set_nestedScrollConnection(scrollBehavior.nestedScrollConnection)
                         $0.set_scrollEdgeEffectBars(barEdges)
+                        $0.set_floatingTopBar(floatingTopBar)
                         $0.set_scrollEdgeEffectBarBounds(scrollEdgeEffectBarBounds)
                         // Content is drawn over our own background
                         $0.set_scrollEdgeEffectBackground(nil)
