@@ -301,6 +301,7 @@ public struct NavigationStack : View, Renderable {
         let toolbarItems = ToolbarItems(content: toolbarContentReduced.content ?? [])
         let (titleMenu, topLeadingItems, topTrailingItems, bottomItems) = toolbarItems.Evaluate(context: context)
 
+        let showsTopBarAutomatically = !arguments.isRoot || navigator.value.hasSplitViewColumnBack || hasTitle || topLeadingItems.size > 0 || topTrailingItems.size > 0
         let showTopBar: Bool
         switch topBarPreferences?.visibility ?? Visibility.automatic {
         case .hidden:
@@ -308,7 +309,7 @@ public struct NavigationStack : View, Renderable {
         case .visible:
             showTopBar = true
         case .automatic:
-            showTopBar = !arguments.isRoot || navigator.value.hasSplitViewColumnBack || hasTitle || topLeadingItems.size > 0 || topTrailingItems.size > 0
+            showTopBar = showsTopBarAutomatically
         }
         let searchFieldPadding = 16.dp
         let density = LocalDensity.current
