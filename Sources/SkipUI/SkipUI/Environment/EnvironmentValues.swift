@@ -1003,6 +1003,12 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_scrollEdgeEffectBarBounds", value: newValue, defaultValue: { nil }) }
     }
 
+    /// The navigation stack's floating top bar, whose slide layouts reaching beneath it undo to stay in place.
+    var _floatingTopBar: FloatingBar? {
+        get { builtinValue(key: "_floatingTopBar", defaultValue: { nil }) as! FloatingBar? }
+        set { setBuiltinValue(key: "_floatingTopBar", value: newValue, defaultValue: { nil }) }
+    }
+
     /// The nearest background style, which scroll edge effects wash content toward.
     var _scrollEdgeEffectBackground: ShapeStyle? {
         get { builtinValue(key: "_scrollEdgeEffectBackground", defaultValue: { nil }) as! ShapeStyle? }

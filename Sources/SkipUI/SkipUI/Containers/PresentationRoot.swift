@@ -83,6 +83,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
                     // when that content contains a lazy container: intrinsic measurement of
                     // SubcomposeLayout-based components is unsupported in Compose
                     $0.set_layoutScrollAxes(Axis.Set(rawValue: 0))
+                    // Nor does the presenter's floating navigation bar slide this content
+                    $0.set_floatingTopBar(nil)
                     $0.set_scrollAxes(Axis.Set(rawValue: 0))
                     return ComposeResult.ok
                 } in: {
