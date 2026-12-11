@@ -2221,12 +2221,12 @@ public struct NavigationSplitView : View, Renderable {
             }
         }
 
-        // Panes clip to their bounds, so a column's stack can't extend under the system bars from inside the safe area.
-        // Instead extend the panes under the bars, and inset each column back to the safe area so that its stack extends
-        // within its pane, as in a tab view
+        // Panes clip to their bounds, so a column's stack can't extend under the bars from inside the safe area: the
+        // system bars, or app chrome such as an enclosing tab view's bar, which content that ignores the safe area goes
+        // beneath. Instead extend the panes under the bars, and inset each column back to the safe area so that its
+        // stack extends within its pane, as in a tab view
         let safeArea = EnvironmentValues.shared._safeArea
-        var ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
-        ignoresSafeAreaEdges.formIntersection(safeArea?.absoluteSystemBarEdges ?? [])
+        let ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
         IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges) { expansion, _ in
             columnInsets.value = expansion
             ComposeContainer(modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in

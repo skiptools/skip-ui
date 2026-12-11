@@ -5,6 +5,7 @@ import XCTest
 #if SKIP
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,16 +17,21 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -277,7 +283,35 @@ final class NavigationSplitViewTests: SkipUITestCase {
         composeRule.onNodeWithText("Row 0").assertDoesNotExist()
     }
 
-    /// Render in a window of the given size; the split view sizes its columns from the window info.
+    func testColumnExtendsUnderAppChromeAroundTheSplit() throws {
+        // As a tab view's content: the split stops at the bar's top, 100 dp above the bottom, which insets the safe area
+        // as app chrome rather than a system bar. Content that ignores the safe area goes beneath the bar
+        composeRule.setContent {
+            // At this density the 1000 × 500 dp window is 250 × 125 px, so it fits the test's own window, on Robolectric
+            // and on a device
+            let density = Float(0.25)
+            let windowInfo = FixedWindowInfo(containerSize: IntSize(250, 125))
+            let presentation = remember { mutableStateOf<Rect?>(nil) }
+            CompositionLocalProvider(LocalDensity.provides(Density(density)), LocalWindowInfo.provides(windowInfo)) {
+                Box(modifier: Modifier.size(1000.dp, 500.dp).onGloballyPositioned { presentation.value = $0.boundsInWindow() }) {
+                    if let bounds = presentation.value {
+                        let safe = Rect(left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom - Float(100.0) * density)
+                        EnvironmentValues.shared.setValues {
+                            $0.set_safeArea(SafeArea(presentation: bounds, safe: safe))
+                            return ComposeResult.ok
+                        } in: {
+                            Box(modifier: Modifier.fillMaxSize().padding(bottom: 100.dp)) {
+                                UnderChromeSplitView().Compose()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let bounds = composeRule.onNodeWithTag("under-chrome").getBoundsInRoot()
+        XCTAssertEqual(500.0, Double(bounds.bottom.value), accuracy: 0.5)
+    }
+
     private func install(widthDp: Int, heightDp: Int, _ view: any View) {
         composeRule.setContent {
             let windowInfo = FixedWindowInfo(containerSize: IntSize(widthDp * 2, heightDp * 2))
@@ -320,6 +354,19 @@ final class NavigationSplitViewTests: SkipUITestCase {
 
 // SKIP INSERT: private class FixedWindowInfo(override val containerSize: IntSize) : WindowInfo { override val isWindowFocused: Boolean = true }
 // SKIP INSERT: private class ResizableWindowInfo(val widthDp: MutableState<Int>, val heightDp: Int) : WindowInfo { override val containerSize: IntSize get() = IntSize(widthDp.value * 2, heightDp * 2); override val isWindowFocused: Boolean = true }
+
+private struct UnderChromeSplitView: View {
+    var body: some View {
+        NavigationSplitView {
+            Color.red
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("under-chrome")
+                .ignoresSafeArea(edges: .bottom)
+        } detail: {
+            Text("Placeholder")
+        }
+    }
+}
 
 private struct LinkedSplitView: View {
     let preferredCompactColumn: Binding<NavigationSplitViewColumn>?
