@@ -403,7 +403,10 @@ public struct NavigationStack : View, Renderable {
                         measuredTopBarPresentationTopPx.value = nil
                     }
                 }
-                let isOverlapped = scrollBehavior.state.overlappedFraction > 0
+                // Derived, so that the bar recomposes when content starts or stops scrolling beneath it, not on every
+                // scrolled pixel. Keyed on the remembered state, because the default scroll behaviors are new on each composition
+                let topBarState = scrollBehavior.state
+                let isOverlapped = remember(topBarState) { derivedStateOf { topBarState.overlappedFraction > Float(0.0) } }.value
                 let materialColorScheme: androidx.compose.material3.ColorScheme
                 if isOverlapped, let customColorScheme = topBarPreferences?.colorScheme?.asMaterialTheme() {
                     materialColorScheme = customColorScheme
