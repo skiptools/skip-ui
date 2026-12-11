@@ -347,7 +347,10 @@ public struct NavigationStack : View, Renderable {
             navigationIconButtonStyle = Material3TopAppBarNavigationIconButtonStyle.iconButton
             navigationIconButtonColors = nil
         }
-        var modifier = Modifier.nestedScroll(searchFieldScrollConnection)
+        // The search field connection consumes scrolling until the field tucks under the bar, so only attach it with a
+        // field to tuck: otherwise it swallows the start of every upward scroll after the content returns to the top
+        let hasSearchField = arguments.isRoot && (EnvironmentValues.shared._searchableState ?? searchableStatePreference.value.reduced) != nil
+        var modifier: Modifier = hasSearchField ? Modifier.nestedScroll(searchFieldScrollConnection) : Modifier
         SideEffect {
             if isInitialRootPreferencePass.value {
                 isInitialRootPreferencePass.value = false
