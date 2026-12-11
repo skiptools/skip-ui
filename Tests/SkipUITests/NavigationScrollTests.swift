@@ -13,7 +13,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 
+// SKIP INSERT: @org.robolectric.annotation.Config(qualifiers = "xhdpi")
 /// Verifies that a `NavigationStack` only holds back scrolling to tuck a search field when it has one.
 final class NavigationScrollTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createComposeRule()
@@ -41,12 +43,14 @@ final class NavigationScrollTests: SkipUITestCase {
         XCTAssertLessThan(stackDistance, plainDistance - 40.0)
     }
 
-    /// Drags the scroller up by 150 and returns how far its content moved, read before lifting so that a fling can't add to it.
+    /// Drags the scroller up by 150 points and returns how far its content moved, read before lifting so that a fling can't add to it.
+    ///
+    /// Points rather than pixels, so that the drag covers the same distance as the offsets it's compared with at any density.
     private func drag(_ tag: String, recorder: NavigationSearchScrollRecorder) -> Double {
         let startOffset = recorder.offsets[tag] ?? 0.0
         composeRule.onAllNodesWithTag(tag).onFirst().performTouchInput {
             down(center)
-            moveBy(Offset(x: Float(0.0), y: Float(-150.0)))
+            moveBy(Offset(x: Float(0.0), y: -150.dp.toPx()))
         }
         composeRule.waitForIdle()
         let distance = (recorder.offsets[tag] ?? 0.0) - startOffset
