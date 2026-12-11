@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 
-// SKIP INSERT: @org.robolectric.annotation.Config(qualifiers = "xhdpi")
 /// Verifies that a `NavigationStack` only holds back scrolling to tuck a search field when it has one.
 final class NavigationScrollTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createComposeRule()
