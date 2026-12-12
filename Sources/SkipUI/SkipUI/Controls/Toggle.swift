@@ -283,7 +283,7 @@ extension View {
 
 #if SKIP
 /// A toggle style set in the environment, along with the style that it overrides.
-final class StackedToggleStyle {
+final class StackedToggleStyle: Equatable {
     let style: Any
     let parent: StackedToggleStyle?
     let source: ToggleStyleModifier
@@ -292,6 +292,14 @@ final class StackedToggleStyle {
         self.style = style
         self.parent = parent
         self.source = source
+    }
+
+    static func ==(lhs: StackedToggleStyle, rhs: StackedToggleStyle) -> Bool {
+        return lhs.source === rhs.source && lhs.parent == rhs.parent
+    }
+
+    override func hashCode() -> Int {
+        return System.identityHashCode(source) * 31 + (parent?.hashCode() ?? 0)
     }
 
     /// Whether this is a built-in style, which renders natively rather than through `makeBody`.
