@@ -843,7 +843,7 @@ public final class List : View, Renderable {
     /// Hide the final divider on the row itself instead of moving a footer mask over other rows.
     private func rowContent(_ content: Renderable, isLast: Bool, styling: ListStyling) -> Renderable {
         let hideSeparator = styling.style != .plain && isLast && ListItemModifier.combined(for: content).separator != .visible
-        return ModifiedContent(content: content.asView(), modifier: ListItemModifier(separator: hideSeparator ? .hidden : nil))
+        return ModifiedContent(content: content.asView(), modifier: ListItemModifier(hidesSeparator: hideSeparator))
     }
 
     @Composable private func RenderItem(content: Renderable, level: Int, context: ComposeContext, modifier: Modifier = Modifier, styling: ListStyling, isItem: Bool = true) {
@@ -1887,11 +1887,13 @@ final class ListItemModifier: RenderModifier {
     let background: View?
     let separator: Visibility?
     let insets: EdgeInsets?
+    let hidesSeparator: Bool
 
-    init(background: View? = nil, separator: Visibility? = nil, insets: EdgeInsets? = nil) {
+    init(background: View? = nil, separator: Visibility? = nil, insets: EdgeInsets? = nil, hidesSeparator: Bool = false) {
         self.background = background
         self.separator = separator
         self.insets = insets
+        self.hidesSeparator = hidesSeparator
         super.init()
     }
 
@@ -1900,6 +1902,7 @@ final class ListItemModifier: RenderModifier {
         var background: View? = nil
         var separator: Visibility? = nil
         var insets: EdgeInsets? = nil
+        var hidesSeparator = false
         renderable.forEachModifier {
             if let listItemModifier = $0 as? ListItemModifier {
                 // forEachModifier walks outermost -> innermost, so overwriting on
@@ -1907,10 +1910,11 @@ final class ListItemModifier: RenderModifier {
                 background = listItemModifier.background ?? background
                 separator = listItemModifier.separator ?? separator
                 insets = listItemModifier.insets ?? insets
+                hidesSeparator = hidesSeparator || listItemModifier.hidesSeparator
             }
             return nil
         }
-        return ListItemModifier(background: background, separator: separator, insets: insets)
+        return ListItemModifier(background: background, separator: hidesSeparator ? .hidden : separator, insets: insets)
     }
 }
 #endif
