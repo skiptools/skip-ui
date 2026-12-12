@@ -7,5 +7,11 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- Test-only host configured like a Skip app's activity: edge to edge, resizing for the keyboard. -->
+        <activity
+            android:name="skip.ui.EdgeToEdgeTestActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>

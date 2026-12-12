@@ -319,7 +319,7 @@ final class NavigationSplitViewTests: SkipUITestCase {
 }
 
 // SKIP INSERT: private class FixedWindowInfo(override val containerSize: IntSize) : WindowInfo { override val isWindowFocused: Boolean = true }
-// SKIP INSERT: private class ResizableWindowInfo(val widthDp: MutableState<Int>, val heightDp: Int) : WindowInfo { override val containerSize: IntSize get() = IntSize(widthDp.value * 2, heightDp * 2); override val isWindowFocused: Boolean = true }
+// SKIP INSERT: class ResizableWindowInfo(val widthDp: MutableState<Int>, val heightDp: Int) : WindowInfo { override val containerSize: IntSize get() = IntSize(widthDp.value * 2, heightDp * 2); override val isWindowFocused: Boolean = true }
 
 private struct LinkedSplitView: View {
     let preferredCompactColumn: Binding<NavigationSplitViewColumn>?

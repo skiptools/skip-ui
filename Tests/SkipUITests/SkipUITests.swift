@@ -917,6 +917,7 @@ final class SkipUITests: SkipUITestCase {
             try check(rule, id: "status", hasText: "enabled")
 
             rule.mainClock.advanceTimeBy(500) // let the menu finish closing
+            rule.onNodeWithTag("menu.item.enabled").assertDoesNotExist()
             rule.onNodeWithTag("menu.label").performClick()
             rule.onNodeWithTag("menu.item.enabledMenu").performClick()
             rule.mainClock.advanceTimeBy(500) // replaceMenu delays before presenting the nested menu
