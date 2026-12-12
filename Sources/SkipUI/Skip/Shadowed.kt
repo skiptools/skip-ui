@@ -1,6 +1,7 @@
 // Copyright 2023–2026 Skip
 package skip.ui
 
+import android.os.Build
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -28,6 +29,17 @@ import kotlin.math.ceil
     val blurRadiusPx = ceil(with(density) { blurRadius.toPx() }).toInt()
 
     val contentContext = context.content()
+    // Modifier.blur needs RenderEffect (API 31): below it the copy draws sharp, a hard duplicate.
+    // Draw no shadow there, and skip composing the copy.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        Layout(modifier = context.modifier, content = { content(contentContext) }) { measurables, constraints ->
+            val contentPlaceable = measurables[0].measure(constraints)
+            layout(width = contentPlaceable.width, height = contentPlaceable.height) {
+                contentPlaceable.placeRelative(x = 0, y = 0)
+            }
+        }
+        return
+    }
     // The shadow is a second copy of the content: keep it out of the accessibility tree.
     val shadowContext = context.content(modifier = Modifier
         .clearAndSetSemantics {}
