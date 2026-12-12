@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
@@ -51,6 +50,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -136,8 +136,13 @@ extension View {
     ///     against a safe area boundary, so this would cause problems. Therefore we default to `[]` and rely on ther user to specify the edges.
     public func background(_ style: any ShapeStyle, ignoresSafeAreaEdges edges: Edge.Set = []) -> any View {
         #if SKIP
+        // Scroll edge effects inside wash content toward this background
+        let view: any View = ModifiedContent(content: self, modifier: EnvironmentModifier(affectsEvaluate: false) { environment in
+            environment.set_scrollEdgeEffectBackground(style)
+            return ComposeResult.ok
+        })
         if edges.isEmpty {
-            return ModifiedContent(content: self, modifier: RenderModifier { context in
+            return ModifiedContent(content: view, modifier: RenderModifier { context in
                 if let color = style.asColor(opacity: 1.0, animationContext: context) {
                     return context.modifier.background(color)
                 } else if let brush = style.asBrush(opacity: 1.0, animationContext: context) {
@@ -147,7 +152,7 @@ extension View {
                 }
             })
         } else {
-            return background {
+            return view.background {
                 style.ignoresSafeArea(edges: edges)
             }
         }
@@ -540,15 +545,27 @@ extension View {
         // Fix an axis to the content's ideal size by measuring it unbounded on that axis, mirroring
         // SwiftUI's fixedSize (the view is proposed its ideal size and won't be compressed/truncated).
         // A non-fixed axis is left untouched so the flexible-width layout system still governs it.
-        return ModifiedContent(content: self, modifier: RenderModifier { context in
-            var modifier = context.modifier
+        // The content is rendered without the parent's flexible layout on a fixed axis, so it does not
+        // report itself as filling and the parent stack gives its free space to other children instead.
+        return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
+            var context = context
             if horizontal {
-                modifier = modifier.wrapContentWidth(unbounded: true)
+                context.modifier = context.modifier.wrapContentWidth(unbounded: true)
             }
             if vertical {
-                modifier = modifier.wrapContentHeight(unbounded: true)
+                context.modifier = context.modifier.wrapContentHeight(unbounded: true)
             }
-            return modifier
+            EnvironmentValues.shared.setValues {
+                if horizontal {
+                    $0.set_flexibleWidth(nil)
+                }
+                if vertical {
+                    $0.set_flexibleHeight(nil)
+                }
+                return ComposeResult.ok
+            } in: {
+                renderable.Render(context: context)
+            }
         })
         #else
         return self
@@ -1498,25 +1515,24 @@ extension View {
         #endif
     }
 
+    /// Starts native work and cancels it when its identity changes or the view is removed.
+    /// The bridged action installs `onCancel` synchronously before returning.
     // SKIP @bridge
     public func task(id value: Any, bridgedAction: @escaping (CompletionHandler) -> Void) -> any View {
         #if SKIP
         return ModifiedContent(content: self, modifier: SideEffectModifier { _ in
             let actionState = rememberUpdatedState(bridgedAction)
             DisposableEffect(value) {
-                let task = Task {
-                    kotlinx.coroutines.suspendCancellableCoroutine { continuation in
-                        let completionHandler = CompletionHandler({
-                            do { continuation.resume(Unit, nil) } catch {}
-                        })
-                        continuation.invokeOnCancellation { _ in
-                            completionHandler.onCancel?()
-                        }
-                        actionState.value(completionHandler)
-                    }
-                }
+                // The bridge starts its own Swift Task. A second, suspended Skip Task
+                // would not forward cooperative cancellation to a Kotlin continuation.
+                // Effect setup and disposal are serialized, so the callback is installed
+                // before disposal can request cancellation, even for immediate removal.
+                let completionHandler = CompletionHandler({})
+                actionState.value(completionHandler)
                 onDispose {
-                    task.cancel()
+                    let onCancel = completionHandler.onCancel
+                    completionHandler.onCancel = nil
+                    onCancel?()
                 }
             }
             return ComposeResult.ok
@@ -1651,7 +1667,7 @@ final class DisabledModifier: EnvironmentModifier {
         self.disabled = disabled
         super.init()
         self.action = {
-            $0.setisEnabled(!disabled)
+            $0.setisEnabled($0.isEnabled && !disabled)
             return ComposeResult.ok
         }
     }
@@ -1702,9 +1718,11 @@ final class PaddingModifier: RenderModifier {
             let stripped = renderable.strip()
             if (stripped is LazyVGrid || stripped is LazyHGrid || stripped is LazyVStack || stripped is LazyHStack)
                 && renderable.forEachModifier(perform: { $0.role == .spacing ? true : nil }) == nil {
-                // Certain views apply their padding themselves
+                // Certain views apply their padding themselves, adding to any content padding they already receive, such as
+                // from safeAreaInset
+                let padding = EnvironmentValues.shared._contentPadding
                 EnvironmentValues.shared.setValues {
-                    $0.set_contentPadding(animatedInsets)
+                    $0.set_contentPadding(EdgeInsets(top: padding.top + animatedInsets.top, leading: padding.leading + animatedInsets.leading, bottom: padding.bottom + animatedInsets.bottom, trailing: padding.trailing + animatedInsets.trailing))
                     return ComposeResult.ok
                 } in: {
                     renderable.Render(context: context)
@@ -1743,6 +1761,11 @@ final class TagModifier: RenderModifier {
         guard role == .id else {
             super.Render(content: content, context: context)
             return
+        }
+        var context = context
+        // A view with an ID is a target of the enclosing ScrollView's programmatic scrolling
+        if let value, let registerScrollTarget = EnvironmentValues.shared._registerScrollTarget {
+            context.modifier = context.modifier.onPlaced { registerScrollTarget(value, $0) }
         }
         androidx.compose.runtime.key(value ?? Self.defaultIdValue, idGeneration) {
             super.Render(content: content, context: context)
@@ -1902,7 +1925,8 @@ final class AndroidVerticalOverscrollPullDownConnection: NestedScrollConnection 
         return Offset(x: Float(0.0), y: available.y)
     }
 
-    override func onPostFling(consumed: Velocity, available: Velocity) async -> Velocity {
+    // Keep pull state and callbacks on the UI thread when this async override is transpiled.
+    @MainActor override func onPostFling(consumed: Velocity, available: Velocity) async -> Velocity {
         guard accumulatedPullPx > Float(0.0) else {
             return Velocity.Zero
         }

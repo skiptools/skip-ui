@@ -1087,6 +1087,20 @@ Support levels:
        </td>
     </tr>
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>NavigationSplitView</code></summary>
+              <ul>
+                  <li>See <a href="#navigation">Navigation</a></li>
+                  <li>Two- and three-column initializers, with or without <code>columnVisibility</code> and <code>preferredCompactColumn</code> bindings</li>
+                  <li><code>columnVisibility</code> supports <code>.detailOnly</code> and <code>.doubleColumn</code></li>
+                  <li>No sidebar toggle button</li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
       <td>✅</td>
       <td><code>Oval</code> (<a href="https://skip.dev/docs/components/shape/">example</a>)</td>
     </tr>
@@ -1327,6 +1341,7 @@ Support levels:
               <summary><code>Text</code> (<a href="https://skip.dev/docs/components/text/">example</a>)</summary>
               <ul>
                   <li><code>Text(...) + Text(...)</code> is not supported</li>
+                  <li>Editable <code>Text(AttributedString)</code> supports fonts, foreground colors, links, single solid underlines and strikethroughs, baseline offsets, and inline Markdown intents. See <a href="#editable-attributed-text">Editable attributed text</a>.</li>
                   <li>For formatters, only <code>Text.DateStyle.date</code> and <code>Text.DateStyle.time</code> are supported</li>
               </ul>
           </details>      
@@ -1361,6 +1376,8 @@ Support levels:
               <summary><code>Toggle</code> (<a href="https://skip.dev/docs/components/toggle/">example</a>)</summary>
               <ul>
                   <li><code>init(isOn: Binding&lt;Bool>, @ViewBuilder label: () -> any View)</code></li>
+                  <li><code>init(_ title: String, isOn: Binding&lt;Bool>)</code>, and the <code>LocalizedStringKey</code> and <code>LocalizedStringResource</code> variants</li>
+                  <li><code>init(_ configuration: ToggleStyleConfiguration)</code></li>
               </ul>
           </details>      
        </td>
@@ -1481,6 +1498,18 @@ Support levels:
       <td><code>.alert</code></td>
     </tr>
     <tr>
+      <td>🟡</td>
+      <td>
+          <details>
+              <summary><code>.alignmentGuide</code></summary>
+              <ul>
+                  <li>Supports <code>.listRowSeparatorLeading</code> and <code>.listRowSeparatorTrailing</code> only</li>
+                  <li>See <a href="#list-row-separator-alignment">List Row Separator Alignment</a></li>
+              </ul>
+          </details>
+      </td>
+    </tr>
+    <tr>
       <td>✅</td>
       <td><code>.allowsHitTesting</code></td>
     </tr>
@@ -1574,7 +1603,8 @@ Support levels:
                   <li><code>.borderless</code></li>
                   <li><code>.bordered</code></li>
                   <li><code>.borderedProminent</code></li>
-                  <li>Custom styles are not supported</li>
+                  <li>Custom <code>ButtonStyle</code> and <code>PrimitiveButtonStyle</code> types, with <code>makeBody(configuration:)</code></li>
+                  <li><code>Button(_ configuration: PrimitiveButtonStyleConfiguration)</code></li>
               </ul>
           </details>      
        </td>
@@ -1612,6 +1642,21 @@ Support levels:
     <tr>
       <td>✅</td>
       <td><code>.confirmationDialog</code> (<a href="https://skip.dev/docs/components/confirmationdialog/">example</a>)</td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.contentMargins</code></summary>
+              <ul>
+                  <li><code>func contentMargins(_ edges: Edge.Set = .all, _ insets: EdgeInsets, for placement: ContentMarginPlacement = .automatic) -> some View</code></li>
+                  <li><code>func contentMargins(_ edges: Edge.Set = .all, _ length: CGFloat?, for placement: ContentMarginPlacement = .automatic) -> some View</code></li>
+                  <li><code>func contentMargins(length: CGFloat, for placement: ContentMarginPlacement = .automatic) -> some View</code></li>
+                  <li>Applies to <code>ScrollView</code>, <code>List</code>, and lazy stacks and grids</li>
+                  <li><code>.scrollIndicators</code> placement is a no-op, since Android shows no scroll indicators</li>
+              </ul>
+          </details>      
+       </td>
     </tr>
     <tr>
       <td>🟠</td>
@@ -1829,6 +1874,10 @@ Support levels:
     </tr>
     <tr>
       <td>✅</td>
+      <td><code>.listRowInsets</code></td>
+    </tr>
+    <tr>
+      <td>✅</td>
       <td><code>.listRowSeparator</code></td>
     </tr>
     <tr>
@@ -1874,6 +1923,29 @@ Support levels:
     <tr>
       <td>✅</td>
       <td><code>.navigationDestination</code></td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.navigationSplitViewColumnWidth</code></summary>
+              <ul>
+                  <li><code>func navigationSplitViewColumnWidth(_ width: CGFloat) -> some View</code></li>
+                  <li><code>func navigationSplitViewColumnWidth(min: CGFloat? = nil, ideal: CGFloat, max: CGFloat? = nil) -> some View</code>: uses <code>ideal</code></li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
+      <td>🟡</td>
+      <td>
+          <details>
+              <summary><code>.navigationSplitViewStyle</code></summary>
+              <ul>
+                  <li><code>.automatic</code> and <code>.balanced</code> only, as no-ops: columns always sit side by side at their preferred widths</li>
+              </ul>
+          </details>      
+       </td>
     </tr>
     <tr>
       <td>🟢</td>
@@ -1933,6 +2005,20 @@ Support levels:
     <tr>
       <td>✅</td>
       <td><code>.onReceive</code></td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.onScrollGeometryChange</code></summary>
+              <ul>
+                <li>Works with <code>ScrollView</code>, <code>List</code>, <code>LazyHStack</code>, <code>LazyVStack</code>, <code>LazyHGrid</code>, and <code>LazyVGrid</code></li>
+                <li>In <code>List</code> and lazy containers, the content offset and size estimate the size of items that haven't been laid out from the measured ones</li>
+                <li>Content padding, such as for <code>safeAreaInset</code>, and the space a <code>List</code>'s header and footer reserve beneath bars are reported as <code>contentInsets</code></li>
+                <li>As on iOS, a <code>ScrollView</code>'s <code>containerSize</code> leaves out its insets, while a <code>List</code>'s is its full size</li>
+              </ul>
+          </details>
+       </td>
     </tr>
     <tr>
       <td>✅</td>
@@ -2070,6 +2156,30 @@ Support levels:
        </td>
     </tr>
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.safeAreaInset</code></summary>
+              <ul>
+                  <li>The inset insets the safe area, so <code>.ignoresSafeArea</code> extends beneath it and <code>GeometryReader</code> includes it in <code>safeAreaInsets</code>.</li>
+                  <li>A <code>List</code> or <code>ScrollView</code> that reaches the inset, including inside a <code>NavigationStack</code> or stack, scrolls beneath it. App chrome such as a tab bar or bottom toolbar does not.</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.safeAreaPadding</code></summary>
+              <ul>
+                  <li>The padding insets the safe area, so <code>.ignoresSafeArea</code> extends beneath it and <code>GeometryReader</code> includes it in <code>safeAreaInsets</code>.</li>
+                  <li>A <code>List</code> or <code>ScrollView</code> that reaches the padding, including inside a <code>NavigationStack</code> or stack, scrolls beneath it. App chrome such as a tab bar or bottom toolbar does not.</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
       <td>✅</td>
       <td><code>.saturation</code></td>
     </tr>
@@ -2128,6 +2238,17 @@ Support levels:
       <td>🟢</td>
       <td>
           <details>
+              <summary><code>.scrollDisabled</code></summary>
+              <ul>
+                  <li>Applies to <code>ScrollView</code>, lazy stacks and grids, and paged <code>TabView</code></li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
               <summary><code>.scrollDismissesKeyboard</code></summary>
               <ul>
 		    <li>In Compose, the default behavior (<code>.automatic</code>) is to never dismiss on scroll</li>
@@ -2136,6 +2257,48 @@ Support levels:
           </details>      
        </td>
     </tr>	  
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.scrollEdgeEffectHidden</code></summary>
+              <ul>
+                  <li><code>func scrollEdgeEffectHidden(_ hidden: Bool = true, for edges: Edge.Set = .all) -> some View</code></li>
+                  <li>Hiding an edge turns its effect off, and its bar keeps its usual look. On its own, this modifier changes nothing</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.scrollEdgeEffectStyle</code></summary>
+              <ul>
+                  <li><code>func scrollEdgeEffectStyle(_ style: ScrollEdgeEffectStyle?, for edges: Edge.Set) -> some View</code></li>
+                  <li>Applies to vertical <code>ScrollView</code>, <code>List</code>, <code>LazyVStack</code> and <code>LazyVGrid</code> containers in a <code>NavigationStack</code>, at the top and bottom edges</li>
+                  <li>A container with edge effects extends beneath the stack's navigation bar and bottom toolbar, which drop their default backgrounds. While content is scrolled beneath a bar, the bar region blurs it and washes it toward the background</li>
+                  <li><code>.hard</code> stops sharply at the bar's edge with a divider line, while <code>.soft</code> fades out a little way past it. <code>nil</code> restores <code>.automatic</code></li>
+                  <li><code>.automatic</code> gives each bar its standard look: <code>.hard</code> beneath the navigation bar, and the bottom toolbar's usual look</li>
+                  <li>Only the stack's navigation bar and bottom toolbar show effects. Edges without one, including a <code>TabView</code>'s tab bar, show no effect</li>
+                  <li>Edges without a style keep their bars' usual look</li>
+                  <li>Content washes toward the nearest solid <code>.background</code> color, or the default background. That background also fills the bar regions the container extends beneath</li>
+                  <li>Blurring needs Android 12 or later. Earlier versions only wash the content out</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
+      <td>🟠</td>
+      <td>
+          <details>
+              <summary><code>.scrollIndicators</code></summary>
+              <ul>
+                  <li>Accepted but a no-op, since Android shows no scroll indicators</li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
     <tr>
       <td>🟠</td>
       <td>
@@ -2160,15 +2323,13 @@ Support levels:
        </td>
     </tr>
     <tr>
-      <td>🟠</td>
+      <td>🟢</td>
       <td>
           <details>
               <summary><code>.scrollPosition</code></summary>
               <ul>
-                <li>Only <code>scrollPosition(id: Binding&lt;(some Hashable)?>)</code> is supported</li>
-                <li>Only works with lazy containers: <code>LazyHStack</code>, <code>LazyVStack</code>, <code>LazyHGrid</code>, <code>LazyVGrid</code>, and <code>List</code></li>
-                <li>The <code>anchor</code> parameter is not supported</li>
-                <li><code>scrollPosition(_ position: Binding&lt;ScrollPosition>, anchor: UnitPoint? = nil)</code> is not supported</li>
+                <li><code>scrollPosition(id:anchor:)</code> and <code>scrollPosition(_ position: Binding&lt;ScrollPosition>, anchor:)</code></li>
+                <li>Works with <code>ScrollView</code>, <code>List</code>, <code>LazyHStack</code>, <code>LazyVStack</code>, <code>LazyHGrid</code>, and <code>LazyVGrid</code></li>
                 <li>See <a href="#scrolling">Scrolling</a></li>
               </ul>
           </details>
@@ -2306,10 +2467,24 @@ Support levels:
       <td>🟢</td>
       <td>
           <details>
+              <summary><code>.toggleStyle</code></summary>
+              <ul>
+                  <li><code>.automatic</code></li>
+                  <li><code>.switch</code></li>
+                  <li>Custom <code>ToggleStyle</code> types, with <code>makeBody(configuration:)</code></li>
+              </ul>
+          </details>      
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
               <summary><code>.toolbar</code></summary>
               <ul>
                   <li><code>func toolbar(@ViewBuilder content: () -> any View) -> some View</code></li>
                   <li><code>func toolbar(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View</code></li>
+                  <li><code>func toolbar(removing defaultItemKind: ToolbarDefaultItemKind?) -> some View</code>: <code>.sidebarToggle</code> only, as a no-op</li>
               </ul>
           </details>      
        </td>
@@ -2718,6 +2893,7 @@ SwiftUI has many built-in environment keys. These keys are defined in `Environme
 - `font`
 - `horizontalSizeClass`
 - `isEnabled`
+- `isPresented` (read-only)
 - `isSearching` (read-only)
 - `layoutDirection`
 - `legibilityWeight` (read-only)
@@ -3189,6 +3365,42 @@ List($people, id: \.fullName, editActions: .all) { $person in
 
 You can also enable editing by using a `ForEach` with the `.onDelete` and `.onMove` modifiers. Make sure your `ForEach` also supplies an `id` for each item.
 
+#### List Row Separator Alignment
+
+Use SwiftUI's horizontal separator guides to customize a list row's separator:
+
+```swift
+Text("Title")
+    .alignmentGuide(.listRowSeparatorLeading) { dimensions in
+        dimensions[.leading] + 12
+    }
+    .alignmentGuide(.listRowSeparatorTrailing) { dimensions in
+        dimensions[.trailing] - 12
+    }
+```
+
+The closure receives the modified view's measured width and height in points. `ViewDimensions` supports `.leading`, `.center`, `.trailing`, and the two separator guides. Positions are relative to the view's leading edge and mirror in right-to-left layouts. Guides on nested row content propagate through layout containers, so a guide on a label beside an icon can align the separator with that label. Modifier order matters: padding outside a guide shifts its position with the content.
+
+Rows without explicit guides retain their existing separator insets. These guides only position separators; they do not change row content placement or separator visibility. Other alignment guides, custom `AlignmentID`s, baseline guides, and explicit-guide subscripts are not currently supported.
+
+#### Collapsible Sections
+
+In a `.sidebar` list, section headers show a chevron, and tapping one collapses and expands its section. Sections without a header do not collapse. To control a section's expansion yourself, use `Section(isExpanded:)`. As on iOS, its header toggles the binding only in a `.sidebar` list; in other styles, the binding alone shows and hides the section:
+
+```swift
+@State var isExpanded = true
+
+List {
+    Section("Favorites", isExpanded: $isExpanded) {
+        Text("Row 1")
+        Text("Row 2")
+    }
+}
+.listStyle(.sidebar)
+```
+
+Collapsed sections hide their rows and footer. Changes animate only inside `withAnimation`, which tapping a header uses.
+
 #### List Limitations
 
 - Compose requires that every `id` value in a `List` is unique. This applies even if your list consists of multiple `Sections` or uses multiple `ForEach` components to define its content.
@@ -3201,6 +3413,8 @@ You can also enable editing by using a `ForEach` with the `.onDelete` and `.onMo
 SwiftUI has three primary forms of navigation: `TabView`, `NavigationStack`, and modal presentations. SkipUI has implemented all three, albeit with the restrictions explained below.
 
 SkipUI's `TabView` does yet not support SwiftUI's overflow tab behavior. Adding too many tabs will just result in too many tabs rather than SwiftUI's automatic "More" tab. Similarly, `TabSections` and other features meant for top or sidebar tab placements are ignored. Otherwise, `TabView` acts as you would expect.
+
+`NavigationSplitView` shows its columns side by side when the horizontal size class is regular, and collapses them into a single stack otherwise, following window changes such as folding or resizing. As on iOS, you can override this with `.environment(\.horizontalSizeClass, ...)`. Three-column split views show all three columns at widths of 1200dp and above, and two below that. When collapsed, the columns drill down like a stack, and back returns to the previous column. Each column can own a `NavigationStack`, whose state survives collapsing and expanding. In a column without its own stack, `NavigationLink`s show their destination in the next column.
 
 In SwiftUI, you push views onto a `NavigationStack` with `NavigationLink`. `NavigationLink` has two ways to specify its destination view: embedding the view directly, or specifying a value that is mapped to a view through the `.navigationDestination` modifier, as in the following code sample:
 
@@ -3476,9 +3690,9 @@ With these updates in place, your app should extend below the system bars. If yo
 `ScrollView` generally works just as on iOS, but is subject to several limitations on its content. While you must be aware of these limitations, they should not prove too difficult to work with in practice:
 
 - The `UnitRect` parameter to `ScrollView` and `ScrollViewProxy` is ignored.
-- `ScrollViewProxy` works only for `List` and lazy containers: `LazyHStack`, `LazyVStack`, `LazyHGrid`, and `LazyVGrid`.
-- `.scrollPosition(id:)` works only for lazy containers (`List`, `LazyHStack`, `LazyVStack`, `LazyHGrid`, `LazyVGrid`). The `anchor` parameter is not supported.
-- `.scrollPosition(_ position: Binding<ScrollPosition>, anchor: UnitPoint? = nil)` is not supported.
+- `ScrollViewProxy` and `.scrollPosition` scroll to views identified by `ForEach` or `.id` in a `ScrollView`, and to `ForEach` items in `List` and lazy containers.
+- As on iOS, the user's scrolling writes the ID of the view at the position's anchor (the top leading corner by default) back to the `.scrollPosition` binding.
+- In `List` and lazy containers, scrolling to an offset or an item that isn't laid out yet estimates the size of unmeasured items from the visible ones.
 - If you place a lazy container in a `ScrollView`, it must be the **only** content of that `ScrollView`.
 - The content of any `ScrollView` with the `.scrollTargetBehavior` modifier applied must be a single lazy container with the `.scrollTargetLayout` modifier applied, as in the following example:
 
@@ -3691,7 +3905,47 @@ Still other modifiers don't affect rendering at all, but perform side effects or
 
 Like other SwiftUI components, modifiers use `#if SKIP ... #else ...` to stub the Swift implementation and keep SkipUI buildable in Xcode.
 
-## License
+## Editable attributed text
 
-This software is licensed under the 
-[Mozilla Public License 2.0](https://www.mozilla.org/MPL/).
+With the matching SkipFoundation editable-attributed-string support, Lite code
+can use the same range-editing syntax as SwiftUI:
+
+```swift
+var text = AttributedString("Hello world")
+if let range = text.range(of: "world") {
+    text[range].font = .headline
+    text[range].foregroundColor = .orange
+    text[range].underlineStyle = .single
+}
+Text(text)
+```
+
+The same properties are available on `AttributeContainer` and readable on runs.
+`Text` snapshots the current attributes into the shared run renderer, including
+edits made after Markdown parsing. Fonts, foreground colors, links, baseline
+offsets, and the supported inline presentation intents are rendered. Underline
+and strikethrough values currently render as single solid lines; their pattern
+and color options are not rendered.
+
+Case-insensitive search ranges can be highlighted using the same API on both platforms:
+
+```swift
+var text = AttributedString("Search highlighting in Skip")
+if let range = text.range(of: "skip", options: .caseInsensitive) {
+    text[range].foregroundColor = .accentColor
+}
+Text(text)
+```
+
+SkipFoundation performs the search using Android ICU and returns a range in the
+original text. See its README for supported search options and platform differences.
+
+Infer ranges from `range(of:)` or `runs`. Lite does not implement generic attribute
+scopes or explicit `Range<AttributedString.Index>` slicing. See SkipFoundation's
+editable attributed strings documentation for the supported subset.
+
+This requires SkipFoundation 1.4.9 or later for editable attributed strings and
+ICU search, merged in
+[SkipFoundation PR #143](https://github.com/skiptools/skip-foundation/pull/143).
+The package declares this minimum release requirement. No fork or local dependency
+is required.

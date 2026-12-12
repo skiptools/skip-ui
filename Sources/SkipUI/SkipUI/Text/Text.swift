@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
@@ -7,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -20,8 +20,12 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -66,7 +70,30 @@ public struct Text: View, Renderable, Equatable {
     }
 
     public init(_ attributedContent: AttributedString) {
+        #if SKIP
+        self.init(attributedRuns: AttributedTextRun.runs(from: attributedContent))
+        #else
         textView = _Text(attributedString: attributedContent)
+        modifiedView = textView
+        #endif
+    }
+
+    /// Render attributed segments without reparsing their text.
+    // SKIP @bridge
+    public init(attributedRuns: [AttributedTextRun]) {
+        let runs = attributedRuns.map { run in
+            var style = TextRunStyle()
+            style.font = run.font
+            style.foreground = run.color
+            style.fontWeight = run.bold ? .bold : nil
+            style.italic = run.italic
+            style.monospaced = run.code
+            style.underline = run.underline
+            style.strikethrough = run.strikethrough
+            style.baselineOffset = run.baselineOffset
+            return TextRun(content: _Text(verbatim: run.text), style: style, link: run.link)
+        }
+        textView = _Text(verbatim: attributedRuns.map { $0.text }.joined(), runs: runs)
         modifiedView = textView
     }
 
@@ -178,10 +205,12 @@ public struct Text: View, Renderable, Equatable {
         if let environmentFont = EnvironmentValues.shared.font {
             font = environmentFont
         } else if let sectionHeaderStyle = EnvironmentValues.shared._listSectionHeaderStyle {
-            font = Font.callout
             if sectionHeaderStyle == .plain {
-                font = font.bold()
+                font = Font.callout.bold()
+            } else if sectionHeaderStyle == .sidebar {
+                font = Font.headline
             } else {
+                font = Font.callout
                 isUppercased = true
             }
         } else if let sectionFooterStyle = EnvironmentValues.shared._listSectionFooterStyle, sectionFooterStyle != .plain {
@@ -209,8 +238,9 @@ public struct Text: View, Renderable, Equatable {
             } else {
                 textBrush = foregroundStyle.asBrush(opacity: 1.0, animationContext: context)
             }
-        } else if EnvironmentValues.shared._listSectionHeaderStyle != nil {
-            textColor = Color.secondary.colorImpl()
+        } else if let sectionHeaderStyle = EnvironmentValues.shared._listSectionHeaderStyle {
+            // Sidebar headers read as titles of their collapsible sections
+            textColor = sectionHeaderStyle == .sidebar ? Color.primary.colorImpl() : Color.secondary.colorImpl()
         } else if let sectionFooterStyle = EnvironmentValues.shared._listSectionFooterStyle, sectionFooterStyle != .plain {
             textColor = Color.secondary.colorImpl()
         } else {
@@ -507,14 +537,15 @@ struct _Text: View, Renderable, Equatable {
             // into one AnnotatedString and fall through to the SAME shared `material3.Text` render the
             // Markdown path uses — so a bare concatenation lays out exactly like any other text.
             var runStrings: [String] = []
-            var runBaseSpans: [SpanStyle?] = []
-            var runColors: [androidx.compose.ui.graphics.Color?] = []
-            var runBrushes: [Brush?] = []
+            var runSpans: [SpanStyle] = []
+            let isPlaceholder = redaction.contains(RedactionReasons.placeholder)
+            let linkColor = EnvironmentValues.shared._tint?.colorImpl() ?? Color.accentColor.colorImpl()
             for run in runs {
-                runStrings.append(run.content.localizedTextString())
+                let string = run.content.localizedTextString()
+                runStrings.append(styleInfo.isUppercased ? string.uppercased() : (styleInfo.isLowercased ? string.lowercased() : string))
                 // A `.font(...)` contributes the run's size/family; resolve it to a base span the
                 // builder can extend with the weight/italic/decoration overrides.
-                runBaseSpans.append(run.style.font?.asComposeTextStyle().toSpanStyle())
+                let baseSpan = run.style.font?.asComposeTextStyle().toSpanStyle()
                 var resolvedColor: androidx.compose.ui.graphics.Color? = nil
                 var resolvedBrush: Brush? = nil
                 if let shapeStyle = run.style.foreground {
@@ -524,23 +555,49 @@ struct _Text: View, Renderable, Equatable {
                         resolvedBrush = shapeStyle.asBrush(opacity: 1.0, animationContext: context)
                     }
                 }
-                runColors.append(resolvedColor)
-                runBrushes.append(resolvedBrush)
+                if resolvedColor == nil && resolvedBrush == nil && run.link != nil {
+                    resolvedColor = linkColor
+                }
+                if isPlaceholder, let color = resolvedColor {
+                    resolvedColor = color.copy(alpha: color.alpha * Float(Color.placeholderOpacity))
+                }
+                var span = runSpanStyle(style: run.style, baseSpan: baseSpan, color: resolvedColor, brush: resolvedBrush, isRedacted: isPlaceholder)
+                if run.style.baselineOffset != 0.0 {
+                    span = AttributedTextBaseline.apply(span: span, offset: run.style.baselineOffset, baseStyle: animatable.value)
+                }
+                runSpans.append(span)
             }
             let annotatedText = buildAnnotatedString {
-                appendRuns(to: self, runs: runs, strings: runStrings, baseSpans: runBaseSpans, resolvedColors: runColors, resolvedBrushes: runBrushes)
+                appendRuns(to: self, runs: runs, strings: runStrings, spans: runSpans)
             }
             options = Material3TextOptions(annotatedText: annotatedText, modifier: modifier, color: styleInfo.color ?? androidx.compose.ui.graphics.Color.Unspecified, maxLines: maxLines, minLines: minLines, style: animatable.value, textDecoration: textDecoration, textAlign: textAlign, onTextLayout: { _ in })
         } else {
         let (locfmt, locnode, interpolations) = localizedTextInfo()
         if let locnode {
-            let layoutResult = remember { mutableStateOf<TextLayoutResult?>(nil) }
             let isPlaceholder = redaction.contains(RedactionReasons.placeholder)
             var linkColor = EnvironmentValues.shared._tint?.colorImpl() ?? Color.accentColor.colorImpl()
             if isPlaceholder {
                 linkColor = linkColor.copy(alpha: linkColor.alpha * Float(Color.placeholderOpacity))
             }
             let annotatedText = annotatedString(markdown: locnode, interpolations: interpolations, linkColor: linkColor, isUppercased: styleInfo.isUppercased, isLowercased: styleInfo.isLowercased, isRedacted: isPlaceholder)
+            options = Material3TextOptions(annotatedText: annotatedText, modifier: modifier, color: styleInfo.color ?? androidx.compose.ui.graphics.Color.Unspecified, maxLines: maxLines, minLines: minLines, style: animatable.value, textDecoration: textDecoration, textAlign: textAlign, onTextLayout: { _ in })
+        } else {
+            var text: String
+            if let interpolations {
+                text = locfmt.format(*interpolations.toTypedArray())
+            } else {
+                text = locfmt
+            }
+            if styleInfo.isUppercased {
+                text = text.uppercased()
+            } else if styleInfo.isLowercased {
+                text = text.lowercased()
+            }
+            options = Material3TextOptions(text: text, modifier: modifier, color: styleInfo.color ?? androidx.compose.ui.graphics.Color.Unspecified, maxLines: maxLines, minLines: minLines, style: animatable.value, textDecoration: textDecoration, textAlign: textAlign)
+        }
+        }
+        if let annotatedText = options.annotatedText {
+            let layoutResult = remember { mutableStateOf<TextLayoutResult?>(nil) }
             let links = annotatedText.getUrlAnnotations(start: 0, end: annotatedText.length)
             if !links.isEmpty() {
                 let currentText = rememberUpdatedState(annotatedText)
@@ -579,21 +636,7 @@ struct _Text: View, Renderable, Equatable {
                     }
                 }
             }
-            options = Material3TextOptions(annotatedText: annotatedText, modifier: modifier, color: styleInfo.color ?? androidx.compose.ui.graphics.Color.Unspecified, maxLines: maxLines, minLines: minLines, style: animatable.value, textDecoration: textDecoration, textAlign: textAlign, onTextLayout: { layoutResult.value = $0 })
-        } else {
-            var text: String
-            if let interpolations {
-                text = locfmt.format(*interpolations.toTypedArray())
-            } else {
-                text = locfmt
-            }
-            if styleInfo.isUppercased {
-                text = text.uppercased()
-            } else if styleInfo.isLowercased {
-                text = text.lowercased()
-            }
-            options = Material3TextOptions(text: text, modifier: modifier, color: styleInfo.color ?? androidx.compose.ui.graphics.Color.Unspecified, maxLines: maxLines, minLines: minLines, style: animatable.value, textDecoration: textDecoration, textAlign: textAlign)
-        }
+            options = options.copy(modifier: modifier, onTextLayout: { layoutResult.value = $0 })
         }
         if let tracking = textEnvironment.tracking {
             options = options.copy(letterSpacing: tracking.sp)
@@ -640,6 +683,21 @@ struct _Text: View, Renderable, Equatable {
         
         if let updateOptions = EnvironmentValues.shared._material3Text {
             options = updateOptions(options)
+        }
+        // Same condition as the annotated `material3.Text` branch below, so this only applies when the annotated text is rendered
+        if let annotatedText = options.annotatedText, options.onTextLayout != nil, !annotatedText.getUrlAnnotations(start: 0, end: annotatedText.length).isEmpty() {
+            // Accessibility services like TalkBack don't activate links with touches. They activate the
+            // spans Compose builds from the semantics text, and a `UrlAnnotation` becomes a `URLSpan`
+            // that opens the URL itself, bypassing `openURL`. So override the semantics text with links
+            // that call `openURL`. The rendered text keeps its `UrlAnnotation`s, because rendering
+            // `LinkAnnotation`s would add a click handler per link that consumes parent gestures.
+            // See https://github.com/skiptools/skip-ui/issues/435.
+            let openURLState = rememberUpdatedState(EnvironmentValues.shared.openURL)
+            let isEnabled = EnvironmentValues.shared.isEnabled
+            let accessibilityText = remember(annotatedText, isEnabled) {
+                accessibilityLinkText(annotatedText, openURLState: openURLState, isEnabled: isEnabled)
+            }
+            options = options.copy(modifier: options.modifier.semantics { text = accessibilityText })
         }
         if let annotatedText = options.annotatedText, let onTextLayout = options.onTextLayout {
             androidx.compose.material3.Text(text: annotatedText, modifier: options.modifier, color: options.color, autoSize: options.autoSize, fontSize: options.fontSize, fontStyle: options.fontStyle, fontWeight: options.fontWeight, fontFamily: options.fontFamily, letterSpacing: options.letterSpacing, textDecoration: options.textDecoration, textAlign: options.textAlign, lineHeight: options.lineHeight, overflow: options.overflow, softWrap: options.softWrap, maxLines: options.maxLines, minLines: options.minLines, onTextLayout: onTextLayout, style: options.style)
@@ -717,43 +775,49 @@ struct _Text: View, Renderable, Equatable {
         }
     }
 
-    /// Append the styled runs to `builder`. Non-composable: strings, font base spans, and colors are
-    /// pre-resolved in `Render`'s runs branch. Each run starts from its `.font(...)` base span and
-    /// the remaining modifiers (weight, italic, monospaced, decorations, foreground) override on top.
-    private func appendRuns(to builder: AnnotatedString.Builder, runs: [TextRun], strings: [String], baseSpans: [SpanStyle?], resolvedColors: [androidx.compose.ui.graphics.Color?], resolvedBrushes: [Brush?]) {
+    /// Resolve the inline styles before constructing the annotated string.
+    private func runSpanStyle(style: TextRunStyle, baseSpan: SpanStyle?, color: androidx.compose.ui.graphics.Color?, brush: Brush?, isRedacted: Bool) -> SpanStyle {
+        var decoration: TextDecoration? = nil
+        if style.underline, style.strikethrough {
+            decoration = TextDecoration.Underline + TextDecoration.LineThrough
+        } else if style.underline {
+            decoration = TextDecoration.Underline
+        } else if style.strikethrough {
+            decoration = TextDecoration.LineThrough
+        }
+        var span = baseSpan ?? SpanStyle()
+        if let weight = style.fontWeight {
+            span = span.copy(fontWeight: FontWeight((weight.value + 4) * 100))
+        }
+        if style.monospaced {
+            span = span.copy(fontFamily: FontFamily.Monospace)
+        }
+        if style.italic {
+            span = span.copy(fontStyle: FontStyle.Italic)
+        }
+        if let decoration {
+            span = span.copy(textDecoration: decoration)
+        }
+        if let brush {
+            span = span.copy(brush: brush)
+        } else if let color {
+            span = isRedacted ? span.copy(background: color) : span.copy(color: color)
+        }
+        return span
+    }
+
+    /// Append resolved spans and links without parsing the literal segment text.
+    // SKIP INSERT: @OptIn(ExperimentalTextApi::class)
+    private func appendRuns(to builder: AnnotatedString.Builder, runs: [TextRun], strings: [String], spans: [SpanStyle]) {
         for i in 0..<strings.count {
-            let style = runs[i].style
-            var decoration: TextDecoration? = nil
-            if style.underline, style.strikethrough {
-                decoration = TextDecoration.Underline + TextDecoration.LineThrough
-            } else if style.underline {
-                decoration = TextDecoration.Underline
-            } else if style.strikethrough {
-                decoration = TextDecoration.LineThrough
+            builder.pushStyle(spans[i])
+            if let link = runs[i].link {
+                builder.pushUrlAnnotation(UrlAnnotation(link))
             }
-            var span = baseSpans[i] ?? SpanStyle()
-            // `.fontWeight(_:)` / `.bold()` override the base font's weight; map the SwiftUI weight
-            // index (-3...5) to a Compose font weight (100...900).
-            if let weight = style.fontWeight {
-                span = span.copy(fontWeight: FontWeight((weight.value + 4) * 100))
-            }
-            if style.monospaced {
-                span = span.copy(fontFamily: FontFamily.Monospace)
-            }
-            if style.italic {
-                span = span.copy(fontStyle: FontStyle.Italic)
-            }
-            if let decoration {
-                span = span.copy(textDecoration: decoration)
-            }
-            if let brush = resolvedBrushes[i] {
-                // Gradient (or other non-color ShapeStyle) foreground.
-                span = span.copy(brush: brush)
-            } else if let color = resolvedColors[i] {
-                span = span.copy(color: color)
-            }
-            builder.pushStyle(span)
             builder.append(strings[i])
+            if runs[i].link != nil {
+                builder.pop()
+            }
             builder.pop()
         }
     }
@@ -764,12 +828,34 @@ struct _Text: View, Renderable, Equatable {
     #endif
 }
 
+#if SKIP
+/// Copy `text` for accessibility semantics, replacing each `UrlAnnotation` with a link that calls `openURL`, or removing it when disabled.
+// SKIP INSERT: @OptIn(ExperimentalTextApi::class)
+func accessibilityLinkText(_ text: AnnotatedString, openURLState: State<OpenURLAction>, isEnabled: Bool) -> AnnotatedString {
+    let listener = LinkInteractionListener { link in
+        if let urlLink = link as? LinkAnnotation.Url, let url = URL(string: urlLink.url) {
+            openURLState.value.invoke(url)
+        }
+    }
+    return text.flatMapAnnotations { range in
+        guard let urlAnnotation = range.item as? UrlAnnotation else {
+            return listOf(range)
+        }
+        guard isEnabled else {
+            return listOf()
+        }
+        return listOf(AnnotatedString.Range(LinkAnnotation.Url(url: urlAnnotation.url, styles: nil, linkInteractionListener: listener), range.start, range.end))
+    }
+}
+#endif
+
 /// One styled segment of a concatenated `Text` (`Text + Text`): the base content plus the per-segment
 /// styling captured from the styling modifiers. Mirrors SkipSwiftUI's `TextRun`. A concatenation is
 /// rendered as a `_Text` carrying its `runs` (see `_Text.Render`), so it lays out like any other text.
 struct TextRun: Equatable {
     let content: _Text
     var style: TextRunStyle
+    var link: String? = nil
 }
 
 /// Per-run styling captured from the `Text` styling modifiers, for `Text + Text` concatenation. Only
@@ -784,6 +870,7 @@ struct TextRunStyle: Equatable {
     var monospaced = false
     var underline = false
     var strikethrough = false
+    var baselineOffset = 0.0
 
     // Per-run style bitmask used by the bridge (`Text.init(bridgedRuns:…)`). Kept in sync with
     // SkipSwiftUI's Text run capture.
@@ -813,6 +900,7 @@ struct TextRunStyle: Equatable {
             && lhs.monospaced == rhs.monospaced
             && lhs.underline == rhs.underline
             && lhs.strikethrough == rhs.strikethrough
+            && lhs.baselineOffset == rhs.baselineOffset
     }
 }
 
