@@ -1307,6 +1307,42 @@ final class SkipUITests: SkipUITestCase {
         #endif
     }
 
+    func testIdKeepsStateWhenItsPositionChanges() throws {
+        #if !SKIP
+        throw XCTSkip("Positional state is a Compose behavior")
+        #else
+        try testUI(view: {
+            IdPositionTestView()
+        }, eval: { rule in
+            rule.onNodeWithTag("id.row.2").performClick()
+            try check(rule, id: "id.row.2", hasText: "2:edited")
+
+            // Row 2 takes row 1's place, under the same id
+            rule.onNodeWithTag("id.remove").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithTag("id.row.1").assertDoesNotExist()
+            try check(rule, id: "id.row.2", hasText: "2:edited")
+        })
+        #endif
+    }
+
+    struct IdPositionTestView: View {
+        @State var items = [1, 2, 3]
+
+        var body: some View {
+            VStack {
+                Button("Remove") { items.removeFirst() }
+                    .accessibilityIdentifier("id.remove")
+                ForEach(items, id: \.self) { item in
+                    VStack {
+                        IdResetRow(name: "\(item)", identifier: "id.row.\(item)")
+                    }
+                    .id(item)
+                }
+            }
+        }
+    }
+
     struct IdRecreationKey: Hashable {
         let name: String
     }
@@ -1363,13 +1399,14 @@ final class SkipUITests: SkipUITestCase {
 
     struct IdResetRow: View {
         let name: String
+        var identifier = "id.row"
         // A class, so it is saved through the ComposeStateSaver rather than in the Bundle
         @State var box = IdResetBox(label: "fresh")
 
         var body: some View {
             Text(verbatim: "\(name):\(box.label)")
                 .onTapGesture { box = IdResetBox(label: "edited") }
-                .accessibilityIdentifier("id.row")
+                .accessibilityIdentifier(identifier)
         }
     }
 
