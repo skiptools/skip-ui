@@ -1,10 +1,10 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.onPlaced
 #endif
 
 // SKIP @bridge
@@ -297,6 +297,12 @@ final class ForEachIdentityModifier: RenderModifier {
         self.namespace = namespace
         self.identity = identity
         super.init(action: { renderable, context in
+            var context = context
+            // As on iOS, an element is a target of the enclosing ScrollView's programmatic scrolling. Unrolled nested
+            // loops register the innermost element only
+            if let registerScrollTarget = EnvironmentValues.shared._registerScrollTarget, ForEachIdentityModifier.key(for: renderable) == nil {
+                context.modifier = context.modifier.onPlaced { registerScrollTarget(identity, $0) }
+            }
             androidx.compose.runtime.key(identity) {
                 renderable.Render(context: context)
             }

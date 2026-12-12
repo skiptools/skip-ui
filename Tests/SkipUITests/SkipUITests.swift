@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 import Foundation
 import Observation
 import OSLog
@@ -103,6 +102,7 @@ import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.moveTo
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -117,6 +117,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performGesture
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.up
 import androidx.compose.ui.text.AnnotatedString
@@ -254,6 +255,228 @@ final class SkipUITests: SkipUITestCase {
         }
     }
 
+    func testCustomButtonStyles() throws {
+        try testUI(view: {
+            CustomButtonStyleTestView().accessibilityIdentifier("test-view")
+        }, eval: { rule in
+            try check(rule, id: "label", hasText: "Counter: 0")
+            #if SKIP
+            // ButtonStyle: makeBody renders around the label and the tap fires the action
+            // The body's text is merged into the clickable button node, and the disabled button uses the same style
+            rule.onAllNodesWithTag("styled.body", useUnmergedTree: true)[0].assertIsDisplayed()
+            rule.onNodeWithTag("styled").performClick()
+            try check(rule, id: "label", hasText: "Counter: 1")
+
+            // PrimitiveButtonStyle whose Button(configuration) hands off to the outer .bordered style without recursing
+            rule.onNodeWithTag("primitive").performClick()
+            try check(rule, id: "label", hasText: "Counter: 11")
+
+            // Disabled custom-styled button doesn't fire
+            rule.onNodeWithTag("disabled").performClick()
+            try check(rule, id: "label", hasText: "Counter: 11")
+
+            let nestedButton = rule.onNodeWithTag("disabled.inherited")
+            nestedButton.assertIsNotEnabled()
+            nestedButton.performClick()
+            try check(rule, id: "label", hasText: "Counter: 11")
+
+            // Two custom styles stacked on one container keep working after the parent recomposes
+            rule.onNodeWithTag("stacked").performClick()
+            try check(rule, id: "label", hasText: "Counter: 1011")
+            #endif
+        })
+    }
+    func testListRowNestedDisabled() throws {
+        try testUI(view: {
+            ListRowDisabledTestView().accessibilityIdentifier("test-view")
+        }, eval: { rule in
+            try check(rule, id: "label", hasText: "Counter: 0")
+            #if SKIP
+            rule.onNodeWithText("Enabled row").performClick()
+            try check(rule, id: "label", hasText: "Counter: 1")
+
+            // An outer .disabled(false) must not re-enable a row disabled closer to its content
+            rule.onNodeWithText("Disabled row").performClick()
+            try check(rule, id: "label", hasText: "Counter: 1")
+            #endif
+        })
+    }
+    struct ListRowDisabledTestView: View {
+        @State var counter = 0
+        var body: some View {
+            VStack {
+                Text("Counter: \(counter)")
+                    .accessibilityIdentifier("label")
+                List {
+                    Button("Enabled row") { counter += 1 }
+                    Button("Disabled row") { counter += 100 }
+                        .disabled(true)
+                        .disabled(false)
+                }
+            }
+        }
+    }
+    struct CustomButtonStyleTestView: View {
+        @State var counter = 0
+        var body: some View {
+            VStack {
+                Text("Counter: \(counter)")
+                    .accessibilityIdentifier("label")
+                Button("Styled") { counter += 1 }
+                    .buttonStyle(TestButtonStyle())
+                    .accessibilityIdentifier("styled")
+                VStack {
+                    Button("Primitive") { counter += 10 }
+                        .buttonStyle(TestPrimitiveButtonStyle())
+                        .accessibilityIdentifier("primitive")
+                }
+                .buttonStyle(.bordered)
+                Button("Disabled") { counter += 100 }
+                    .buttonStyle(TestButtonStyle())
+                    .disabled(true)
+                    .accessibilityIdentifier("disabled")
+                VStack {
+                    Button("Stacked") { counter += 1000 }
+                        .accessibilityIdentifier("stacked")
+                }
+                .buttonStyle(TestPrimitiveButtonStyle())
+                .buttonStyle(TestButtonStyle())
+                VStack {
+                    Button("Disabled by parent") { counter += 100 }
+                        .buttonStyle(TestButtonStyle())
+                        .disabled(false)
+                        .accessibilityIdentifier("disabled.inherited")
+                }
+                .disabled(true)
+            }
+        }
+    }
+    struct TestButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack {
+                configuration.label
+                Text(configuration.isPressed ? "pressed" : "idle")
+                    .accessibilityIdentifier("styled.body")
+            }
+            .padding()
+        }
+    }
+    struct TestPrimitiveButtonStyle: PrimitiveButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            Button(configuration)
+                .padding()
+        }
+    }
+
+    func testToggleStyleConfigurationIsOn() throws {
+        #if !SKIP
+        throw XCTSkip("SwiftUI's ToggleStyleConfiguration has no public initializer")
+        #else
+        var value = false
+        let binding = Binding(get: { value }, set: { value = $0 })
+        let configuration = ToggleStyleConfiguration(label: ToggleStyleConfiguration.Label(content: Text("Label")), isOn: binding)
+
+        // isOn reads and writes through the binding
+        XCTAssertFalse(configuration.isOn)
+        configuration.isOn = true
+        XCTAssertTrue(value)
+        value = false
+        XCTAssertFalse(configuration.isOn)
+
+        // $isOn is the binding itself
+        configuration.$isOn.wrappedValue = true
+        XCTAssertTrue(value)
+        XCTAssertTrue(configuration.isOn)
+        #endif
+    }
+
+    func testCustomToggleStyles() throws {
+        try testUI(view: {
+            CustomToggleStyleTestView().accessibilityIdentifier("test-view")
+        }, eval: { rule in
+            try check(rule, id: "checkbox.state", hasText: "checkbox: false")
+            try check(rule, id: "binding.state", hasText: "binding: false")
+            try check(rule, id: "nested.state", hasText: "nested: false")
+            #if SKIP
+            // A style that reads and toggles `configuration.isOn` as a Bool
+            rule.onAllNodesWithText("unchecked", useUnmergedTree: true).assertCountEquals(2)
+            rule.onNodeWithTag("checkbox").performClick()
+            try check(rule, id: "checkbox.state", hasText: "checkbox: true")
+            rule.onAllNodesWithText("checked", useUnmergedTree: true).assertCountEquals(1)
+            rule.onNodeWithTag("checkbox").performClick()
+            try check(rule, id: "checkbox.state", hasText: "checkbox: false")
+            rule.onAllNodesWithText("checked", useUnmergedTree: true).assertCountEquals(0)
+
+            // A style that passes `configuration.$isOn` on to another toggle
+            rule.onNodeWithTag("binding.switch", useUnmergedTree: true).performClick()
+            try check(rule, id: "binding.state", hasText: "binding: true")
+
+            // Nested styles: the border style's Toggle(configuration) renders in the checkbox style it overrides
+            rule.onNodeWithText("bordered", useUnmergedTree: true).assertExists()
+            rule.onNodeWithText("Nested", useUnmergedTree: true).performClick()
+            try check(rule, id: "nested.state", hasText: "nested: true")
+            rule.onAllNodesWithText("checked", useUnmergedTree: true).assertCountEquals(1)
+            #endif
+        })
+    }
+    struct CustomToggleStyleTestView: View {
+        @State var checkbox = false
+        @State var binding = false
+        @State var nested = false
+        var body: some View {
+            VStack {
+                Text(verbatim: "checkbox: \(checkbox)")
+                    .accessibilityIdentifier("checkbox.state")
+                Text(verbatim: "binding: \(binding)")
+                    .accessibilityIdentifier("binding.state")
+                Text(verbatim: "nested: \(nested)")
+                    .accessibilityIdentifier("nested.state")
+                Toggle("Checkbox", isOn: $checkbox)
+                    .toggleStyle(TestCheckboxToggleStyle())
+                    .accessibilityIdentifier("checkbox")
+                Toggle("Binding", isOn: $binding)
+                    .toggleStyle(TestBindingToggleStyle())
+                VStack {
+                    Toggle("Nested", isOn: $nested)
+                }
+                .toggleStyle(TestBorderToggleStyle())
+                .toggleStyle(TestCheckboxToggleStyle())
+            }
+        }
+    }
+    struct TestCheckboxToggleStyle: ToggleStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            Button {
+                configuration.isOn.toggle()
+            } label: {
+                HStack {
+                    configuration.label
+                    Text(configuration.isOn ? "checked" : "unchecked")
+                }
+            }
+        }
+    }
+    struct TestBindingToggleStyle: ToggleStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack {
+                configuration.label
+                Toggle("Switch", isOn: configuration.$isOn)
+                    .labelsHidden()
+                    .accessibilityIdentifier("binding.switch")
+            }
+        }
+    }
+    struct TestBorderToggleStyle: ToggleStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack {
+                Text("bordered")
+                Toggle(configuration)
+            }
+            .padding()
+            .border(Color.red)
+        }
+    }
+
     func testSlider() throws {
         if isAndroid {
             throw XCTSkip("Test not working on Android emulator")
@@ -295,7 +518,8 @@ final class SkipUITests: SkipUITestCase {
     // .onLongPressGesture must still fire on a Text whose body contains a
     // markdown link. Before the fix, the link-tap pointerInput in Text
     // consumed the down event so the parent gesture's long-press timer
-    // never started.
+    // never started. The whole label is a link, so the long press lands on
+    // the link itself, and it must not also open the link.
     func testLongPressOnTextWithMarkdownLink() throws {
         try testUI(view: {
             LongPressLinkTestView().accessibilityIdentifier("test-view")
@@ -305,17 +529,44 @@ final class SkipUITests: SkipUITestCase {
             rule.onNodeWithTag("text").performTouchInput { longClick() }
             #endif
             try check(rule, id: "status", hasText: "yes")
+            try check(rule, id: "opened", hasText: "no")
+            try check(rule, id: "tapped", hasText: "no")
+        })
+    }
+    // A tap on a link opens it and also fires the parent's .onTapGesture
+    func testTapOnMarkdownLinkOpensURL() throws {
+        try testUI(view: {
+            LongPressLinkTestView().accessibilityIdentifier("test-view")
+        }, eval: { rule in
+            try check(rule, id: "opened", hasText: "no")
+            #if SKIP
+            rule.onNodeWithTag("text").performTouchInput { click() }
+            #endif
+            try check(rule, id: "opened", hasText: "yes")
+            try check(rule, id: "tapped", hasText: "yes")
+            try check(rule, id: "status", hasText: "no")
         })
     }
     struct LongPressLinkTestView: View {
         @State var pressed = false
+        @State var opened = false
+        @State var tapped = false
         var body: some View {
             VStack {
-                Text("Long press [me](https://skip.tools)")
+                Text("[Long press me](example://long-press)")
+                    .environment(\.openURL, OpenURLAction { _ in
+                        opened = true
+                        return OpenURLAction.Result.handled
+                    })
                     .accessibilityIdentifier("text")
                     .onLongPressGesture { pressed = true }
+                    .onTapGesture { tapped = true }
                 Text(pressed ? "yes" : "no")
                     .accessibilityIdentifier("status")
+                Text(opened ? "yes" : "no")
+                    .accessibilityIdentifier("opened")
+                Text(tapped ? "yes" : "no")
+                    .accessibilityIdentifier("tapped")
             }
         }
     }
@@ -453,6 +704,30 @@ final class SkipUITests: SkipUITestCase {
         }
     }
 
+    func testRefreshableScrollViewTakesPullBelowShortContent() throws {
+        #if !SKIP
+        throw XCTSkip("Pull to refresh is a Compose behavior")
+        #else
+        let refreshCount = mutableStateOf(0)
+        try testUI(view: {
+            ScrollView {
+                Text("Short")
+                    .accessibilityIdentifier("refresh.content")
+            }
+            .refreshable { refreshCount.value += 1 }
+            .frame(height: 400)
+            .accessibilityIdentifier("refresh.container")
+        }, eval: { rule in
+            let container = rule.onNodeWithTag("refresh.container").fetchSemanticsNode().boundsInRoot
+            let content = rule.onNodeWithTag("refresh.content").fetchSemanticsNode().boundsInRoot
+            XCTAssertLessThan(content.bottom, container.top + container.height / 4, "The pull would start on the content")
+            rule.onNodeWithTag("refresh.container").performTouchInput { swipeDown(startY: centerY / 2, endY: bottom) }
+            rule.waitForIdle()
+            XCTAssertEqual(refreshCount.value, 1, "A pull starting below the content did not refresh")
+        })
+        #endif
+    }
+
     func testConditionalTabDoesNotRenderBlankNavigationItem() throws {
         #if !SKIP
         throw XCTSkip("TabView navigation item count is a Compose behavior")
@@ -517,6 +792,30 @@ final class SkipUITests: SkipUITestCase {
                     }
             }
         }
+    }
+
+    func testShadowCopyIsHiddenFromAccessibility() throws {
+        #if !SKIP
+        throw XCTSkip("Compose semantics")
+        #else
+        try testUI(view: {
+            Text("Shadowed").shadow(radius: 4)
+        }, eval: { rule in
+            rule.onAllNodesWithText("Shadowed").assertCountEquals(1)
+        })
+        #endif
+    }
+
+    func testShadowCopyOfButtonIsHiddenFromAccessibility() throws {
+        #if !SKIP
+        throw XCTSkip("Compose semantics")
+        #else
+        try testUI(view: {
+            Button("Tap") { }.shadow(radius: 4, y: 8)
+        }, eval: { rule in
+            rule.onAllNodes(hasClickAction()).assertCountEquals(1)
+        })
+        #endif
     }
 
     func testMenuAccessibilityIdentifier() throws {
