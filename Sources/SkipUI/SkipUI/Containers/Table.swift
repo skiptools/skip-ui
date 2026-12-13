@@ -113,7 +113,8 @@ public final class Table<ObjectType, ID> : View, Renderable where ObjectType: Id
             }
         }
 
-        let key: (Int) -> String = { composeBundleString(for: data[$0].id) }
+        let keys = LazyItemKeys(prefix: "row", identity: { data[$0].id })
+        let key: (Int) -> String = { keys.key(at: $0) }
         let isCompact = EnvironmentValues.shared.horizontalSizeClass == .compact
         LazyColumn(state: listState, modifier: modifier) {
             if headerSafeAreaHeight.value > 0 {
