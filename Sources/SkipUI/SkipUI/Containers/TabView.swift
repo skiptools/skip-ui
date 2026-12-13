@@ -60,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -131,8 +132,12 @@ public struct TabView : View, Renderable {
         let coroutineScope = rememberCoroutineScope()
         let isSyncingToSelection = remember { mutableStateOf(true) }
         let synchronizedSelection = remember { mutableStateOf<Any?>(nil) }
-        let selectedTag = selection?.wrappedValue
-        let initialPage = selectedTag == nil ? 0 : max(0, tags.indexOfFirst { $0 == selectedTag })
+        // Only the initial page needs the selection, which syncPagerStateToSelection follows. Don't observe it here, or
+        // each selection change would re-evaluate every composed page
+        let initialPage = remember {
+            let selectedTag = Snapshot.withoutReadObservation { selection?.wrappedValue }
+            return selectedTag == nil ? 0 : max(0, tags.indexOfFirst { $0 == selectedTag })
+        }
         let pagerState = rememberPagerState(initialPage: initialPage, pageCount: { tabRenderables.size })
         let isScrollDisabled = EnvironmentValues.shared._scrollDisabled
         ComposeContainer(modifier: context.modifier, fillWidth: true) { modifier in

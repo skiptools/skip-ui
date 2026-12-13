@@ -69,6 +69,23 @@ final class TabViewRecompositionTests: SkipUITestCase {
         XCTAssertEqual(counter.tabBodyCount, initialTabCount, "The tab bar hiding or showing re-evaluated the tab's content")
     }
 
+    func testChangingPageSelectionDoesNotReevaluateOtherPages() throws {
+        let selection = State(initialValue: 0)
+        let firstCounter = RecompositionCounter()
+        let secondCounter = RecompositionCounter()
+        install(PagedTabFixture(selection: selection, firstCounter: firstCounter, secondCounter: secondCounter))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Page 0").assertIsDisplayed()
+        let initialFirst = firstCounter.count
+        XCTAssertGreaterThan(initialFirst, 0)
+
+        composeRule.runOnIdle { selection.wrappedValue = 1 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Page 1").assertIsDisplayed()
+        XCTAssertEqual(firstCounter.count, initialFirst, "Selecting another page re-evaluated the first page (\(initialFirst) → \(firstCounter.count))")
+        XCTAssertEqual(secondCounter.count, 1, "Selecting a page evaluated it more than once (expected 1, got \(secondCounter.count))")
+    }
+
     /// Install under a `PresentationRoot`, as an app does, so that the tab bar's height reaches its content's safe area.
     private func install(_ view: any View) {
         composeRule.setContent { PresentationRoot(context: ComposeContext()) { context in view.Compose(context: context) } }
@@ -87,6 +104,31 @@ final class TabViewRecompositionTests: SkipUITestCase {
     private func tap(_ label: String) {
         composeRule.onNode(hasText(label).and(hasClickAction())).performClick()
         composeRule.waitForIdle()
+    }
+}
+
+/// A paged tab view whose pages count their evaluations, with a selection bound to state outside it.
+struct PagedTabFixture: View {
+    let selection: State<Int>
+    let firstCounter: RecompositionCounter
+    let secondCounter: RecompositionCounter
+
+    var body: some View {
+        TabView(selection: selection.projectedValue) {
+            CountedPage(index: 0, counter: firstCounter).tag(0)
+            CountedPage(index: 1, counter: secondCounter).tag(1)
+        }
+        .tabViewStyle(.page)
+    }
+}
+
+struct CountedPage: View {
+    let index: Int
+    let counter: RecompositionCounter
+
+    var body: some View {
+        let _ = { counter.count += 1 }()
+        Text("Page \(index)")
     }
 }
 
