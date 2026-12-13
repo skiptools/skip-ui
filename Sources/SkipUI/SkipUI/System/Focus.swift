@@ -25,10 +25,14 @@ extension View {
             context.modifier = context.modifier
                 .focusRequester(focusRequester)
                 .onFocusChanged {
+                    // Compose reports a node's initial state, unfocused, when the node attaches. A
+                    // field revealed with its binding already set attaches before its request lands,
+                    // so only a field that had focus clears the binding when it loses it.
+                    let hadFocus = isFocused.value
                     isFocused.value = $0.hasFocus
                     if $0.hasFocus {
                         binding.wrappedValue = value
-                    } else if binding.wrappedValue == value {
+                    } else if hadFocus && binding.wrappedValue == value {
                         if value == true || value == false {
                             binding.wrappedValue = false as! Value
                         } else {
