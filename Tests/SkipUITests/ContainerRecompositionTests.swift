@@ -5,6 +5,7 @@ import XCTest
 #if SKIP
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -146,13 +147,28 @@ final class ContainerRecompositionTests: SkipUITestCase {
         let counter = RecompositionCounter()
         install(CountedContent(counter: counter) { ColorSchemeToggle(flag: flag) })
         composeRule.onNodeWithText("Light").assertIsDisplayed()
+        composeRule.onNodeWithText("Applied light").assertIsDisplayed()
         let initial = counter.count
         XCTAssertEqual(initial, 1, "Contributing a preferred color scheme at launch re-evaluated the content (expected 1, got \(initial))")
 
         composeRule.runOnIdle { flag.wrappedValue = true }
         composeRule.onNodeWithText("Dark").assertIsDisplayed()
+        composeRule.onNodeWithText("Applied dark").assertIsDisplayed()
         // Colors are in the environment, which the content reads, so a new scheme may re-evaluate it once
         XCTAssertLessThanOrEqual(counter.count - initial, 1, "Changing the color scheme re-evaluated the content more than once (\(initial) → \(counter.count))")
+    }
+
+    func testMaterialColorSchemeCustomizationFollowsItsState() throws {
+        let isRed = mutableStateOf(false)
+        composeRule.setContent {
+            Material3ColorScheme({ scheme, _ in scheme.copy(background: isRed.value ? androidx.compose.ui.graphics.Color.Red : androidx.compose.ui.graphics.Color.Blue) }) {
+                PresentationRoot(defaultColorScheme: ColorScheme.light, context: ComposeContext()) { context in BackgroundProbe().Compose(context: context) }
+            }
+        }
+        composeRule.onNodeWithText("Blue background").assertIsDisplayed()
+
+        composeRule.runOnIdle { isRed.value = true }
+        composeRule.onNodeWithText("Red background").assertIsDisplayed()
     }
 
     func testPresentingSheetDoesNotReevaluatePresenterContent() throws {
@@ -418,8 +434,28 @@ struct ColorSchemeToggle: View {
 
     var body: some View {
         let isDark = flag.wrappedValue
-        Text(isDark ? "Dark" : "Light")
-            .preferredColorScheme(isDark ? .dark : .light)
+        VStack {
+            Text(isDark ? "Dark" : "Light")
+            AppliedColorScheme()
+        }
+        .preferredColorScheme(isDark ? .dark : .light)
+    }
+}
+
+/// Shows the color scheme that the environment derives from the applied material colors.
+struct AppliedColorScheme: View {
+    @Environment(\.colorScheme) var colorScheme
+
+    var body: some View {
+        Text(colorScheme == .dark ? "Applied dark" : "Applied light")
+    }
+}
+
+/// Shows whether the applied material background is red or blue.
+struct BackgroundProbe: View {
+    var body: some View {
+        let background = MaterialTheme.colorScheme.background
+        Text(background == androidx.compose.ui.graphics.Color.Red ? "Red background" : background == androidx.compose.ui.graphics.Color.Blue ? "Blue background" : "Other background")
     }
 }
 
