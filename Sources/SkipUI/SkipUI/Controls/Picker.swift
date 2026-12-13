@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.ContentAlpha
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonColors
@@ -243,18 +244,60 @@ public final class Picker<SelectionValue> : View, Renderable {
         }
     }
 
-    @Composable private func RenderPickerSelectionMenu(taggedRenderables: kotlin.collections.List<Renderable>?, context: ComposeContext) {
+    /// Draws this picker inside an enclosing menu as SwiftUI does: a `.menu` picker is one row with
+    /// its title and current value that opens its options as a submenu, and any other style but
+    /// segmented lists its options in place with the selected one checked.
+    @Composable override func RenderMenuRows(renderable: Renderable, context: ComposeContext, itemModifier: Modifier, isEnabled: Bool, replaceMenu: (Menu?) -> Void) -> Bool {
+        let modifierStyle: PickerStyle? = renderable.forEachModifier { (mod: ModifierProtocol) -> PickerStyle? in
+            return (mod as? PickerStyleModifier)?.style
+        }
+        let style = modifierStyle ?? EnvironmentValues.shared._pickerStyle ?? PickerStyle.automatic
+        if style == PickerStyle.segmented {
+            return false
+        }
+        let _ = selectionTrigger?.value
+        let (selected, tagged) = processPickerContent(content: content, selection: selection, context: context, requireTaggedRenderables: true)
+        if style == PickerStyle.menu {
+            // A label of two texts is a title and a subtitle, as in SwiftUI; a lone title gets the
+            // selected value beneath it
+            let labelRenderables = label.Evaluate(context: context, options: 0)
+            let title = (labelRenderables.firstOrNull() ?? EmptyView()) as Renderable // Let transpiler understand type
+            let subtitle: Renderable = labelRenderables.size > 1 ? labelRenderables[1] : selected
+            let rowLabel: Renderable = VStack(alignment: HorizontalAlignment.leading, spacing: 2.0) {
+                title.asView()
+                subtitle.asView().font(Font.subheadline).foregroundStyle(Color.secondary)
+            }
+            let options = ModifiedContent(content: self as View, modifier: PickerStyleModifier(style: PickerStyle.automatic))
+            DropdownMenuItem(text: { rowLabel.Render(context: context) }, onClick: {
+                replaceMenu(Menu(bridgedContent: options, bridgedLabel: EmptyView(), primaryAction: nil))
+            }, modifier: itemModifier, enabled: isEnabled)
+        } else {
+            var menuItems = selectionMenuItems(taggedRenderables: tagged ?? listOf())
+            if !isEnabled {
+                menuItems = menuItems.map { ModifiedContent(content: $0, modifier: DisabledModifier(true)) as Renderable }
+            }
+            Menu.RenderDropdownMenuItems(for: menuItems, selection: selection.wrappedValue, context: context, replaceMenu: replaceMenu)
+        }
+        return true
+    }
+
+    /// One button per option, each carrying its option's tag, that selects that option.
+    private func selectionMenuItems(taggedRenderables: kotlin.collections.List<Renderable>) -> kotlin.collections.List<Renderable> {
         // Create selectable views from the *content* of each tag view, preserving the enclosing tag
-        let renderables = taggedRenderables ?? processPickerContent(content: content, selection: selection, context: context, requireTaggedRenderables: true).1 ?? listOf()
-        let menuItems = renderables.map {
+        return taggedRenderables.map {
             let renderable = $0 as Renderable // Let transpiler understand type
             let tagValue = TagModifier.on(content: renderable, role: .tag)?.value
             let button = Button(action: {
                 selection.wrappedValue = tagValue as! SelectionValue
                 noteSelectionChanged()
             }, label: { renderable.asView() })
-            return ModifiedContent(content: button as Renderable, modifier: TagModifier(value: tagValue, role: .tag))
+            return ModifiedContent(content: button as Renderable, modifier: TagModifier(value: tagValue, role: .tag)) as Renderable
         }
+    }
+
+    @Composable private func RenderPickerSelectionMenu(taggedRenderables: kotlin.collections.List<Renderable>?, context: ComposeContext) {
+        let renderables = taggedRenderables ?? processPickerContent(content: content, selection: selection, context: context, requireTaggedRenderables: true).1 ?? listOf()
+        let menuItems = selectionMenuItems(taggedRenderables: renderables)
         DropdownMenu(expanded: isMenuExpanded?.value == true, onDismissRequest: { isMenuExpanded?.value = false }) {
             let coroutineScope = rememberCoroutineScope()
             Menu.RenderDropdownMenuItems(for: menuItems, selection: selection.wrappedValue, context: context, replaceMenu: { _ in
