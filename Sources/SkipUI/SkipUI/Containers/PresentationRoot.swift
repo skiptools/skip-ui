@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -49,9 +50,14 @@ import androidx.compose.ui.platform.LocalLayoutDirection
                 rootModifier = rootModifier.windowInsetsPadding(windowKeyboardInsets())
             }
             // Resolve adaptive colors under this presentation's preferred color scheme.
+            let presentationLayout = remember { PresentationLayout() }
             rootModifier = rootModifier.background((backgroundColor ?? Color.background).colorImpl())
-                .onGloballyPositionedInWindow {
-                    presentationBounds.value = $0
+                .onGloballyPositioned { coordinates in
+                    presentationLayout.coordinates = coordinates
+                    let bounds = coordinates.boundsInWindow()
+                    if bounds != Rect.Zero {
+                        presentationBounds.value = bounds
+                    }
                 }
             Box(modifier: rootModifier) {
                 guard presentationBounds.value != Rect.Zero else {
@@ -68,7 +74,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
                     safeBottom -= max(0, windowSafeDrawingInsets().getBottom(density) - windowKeyboardInsets().getBottom(density))
                 }
                 let safeBounds = Rect(left: safeLeft, top: safeTop, right: safeRight, bottom: safeBottom)
-                let safeArea = SafeArea(presentation: presentationBounds.value, safe: safeBounds, absoluteSystemBars: systemBarEdges)
+                let safeArea = SafeArea(presentation: presentationBounds.value, safe: safeBounds, absoluteSystemBars: systemBarEdges, presentationLayout: presentationLayout)
                 EnvironmentValues.shared.setValues {
                     // Detect whether the app is edge to edge mode based on whether we're padding horizontally (landscape)
                     // or we have a top/bttom safe area (portrait)
