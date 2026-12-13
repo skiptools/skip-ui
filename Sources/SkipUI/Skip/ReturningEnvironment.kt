@@ -4,8 +4,10 @@ package skip.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocal
+import androidx.compose.runtime.CompositionLocalMap
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.ProvidedValue
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.RecomposeScope
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.snapshots.Snapshot
@@ -18,7 +20,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 private class ReturningEnvironmentProvider(
     val composer: Composer,
     val scope: RecomposeScope?,
-    val values: Array<out ProvidedValue<*>>,
+    val bindings: Map<CompositionLocal<*>, Any>,
     val previous: ReturningEnvironmentProvider?
 )
 
@@ -43,13 +45,33 @@ internal fun <R> WithReturningEnvironmentValues(
 ): R {
     val composer = currentComposer
     val previous = returningEnvironmentProvider.get()
-    val provider = ReturningEnvironmentProvider(
-        composer, composer.recomposeScope, values, previous
-    )
+    val scope = composer.recomposeScope
+    val inherited = composer.currentCompositionLocalMap
     // These provider calls were already required by returning evaluation. Scope identity is an
     // additional dependency on Compose internals: rerun ReturningEnvironmentTests when upgrading
     // the runtime/compiler, especially its movable-content and separate-composition cases.
     composer.startProviders(values)
+    // Record the value holder each supplied local is now bound to. A dynamic provider keeps its holder across passes
+    // and writes each new value into it, so a later read of the same holder is a read of this provider's own value.
+    // A providesDefault that loses to an inherited binding installs no holder, and a computed value gets its own.
+    val current = composer.currentCompositionLocalMap
+    val bindings = buildMap {
+        for (provided in values) {
+            val local = provided.compositionLocal
+            val inheritedBinding = inherited.binding(local)
+            if (provided.canOverride || inheritedBinding == null) {
+                val binding = current.binding(local)
+                // The production providers are concrete non-null values (including Unit).
+                // Computed entries have a null ProvidedValue.value and must remain tracked.
+                if (provided.value != null && binding != null && binding !== inheritedBinding) {
+                    put(local, binding)
+                } else {
+                    remove(local)
+                }
+            }
+        }
+    }
+    val provider = ReturningEnvironmentProvider(composer, scope, bindings, previous)
     val result = withReturningEnvironmentProvider(provider) { content() }
     composer.endProviders()
     return result
@@ -74,31 +96,44 @@ private inline fun <R> withReturningEnvironmentProvider(
 }
 
 /**
- * Omit only a returning provider's dependency on its own supplied value. The provider already
- * evaluates when the inputs that produce that value change. Reads from other restart scopes,
- * inherited values, and all state read after this lookup remain observed normally.
+ * Read an environment value, omitting only a returning provider's dependency on its own supplied
+ * value. Every environment getter reads through this, so termination never depends on the value's
+ * `equals`: a fresh, unequal value (a class, a closure, a `Color` made from components, an app's
+ * non-Equatable struct) can't make its provider's scope invalidate itself.
+ *
+ * The provider already evaluates when the inputs that produce that value change. Reads from other
+ * restart scopes, inherited values, and all state read after this lookup remain observed normally.
+ *
+ * Ownership is decided by the holder the local currently resolves to, not by the value: another
+ * provider of the same key in this scope (Compose's inline `withCompositionLocal`, a computed
+ * override, or a `providesDefault` that didn't override) resolves to a different holder even if it
+ * happens to hold the same object, so its dependencies stay observed.
+ *
+ * Raw `local.current` reads (for example from Compose interop code) still subscribe normally.
  */
+@ReadOnlyComposable
 @Composable
 @OptIn(InternalComposeApi::class)
-internal fun <T> ReadBridgedEnvironmentValue(local: CompositionLocal<T>): T {
+internal fun <T> ReadEnvironmentValue(local: CompositionLocal<T>): T {
+    var provider = returningEnvironmentProvider.get() ?: return local.current
     val composer = currentComposer
-    var provider = returningEnvironmentProvider.get()
-    while (provider != null) {
-        if (provider.values.any { it.compositionLocal === local }) {
-            // The provider's own inputs already cause this scope to run. A different scope needs
-            // a real subscription, even if it is executing inside the same provider call.
-            // Null is not evidence of shared ownership: fall back to normal observation.
-            if (provider.composer === composer && provider.scope != null &&
-                provider.scope === composer.recomposeScope) {
-                // Suppress only this lookup. Wrapping content() would also suppress unrelated
-                // state reads and could leave the UI stale after a legitimate state change.
+    val scope = composer.recomposeScope ?: return local.current
+    do {
+        if (provider.composer === composer && provider.scope === scope) {
+            val binding = provider.bindings[local]
+            if (binding != null && composer.currentCompositionLocalMap.binding(local) === binding) {
                 return Snapshot.withoutReadObservation { composer.consume(local) }
             }
-            // A closer recorded same-key override rules out ownership by an older entry. Do not
-            // find a more distant matching scope and suppress a reader of the closer override.
-            break
         }
-        provider = provider.previous
-    }
+        provider = provider.previous ?: break
+    } while (true)
     return local.current
 }
+
+/**
+ * The value holder that [local] is bound to in this map. Compose's persistent composition-local map is a `Map` from
+ * locals to holders; if a future Compose release changes that, this returns null and every read falls back to ordinary
+ * observation, which ReturningEnvironmentTests and EnvironmentSelfInvalidationTests will catch as loops.
+ */
+private fun CompositionLocalMap.binding(local: CompositionLocal<*>): Any? =
+    (this as? Map<*, *>)?.get(local)

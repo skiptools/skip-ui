@@ -707,7 +707,7 @@ final class ButtonStyleModifier: EnvironmentModifier {
         self.style = style
         super.init()
         self.action = { environment in
-            let parent = environment._buttonStyleToStackOn()
+            let parent = environment._buttonStyle
             // Re-applying this modifier within its own scope must not make the style its own parent
             if parent?.source !== self {
                 environment.set_buttonStyle(StackedButtonStyle(style: style, parent: parent, source: self))

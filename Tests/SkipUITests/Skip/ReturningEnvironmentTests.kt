@@ -17,6 +17,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
+import androidx.compose.runtime.withCompositionLocal
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.assertEquals
@@ -272,6 +273,105 @@ class ReturningEnvironmentTests {
         rule.runOnIdle { assertEquals(12, observed) }
     }
 
+    /** A computed override in the same restart scope as the returning provider keeps its state dependency. */
+    @Test fun inlineComputedOverrideInProviderScopePreservesItsStateDependency() {
+        val key = "returning-inline-computed-override"
+        val local = EnvironmentValues.shared.bridgedCompositionLocal(key)
+        val version = mutableStateOf(10)
+        var observed: Any? = null
+        rule.setContent {
+            val value = ProvideReturning(key, EnvironmentSupport(builtinValue = 99)) {
+                // Unlike CompositionLocalProvider, withCompositionLocal opens no restart scope of its own
+                withCompositionLocal(local providesComputed { EnvironmentSupport(builtinValue = version.value) }) {
+                    EnvironmentValues.shared.bridged(key)?.builtinValue
+                }
+            }
+            SideEffect { observed = value }
+        }
+        rule.runOnIdle { assertEquals(10, observed); version.value = 11 }
+        rule.runOnIdle { assertEquals(11, observed); version.value = 12 }
+        rule.runOnIdle { assertEquals(12, observed) }
+    }
+
+    /** A returning providesDefault that loses to an inherited binding must keep observing that binding. */
+    @Test fun nonOverridingDefaultKeepsInheritedSubscription() {
+        val key = "returning-provides-default"
+        val local = EnvironmentValues.shared.bridgedCompositionLocal(key)
+        val version = mutableStateOf(0)
+        var observed: Any? = null
+        val reader: (Any?) -> Unit = { observed = it }
+        rule.setContent {
+            CompositionLocalProvider(local provides EnvironmentSupport(builtinValue = version.value)) {
+                DefaultProvidingReader(key, reader)
+            }
+        }
+        rule.runOnIdle { assertEquals(0, observed); version.value = 1 }
+        rule.runOnIdle { assertEquals(1, observed); version.value = 2 }
+        rule.runOnIdle { assertEquals(2, observed) }
+    }
+
+    /** A computed override that starts out holding the provider's own object must still track its state. */
+    @Test fun computedOverrideAliasingProvidedValueKeepsItsStateDependency() {
+        val first = Any()
+        val second = Any()
+        val local = compositionLocalOf { Any() }
+        val source = mutableStateOf(first)
+        var observed: Any? = null
+        rule.setContent {
+            val result = WithReturningEnvironmentValues(arrayOf(local provides first)) {
+                withCompositionLocal(local providesComputed { source.value }) {
+                    ReadEnvironmentValue(local)
+                }
+            }
+            SideEffect { observed = result }
+        }
+        rule.runOnIdle { assertSame(first, observed); source.value = second }
+        rule.runOnIdle { assertSame(second, observed) }
+    }
+
+    /** A losing providesDefault whose default is the inherited object must still track the inherited binding. */
+    @Test fun nonOverridingDefaultAliasingInheritedValueKeepsSubscription() {
+        val first = Any()
+        val second = Any()
+        val local = compositionLocalOf { Any() }
+        val source = mutableStateOf(first)
+        var observed: Any? = null
+        val publish: (Any) -> Unit = { observed = it }
+        rule.setContent {
+            CompositionLocalProvider(local provides source.value) {
+                AliasingDefaultReader(local, first, publish)
+            }
+        }
+        rule.runOnIdle { assertSame(first, observed); source.value = second }
+        rule.runOnIdle { assertSame(second, observed) }
+    }
+
+    /** A losing nested default must not hide the outer returning provider's ownership of its own value. */
+    @Test fun nonOverridingNestedDefaultDoesNotSubscribeProviderToItself() {
+        val local = compositionLocalOf { Any() }
+        val tick = mutableStateOf(0)
+        val rejected = Any()
+        var supplied = Any()
+        var observed = -1
+        var passes = 0
+        rule.setContent {
+            val value = tick.value
+            // Bound a regression so waitForIdle completes and reports an assertion, not a hang.
+            if (++passes < 24) supplied = Any()
+            val result = WithReturningEnvironmentValues(arrayOf(local provides supplied)) {
+                WithReturningEnvironmentValues(arrayOf(local providesDefault rejected)) {
+                    ReadEnvironmentValue(local)
+                }
+            }
+            SideEffect { if (result === supplied) observed = value }
+        }
+        rule.runOnIdle { assertEquals(0, observed); tick.value = 1 }
+        rule.runOnIdle {
+            assertEquals(1, observed)
+            assertTrue("Returning provider ran $passes times", passes < 8)
+        }
+    }
+
     /** An explicitly non-restartable reader belongs to the supplying scope and must also settle. */
     @Test fun nonRestartableReaderDoesNotSubscribeProviderToItself() {
         val key = "returning-nonrestartable"
@@ -519,6 +619,25 @@ private fun <R> ProvideReturning(key: String, value: EnvironmentSupport?, conten
         ComposeResult.ok
     }, content)
 
+/** Supplies a default that an inherited binding of the same key overrides, then reads the key. */
+@Composable
+private fun DefaultProvidingReader(key: String, onValue: (Any?) -> Unit) {
+    val local = EnvironmentValues.shared.bridgedCompositionLocal(key)
+    val value = WithReturningEnvironmentValues(arrayOf(local providesDefault EnvironmentSupport(builtinValue = -1))) {
+        EnvironmentValues.shared.bridged(key)?.builtinValue
+    }
+    SideEffect { onValue(value) }
+}
+
+/** Supplies a default that is the very object the inherited binding holds, then reads the key. */
+@Composable
+private fun AliasingDefaultReader(local: androidx.compose.runtime.ProvidableCompositionLocal<Any>, default: Any, publish: (Any) -> Unit) {
+    val result = WithReturningEnvironmentValues(arrayOf(local providesDefault default)) {
+        ReadEnvironmentValue(local)
+    }
+    SideEffect { publish(result) }
+}
+
 /** Stable arguments let the test distinguish environment invalidation from parameter changes. */
 @Composable
 private fun EnvironmentReader(key: String, onValue: (Any?) -> Unit) {
@@ -584,7 +703,7 @@ private fun EmptyReturningReader(key: String, onValue: (Any?) -> Unit) {
 @Composable
 private fun UnrelatedLocalReader(local: androidx.compose.runtime.CompositionLocal<Int>, onValue: (Int) -> Unit) {
     val value = ProvideReturning("returning-unrelated-key", EnvironmentSupport(builtinValue = 99)) {
-        ReadBridgedEnvironmentValue(local)
+        ReadEnvironmentValue(local)
     }
     SideEffect { onValue(value) }
 }
