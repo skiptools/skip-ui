@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -25,6 +26,8 @@ import androidx.core.view.WindowInsetsCompat
 /// content on each of those frames.
 final class KeyboardRecompositionTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
+    /// The view of a sheet's window, which gets its own insets.
+    let sheetWindow = SheetWindowHolder()
 
     func testKeyboardFramesDoNotReevaluateListRows() throws {
         let counter = RecompositionCounter()
@@ -41,8 +44,9 @@ final class KeyboardRecompositionTests: SkipUITestCase {
 
     func testKeyboardFramesDoNotReevaluateSheetContent() throws {
         let counter = RecompositionCounter()
-        install(KeyboardSheetFixture(counter: counter))
+        install(KeyboardSheetFixture(counter: counter, sheetWindow: sheetWindow))
         composeRule.onNodeWithText("Sheet content").assertIsDisplayed()
+        XCTAssertNotNil(sheetWindow.view, "The sheet's keyboard probe did not compose")
         assertKeyboardFramesKeep(counter, "the sheet's content")
     }
 
@@ -54,13 +58,17 @@ final class KeyboardRecompositionTests: SkipUITestCase {
         for bottom in [100, 200, 300, 200, 100, 0] {
             setKeyboardBottom(bottom)
             composeRule.onNodeWithText("Keyboard \(bottom)").assertExists()
+            if sheetWindow.view != nil {
+                composeRule.onNodeWithText("Sheet keyboard \(bottom)").assertExists()
+            }
         }
         XCTAssertEqual(counter.count, initial, "Keyboard frames re-evaluated \(what) (\(initial) → \(counter.count))")
     }
 
-    /// Report a keyboard of the given height to the window's views, as the system does on each frame of its animation.
+    /// Report a keyboard of the given height to the windows' views, as the system does on each frame of its animation.
     private func setKeyboardBottom(_ bottom: Int) {
-        // SKIP INSERT: composeRule.runOnIdle { ViewCompat.dispatchApplyWindowInsets(composeRule.activity.window.decorView, WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, bottom)).setVisible(WindowInsetsCompat.Type.ime(), bottom > 0).build()) }
+        // SKIP INSERT: val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, bottom)).setVisible(WindowInsetsCompat.Type.ime(), bottom > 0).build()
+        // SKIP INSERT: composeRule.runOnIdle { listOfNotNull(composeRule.activity.window.decorView, sheetWindow.view?.rootView).distinct().forEach { ViewCompat.dispatchApplyWindowInsets(it, insets) } }
         composeRule.waitForIdle()
     }
 
@@ -94,14 +102,29 @@ struct KeyboardListFixture: View {
     }
 }
 
+final class SheetWindowHolder {
+    var view: android.view.View?
+}
+
+/// Show the keyboard height that a sheet's window sees, and record the window's view, so that the test can report
+/// insets to it.
+@Composable func SheetKeyboardProbe(sheetWindow: SheetWindowHolder) {
+    sheetWindow.view = LocalView.current
+    androidx.compose.material3.Text("Sheet keyboard \(WindowInsets.ime.getBottom(LocalDensity.current))")
+}
+
 struct KeyboardSheetFixture: View {
     let counter: RecompositionCounter
+    let sheetWindow: SheetWindowHolder
     @State var isPresented = true
 
     var body: some View {
         Text("Presenter")
             .sheet(isPresented: $isPresented) {
-                SheetContent(counter: counter)
+                VStack {
+                    SheetContent(counter: counter)
+                    ComposeView { _ in SheetKeyboardProbe(sheetWindow: sheetWindow) }
+                }
             }
     }
 }
