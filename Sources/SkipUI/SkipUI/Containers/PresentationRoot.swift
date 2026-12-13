@@ -29,9 +29,16 @@ import androidx.compose.ui.platform.LocalLayoutDirection
     launchUIApplicationActivity()
 
     let preferredColorScheme = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PreferredColorScheme>(key: PreferredColorSchemePreferenceKey.self) }
-    let preferredColorSchemeCollector = PreferenceCollector<PreferredColorScheme>(key: PreferredColorSchemePreferenceKey.self, state: preferredColorScheme)
+    let preferredColorSchemeCollector = remember(preferredColorScheme) { PreferenceCollector<PreferredColorScheme>(key: PreferredColorSchemePreferenceKey.self, state: preferredColorScheme) }
     PreferenceValues.shared.collectPreferences([preferredColorSchemeCollector]) {
-        let materialColorScheme = preferredColorScheme.value.reduced.colorScheme?.asMaterialTheme() ?? defaultColorScheme?.asMaterialTheme() ?? MaterialTheme.colorScheme
+        let colorScheme = preferredColorScheme.value.reduced.colorScheme ?? defaultColorScheme
+        let inheritedMaterialColorScheme = MaterialTheme.colorScheme
+        let computedMaterialColorScheme = colorScheme?.asMaterialTheme() ?? inheritedMaterialColorScheme
+        // `asMaterialTheme` makes a new instance on every call, and MaterialTheme provides it in a static composition
+        // local, so a new instance recomposes everything beneath it, even if it has the same colors. Keep the same
+        // instance until its inputs change, e.g. when the content first contributes a preferred scheme that matches
+        // the default
+        let materialColorScheme = remember(colorScheme, inheritedMaterialColorScheme, EnvironmentValues.shared._material3ColorScheme) { computedMaterialColorScheme }
         MaterialTheme(colorScheme: materialColorScheme) {
             let presentationBounds = remember { mutableStateOf(Rect.Zero) }
             let density = LocalDensity.current
