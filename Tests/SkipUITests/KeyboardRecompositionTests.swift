@@ -44,10 +44,13 @@ final class KeyboardRecompositionTests: SkipUITestCase {
 
     func testKeyboardFramesDoNotReevaluateSheetContent() throws {
         let counter = RecompositionCounter()
-        install(KeyboardSheetFixture(counter: counter, sheetWindow: sheetWindow))
+        let builderCounter = RecompositionCounter()
+        install(KeyboardSheetFixture(counter: counter, builderCounter: builderCounter, sheetWindow: sheetWindow))
         composeRule.onNodeWithText("Sheet content").assertIsDisplayed()
         XCTAssertNotNil(sheetWindow.view, "The sheet's keyboard probe did not compose")
+        let initialBuilder = builderCounter.count
         assertKeyboardFramesKeep(counter, "the sheet's content")
+        XCTAssertEqual(builderCounter.count, initialBuilder, "Keyboard frames re-ran the sheet's content builder (\(initialBuilder) → \(builderCounter.count))")
     }
 
     private func assertKeyboardFramesKeep(_ counter: RecompositionCounter, _ what: String) {
@@ -115,17 +118,24 @@ final class SheetWindowHolder {
 
 struct KeyboardSheetFixture: View {
     let counter: RecompositionCounter
+    let builderCounter: RecompositionCounter
     let sheetWindow: SheetWindowHolder
     @State var isPresented = true
 
     var body: some View {
         Text("Presenter")
             .sheet(isPresented: $isPresented) {
-                VStack {
-                    SheetContent(counter: counter)
-                    ComposeView { _ in SheetKeyboardProbe(sheetWindow: sheetWindow) }
-                }
+                sheetContent()
             }
+    }
+
+    /// The sheet's content, counting each time its builder runs.
+    private func sheetContent() -> some View {
+        builderCounter.count += 1
+        return VStack {
+            SheetContent(counter: counter)
+            ComposeView { _ in SheetKeyboardProbe(sheetWindow: sheetWindow) }
+        }
     }
 }
 #endif
