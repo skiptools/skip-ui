@@ -245,9 +245,7 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                             return ComposeResult.ok
                         } in: {
                             PreferenceValues.shared.collectPreferences([interactiveDismissDisabledCollector, detentPreferencesCollector, dragIndicatorPreferencesCollector]) {
-                                for renderable in contentRenderables {
-                                    renderable.Render(context: context)
-                                }
+                                RenderSheetContent(content, context: context)
                             }
                         }
                         // PresentationRoot only renders its content once the presentation has been laid out, so
@@ -283,6 +281,16 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                 onDismissState.value?()
             }
         }
+    }
+}
+
+/// Evaluate and render a sheet's content in its own function, so that it skips when the sheet recomposes for its own
+/// state, such as its first-pass reveal, detent, or the keyboard. Evaluating creates new views, which would recompose
+/// all of the content.
+@Composable private func RenderSheetContent(_ content: () -> any View, context: ComposeContext) {
+    let renderables = ComposeBuilder.from(content).Evaluate(context: context, options: EvaluateOptions(isKeepNonModified: true).value)
+    for renderable in renderables {
+        renderable.Render(context: context)
     }
 }
 
