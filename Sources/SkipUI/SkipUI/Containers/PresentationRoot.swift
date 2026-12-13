@@ -36,8 +36,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
         // local, so a new instance recomposes everything beneath it, even if it has the same colors. Keep the previous
         // instance while the colors are the same, e.g. when the content first contributes a preferred scheme that
         // matches the default
-        let materialColorSchemeCache = remember { MaterialColorSchemeCache() }
-        let materialColorScheme = materialColorSchemeCache.colorScheme(matching: computedMaterialColorScheme)
+        let materialColorScheme = remember(materialColors(of: computedMaterialColorScheme)) { computedMaterialColorScheme }
         MaterialTheme(colorScheme: materialColorScheme) {
             let presentationBounds = remember { mutableStateOf(Rect.Zero) }
             let density = LocalDensity.current
@@ -103,36 +102,23 @@ import androidx.compose.ui.platform.LocalLayoutDirection
     }
 }
 
-/// Holds the last material color scheme, to provide in place of a new one with the same colors.
-final class MaterialColorSchemeCache {
-    private var cachedColorScheme: androidx.compose.material3.ColorScheme?
-
-    /// The cached color scheme if it has the same colors as the given one, else the given one, which we cache.
-    func colorScheme(matching colorScheme: androidx.compose.material3.ColorScheme) -> androidx.compose.material3.ColorScheme {
-        if let cachedColorScheme, cachedColorScheme === colorScheme || colors(of: cachedColorScheme) == colors(of: colorScheme) {
-            return cachedColorScheme
-        }
-        cachedColorScheme = colorScheme
-        return colorScheme
-    }
-
-    private func colors(of colorScheme: androidx.compose.material3.ColorScheme) -> kotlin.collections.List<androidx.compose.ui.graphics.Color> {
-        return listOf(colorScheme.primary, colorScheme.onPrimary, colorScheme.primaryContainer,
-            colorScheme.onPrimaryContainer, colorScheme.inversePrimary, colorScheme.secondary, colorScheme.onSecondary,
-            colorScheme.secondaryContainer, colorScheme.onSecondaryContainer, colorScheme.tertiary,
-            colorScheme.onTertiary, colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer,
-            colorScheme.background, colorScheme.onBackground, colorScheme.surface, colorScheme.onSurface,
-            colorScheme.surfaceVariant, colorScheme.onSurfaceVariant, colorScheme.surfaceTint,
-            colorScheme.inverseSurface, colorScheme.inverseOnSurface, colorScheme.error, colorScheme.onError,
-            colorScheme.errorContainer, colorScheme.onErrorContainer, colorScheme.outline, colorScheme.outlineVariant,
-            colorScheme.scrim, colorScheme.surfaceBright, colorScheme.surfaceDim, colorScheme.surfaceContainer,
-            colorScheme.surfaceContainerHigh, colorScheme.surfaceContainerHighest, colorScheme.surfaceContainerLow,
-            colorScheme.surfaceContainerLowest, colorScheme.primaryFixed, colorScheme.primaryFixedDim,
-            colorScheme.onPrimaryFixed, colorScheme.onPrimaryFixedVariant, colorScheme.secondaryFixed,
-            colorScheme.secondaryFixedDim, colorScheme.onSecondaryFixed, colorScheme.onSecondaryFixedVariant,
-            colorScheme.tertiaryFixed, colorScheme.tertiaryFixedDim, colorScheme.onTertiaryFixed,
-            colorScheme.onTertiaryFixedVariant)
-    }
+/// All of a material color scheme's colors, to compare schemes by value, since `ColorScheme` doesn't implement `equals`.
+private func materialColors(of colorScheme: androidx.compose.material3.ColorScheme) -> kotlin.collections.List<androidx.compose.ui.graphics.Color> {
+    return listOf(colorScheme.primary, colorScheme.onPrimary, colorScheme.primaryContainer,
+        colorScheme.onPrimaryContainer, colorScheme.inversePrimary, colorScheme.secondary, colorScheme.onSecondary,
+        colorScheme.secondaryContainer, colorScheme.onSecondaryContainer, colorScheme.tertiary,
+        colorScheme.onTertiary, colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer,
+        colorScheme.background, colorScheme.onBackground, colorScheme.surface, colorScheme.onSurface,
+        colorScheme.surfaceVariant, colorScheme.onSurfaceVariant, colorScheme.surfaceTint,
+        colorScheme.inverseSurface, colorScheme.inverseOnSurface, colorScheme.error, colorScheme.onError,
+        colorScheme.errorContainer, colorScheme.onErrorContainer, colorScheme.outline, colorScheme.outlineVariant,
+        colorScheme.scrim, colorScheme.surfaceBright, colorScheme.surfaceDim, colorScheme.surfaceContainer,
+        colorScheme.surfaceContainerHigh, colorScheme.surfaceContainerHighest, colorScheme.surfaceContainerLow,
+        colorScheme.surfaceContainerLowest, colorScheme.primaryFixed, colorScheme.primaryFixedDim,
+        colorScheme.onPrimaryFixed, colorScheme.onPrimaryFixedVariant, colorScheme.secondaryFixed,
+        colorScheme.secondaryFixedDim, colorScheme.onSecondaryFixed, colorScheme.onSecondaryFixedVariant,
+        colorScheme.tertiaryFixed, colorScheme.tertiaryFixedDim, colorScheme.onTertiaryFixed,
+        colorScheme.onTertiaryFixedVariant)
 }
 
 @Composable func launchUIApplicationActivity() {
