@@ -301,6 +301,39 @@ final class SkipUITests: SkipUITestCase {
             #endif
         })
     }
+    func testListRowButtonStyleSettles() throws {
+        #if SKIP
+        let policy = androidx.test.espresso.IdlingPolicies.getMasterIdlingPolicy()
+        androidx.test.espresso.IdlingPolicies.setMasterPolicyTimeout(Long(10), java.util.concurrent.TimeUnit.SECONDS)
+        defer { androidx.test.espresso.IdlingPolicies.setMasterPolicyTimeout(policy.getIdleTimeout(), policy.getIdleTimeoutUnit()) }
+        #endif
+        try testUI(view: {
+            ListRowButtonStyleTestView().accessibilityIdentifier("test-view")
+        }, eval: { rule in
+            try check(rule, id: "label", hasText: "Counter: 0")
+            #if SKIP
+            rule.onNodeWithText("Plain row").performClick()
+            try check(rule, id: "label", hasText: "Counter: 1")
+            rule.onNodeWithText("Bordered row").performClick()
+            try check(rule, id: "label", hasText: "Counter: 11")
+            #endif
+        })
+    }
+    struct ListRowButtonStyleTestView: View {
+        @State var counter = 0
+        var body: some View {
+            VStack {
+                Text("Counter: \(counter)")
+                    .accessibilityIdentifier("label")
+                List {
+                    Button("Plain row") { counter += 1 }
+                        .buttonStyle(.plain)
+                    Button("Bordered row") { counter += 10 }
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+    }
     struct ListRowDisabledTestView: View {
         @State var counter = 0
         var body: some View {

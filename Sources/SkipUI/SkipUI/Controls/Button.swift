@@ -675,7 +675,7 @@ extension View {
 
 #if SKIP
 /// A button style set in the environment, along with the style that it overrides.
-final class StackedButtonStyle {
+final class StackedButtonStyle: Equatable {
     let style: Any
     let parent: StackedButtonStyle?
     let source: ButtonStyleModifier
@@ -684,6 +684,14 @@ final class StackedButtonStyle {
         self.style = style
         self.parent = parent
         self.source = source
+    }
+
+    static func ==(lhs: StackedButtonStyle, rhs: StackedButtonStyle) -> Bool {
+        return lhs.source === rhs.source && lhs.parent == rhs.parent
+    }
+
+    override func hashCode() -> Int {
+        return System.identityHashCode(source) * 31 + (parent?.hashCode() ?? 0)
     }
 
     /// Whether this is a built-in style, which renders natively rather than through `makeBody`.
