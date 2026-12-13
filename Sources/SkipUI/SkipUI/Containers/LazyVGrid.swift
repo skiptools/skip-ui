@@ -128,9 +128,9 @@ public struct LazyVGrid: View, Renderable {
                                     }
                                 }
                             },
-                            indexedItems: { range, identifier, _, _, _, _, factory in
+                            indexedItems: { range, keys, _, _, _, _, factory in
                                 let count = range.endExclusive - range.start
-                                let key: ((Int) -> String)? = identifier == nil ? nil : { composeBundleString(for: identifier!($0 + range.start)) }
+                                let key: ((Int) -> String)? = keys == nil ? nil : { keys!.key(at: $0) }
                                 items(count: count, key: key) { index in
                                     Box(contentAlignment: boxAlignment) {
                                         let scopedContext = context.content(scope: self)
@@ -138,8 +138,8 @@ public struct LazyVGrid: View, Renderable {
                                     }
                                 }
                             },
-                            objectItems: { objects, identifier, _, _, _, _, factory in
-                                let key: (Int) -> String = { composeBundleString(for: identifier(objects[$0])) }
+                            objectItems: { objects, keys, _, _, _, _, factory in
+                                let key: (Int) -> String = { keys.key(at: $0) }
                                 items(count: objects.count, key: key) { index in
                                     Box(contentAlignment: boxAlignment) {
                                         let scopedContext = context.content(scope: self)
@@ -147,8 +147,8 @@ public struct LazyVGrid: View, Renderable {
                                     }
                                 }
                             },
-                            objectBindingItems: { objectsBinding, identifier, _, _, _, _, _, factory in
-                                let key: (Int) -> String = { composeBundleString(for: identifier(objectsBinding.wrappedValue[$0])) }
+                            objectBindingItems: { objectsBinding, keys, _, _, _, _, _, factory in
+                                let key: (Int) -> String = { keys.key(at: $0) }
                                 items(count: objectsBinding.wrappedValue.count, key: key) { index in
                                     Box(contentAlignment: boxAlignment) {
                                         let scopedContext = context.content(scope: self)

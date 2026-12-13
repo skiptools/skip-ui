@@ -4,6 +4,7 @@ import Foundation
 #if SKIP
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.layout.onPlaced
 #endif
 
@@ -19,6 +20,8 @@ public final class ForEach : View, Renderable, LazyItemFactory {
     let editActions: EditActions
     var onDeleteAction: ((IndexSet) -> Void)?
     var onMoveAction: ((IndexSet, Int) -> Void)?
+    /// The identity of this block of lazy items, remembered where the `ForEach` was last evaluated as lazy content.
+    var lazyBlockIdentity: String?
 
     init(identifier: ((Any) -> AnyHashable?)? = nil, indexRange: (() -> Range<Int>)? = nil, indexedContent: ((Int) -> any View)? = nil, objects: (any RandomAccessCollection<Any>)? = nil, objectContent: ((Any) -> any View)? = nil, objectsBinding: Binding<any RandomAccessCollection<Any>>? = nil, objectsBindingContent: ((Binding<any RandomAccessCollection<Any>>, Int) -> any View)? = nil, editActions: EditActions = []) {
         self.identifier = identifier
@@ -84,28 +87,41 @@ public final class ForEach : View, Renderable, LazyItemFactory {
         }
         let identityNamespace = remember { ForEachIdentityNamespace() }
         let isLazy = EvaluateOptions(options).lazyItemLevel != nil
+        if isLazy {
+            // Remembered by position in the view tree, which is how SwiftUI identifies a ForEach, and saved so the
+            // block keeps its lazy item keys across activity recreation
+            lazyBlockIdentity = rememberSaveable { UUID().uuidString }
+        }
 
         // ForEach views might contain nested lazy item factories such as Sections or other ForEach instances. They also
         // might contain more than one view per iteration, which isn't supported by Compose lazy processing. We execute
         // our content closure for the first item in the ForEach and examine its content to see if it should be unrolled
         // If it should, we perform the full ForEach to append all items. If not, we append ourselves instead so that we
         // can take advantage of Compose's ability to specify ranges of items
+        //
+        // Each element is evaluated in a group keyed by its identity when lazy, so the identities that nested Sections
+        // and ForEach blocks remember follow the element when elements are inserted, removed or reordered; elsewhere the
+        // key is the element's position, which keeps evaluation positional. The `key` call must stay directly in the loop
+        // body: inside a helper function or a conditional, each key group would sit in its own positional parent group
+        // and could never move.
         var isFirst = true
         var collected: kotlin.collections.MutableList<Renderable> = mutableListOf()
         if let indexRange {
             for index in indexRange() {
-                var renderables = indexedContent!(index).Evaluate(context: context, options: options)
-                if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
-                    collected.add(self)
-                    break
-                } else {
-                    isFirst = false
-                }
                 let defaultTag: Any?
                 if let identifier {
                     defaultTag = identifier(index)
                 } else {
                     defaultTag = index
+                }
+                var renderables = androidx.compose.runtime.key(isLazy ? defaultTag : index) {
+                    indexedContent!(index).Evaluate(context: context, options: options)
+                }
+                if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
+                    collected.add(self)
+                    break
+                } else {
+                    isFirst = false
                 }
                 renderables = renderables.map {
                     taggedRenderable(for: $0, defaultTag: defaultTag, identityNamespace: identityNamespace)
@@ -113,8 +129,12 @@ public final class ForEach : View, Renderable, LazyItemFactory {
                 collected.addAll(renderables)
             }
         } else if let objects {
+            var position = 0
             for object in objects {
-                var renderables = objectContent!(object).Evaluate(context: context, options: options)
+                var renderables = androidx.compose.runtime.key(isLazy ? identifier?(object) : position) {
+                    objectContent!(object).Evaluate(context: context, options: options)
+                }
+                position += 1
                 if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
                     collected.add(self)
                     break
@@ -131,7 +151,9 @@ public final class ForEach : View, Renderable, LazyItemFactory {
         } else if let objectsBinding {
             let objects = objectsBinding.wrappedValue
             for i in 0..<objects.count {
-                var renderables = objectsBindingContent!(objectsBinding, i).Evaluate(context: context, options: options)
+                var renderables = androidx.compose.runtime.key(isLazy ? identifier?(objects[i]) : i) {
+                    objectsBindingContent!(objectsBinding, i).Evaluate(context: context, options: options)
+                }
                 if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
                     collected.add(self)
                     break
@@ -227,7 +249,7 @@ public final class ForEach : View, Renderable, LazyItemFactory {
                 }
                 return taggedRenderable(for: renderable, defaultTag: tag)
             }
-            collector.indexedItems(indexRange(), identifier, onDeleteAction, onMoveAction, level, factory)
+            collector.indexedItems(indexRange(), identifier, lazyBlockIdentity, onDeleteAction, onMoveAction, level, factory)
         } else if let objects {
             let factory: @Composable (Any, ComposeContext) -> Renderable = { object, context in
                 let renderables = ModifiedContent.apply(modifiers: modifiers, to: objectContent!(object)).Evaluate(context: context, options: 0)
@@ -237,7 +259,7 @@ public final class ForEach : View, Renderable, LazyItemFactory {
                 }
                 return taggedRenderable(for: renderable, defaultTag: tag)
             }
-            collector.objectItems(objects, identifier!, onDeleteAction, onMoveAction, level, factory)
+            collector.objectItems(objects, identifier!, lazyBlockIdentity, onDeleteAction, onMoveAction, level, factory)
         } else if let objectsBinding {
             let factory: @Composable (Binding<any RandomAccessCollection<Any>>, Int, ComposeContext) -> Renderable = { objects, index, context in
                 let renderables = ModifiedContent.apply(modifiers: modifiers, to: objectsBindingContent!(objects, index)).Evaluate(context: context, options: 0)
@@ -247,7 +269,7 @@ public final class ForEach : View, Renderable, LazyItemFactory {
                 }
                 return taggedRenderable(for: renderable, defaultTag: tag)
             }
-            collector.objectBindingItems(objectsBinding, identifier!, editActions, onDeleteAction, onMoveAction, level, factory)
+            collector.objectBindingItems(objectsBinding, identifier!, lazyBlockIdentity, editActions, onDeleteAction, onMoveAction, level, factory)
         }
     }
 
