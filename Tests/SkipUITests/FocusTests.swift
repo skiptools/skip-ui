@@ -50,7 +50,50 @@ final class FocusTests: SkipUITestCase {
         composeRule.onNodeWithTag("first").assertIsFocused()
         #endif
     }
+
+    /// A field revealed with its FocusState already set takes focus and keeps the binding.
+    func testFieldRevealedFocusedTakesFocus() throws {
+        #if !SKIP
+        throw XCTSkip("Android-only")
+        #else
+        composeRule.setContent {
+            FocusOnRevealTestView().Compose()
+        }
+        composeRule.onNodeWithTag("reveal").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("field").assertIsFocused()
+        #endif
+    }
 }
+
+#if SKIP
+struct FocusOnRevealTestView: View {
+    @State var text = ""
+    @State var isRevealed = false
+    @FocusState var isFocused: Bool
+
+    var body: some View {
+        VStack {
+            Button("Reveal") {
+                isRevealed = true
+                isFocused = true
+            }
+            .accessibilityIdentifier("reveal")
+            if isRevealed {
+                TextField("Name", text: $text)
+                    .focused($isFocused)
+                    .accessibilityIdentifier("field")
+            }
+        }
+        // Mirrors a field that folds away once focus leaves it untouched.
+        .onChange(of: isFocused) {
+            if !isFocused {
+                isRevealed = false
+            }
+        }
+    }
+}
+#endif
 
 struct FocusOnAppearTestView: View {
     @State var text = ""
