@@ -263,7 +263,8 @@ public struct TabView : View, Renderable {
         navigateToCurrentRoute(tabBackStacks: tabBackStacks, selectedTabIndex: selectedTabIndex, tabRenderables: tabRenderables)
 
         let tabBarPreferences = rememberSaveableState(stateSaver: context.stateSaver) { Preference<ToolbarBarPreferences>(key: TabBarPreferenceKey.self) }
-        let tabBarPreferencesCollector = PreferenceCollector<ToolbarBarPreferences>(key: TabBarPreferenceKey.self, state: tabBarPreferences)
+        // Keep the same collector so that tab content collecting into it is not invalidated
+        let tabBarPreferencesCollector = remember(tabBarPreferences) { PreferenceCollector<ToolbarBarPreferences>(key: TabBarPreferenceKey.self, state: tabBarPreferences) }
 
         let safeArea = EnvironmentValues.shared._safeArea
         /// Latest TabView-scope safe area; use inside long-lived nav entry closures so inset updates (e.g. status bar hide) propagate without relying on lexical capture of `safeArea`.
@@ -281,10 +282,6 @@ public struct TabView : View, Renderable {
         }
         let bottomBarHeightPx = remember { mutableStateOf(with(density) { defaultBottomBarHeight.toPx() }) }
         let tabNavLeadingEndPx = remember { mutableStateOf(Float(0.0)) }
-
-        // Reduce the tab bar preferences outside the bar composable. Otherwise the reduced value may change
-        // when the bottom bar recomposes
-        let reducedTabBarPreferences = tabBarPreferences.value.reduced
 
         // When we layout, extend into the safe area if it is due to system bars, not into any app chrome. We extend
         // into the top bar too so that tab content can also extend into the top area without getting cut off during
@@ -307,6 +304,9 @@ public struct TabView : View, Renderable {
                     let navigationSuiteScaffoldState = rememberNavigationSuiteScaffoldState()
                     NavigationSuiteScaffoldLayout(
                         navigationSuite: {
+                            // Read the tab bar preferences only here. Reading them in the scope that builds the tab
+                            // entries would rebuild them whenever the bar changes, e.g. when it hides or shows
+                            let reducedTabBarPreferences = tabBarPreferences.value.reduced
                             guard tabs.any({ $0 != nil }) && reducedTabBarPreferences.visibility != Visibility.hidden else {
                                 SideEffect {
                                     bottomBarTopPx.value = Float(0.0)
@@ -579,11 +579,18 @@ public struct TabView : View, Renderable {
                 }
                 return ComposeResult.ok
             } in: {
-                let renderables = EvaluateContent(context: context)
-                if renderables.size > arguments.tabIndex {
-                    renderables[arguments.tabIndex].Render(context: context)
-                }
+                RenderEntryContent(tabIndex: arguments.tabIndex, context: context)
             }
+        }
+    }
+
+    @Composable private func RenderEntryContent(tabIndex: Int, context: ComposeContext) {
+        // Evaluating the content creates new views, which recompose everything beneath them. Keep it in its own
+        // function, which skips when RenderEntry recomposes because the tab bar's size or the safe area changed.
+        // The safe area is a dynamic composition local, so content that reads it still recomposes
+        let renderables = EvaluateContent(context: context)
+        if renderables.size > tabIndex {
+            renderables[tabIndex].Render(context: context)
         }
     }
 
