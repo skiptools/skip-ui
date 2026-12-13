@@ -122,7 +122,8 @@ final class ContainerRecompositionTests: SkipUITestCase {
         let initial = counter.count
 
         let titleBounds = largeTitleBounds()
-        swipeUp("Row 0")
+        // Collapsing the title can take the whole swipe, so check the title rather than the content
+        swipeUp("Row 0", verifyScrolled: false)
         XCTAssertNotEqual(largeTitleBounds(), titleBounds, "The large title did not collapse")
         XCTAssertEqual(counter.count, initial, "Scrolling under a large title re-evaluated the stack's content (\(initial) → \(counter.count))")
     }
@@ -136,7 +137,7 @@ final class ContainerRecompositionTests: SkipUITestCase {
         let initialHeader = headerCounter.count
 
         let titleBounds = largeTitleBounds()
-        swipeUp("Header")
+        swipeUp("Header", verifyScrolled: false)
         XCTAssertNotEqual(largeTitleBounds(), titleBounds, "The large title did not collapse")
         XCTAssertEqual(counter.count, initial, "Scrolling a list under a large title re-evaluated the stack's content (\(initial) → \(counter.count))")
         XCTAssertEqual(headerCounter.count, initialHeader, "Scrolling a list under a large title re-evaluated its rows (\(initialHeader) → \(headerCounter.count))")
@@ -301,13 +302,15 @@ final class ContainerRecompositionTests: SkipUITestCase {
         composeRule.waitForIdle()
     }
 
-    /// Swipe up a little, so that the first item of a lazy container stays on screen, and check that it scrolled.
-    private func swipeUp(_ text: String) {
+    /// Swipe up 100dp, so that the first item of a lazy container stays on screen, and optionally check that it scrolled.
+    private func swipeUp(_ text: String, verifyScrolled: Bool = true) {
         let top = composeRule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
-        // SKIP INSERT: composeRule.onNodeWithText(text).performTouchInput { swipeUp(startY = centerY, endY = centerY - 100f) }
+        // SKIP INSERT: composeRule.onNodeWithText(text).performTouchInput { swipeUp(startY = centerY, endY = centerY - 100.dp.toPx()) }
         composeRule.waitForIdle()
-        let scrolledTop = composeRule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
-        XCTAssertLessThan(scrolledTop, top, "The swipe did not scroll")
+        if verifyScrolled {
+            let scrolledTop = composeRule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
+            XCTAssertLessThan(scrolledTop, top, "The swipe did not scroll")
+        }
     }
 }
 

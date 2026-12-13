@@ -30,12 +30,14 @@ final class KeyboardRecompositionTests: SkipUITestCase {
     let sheetWindow = SheetWindowHolder()
 
     func testKeyboardFramesDoNotReevaluateListRows() throws {
+        try skipUnlessRobolectric()
         let counter = RecompositionCounter()
         install(KeyboardListFixture(counter: counter))
         assertKeyboardFramesKeep(counter, "list rows")
     }
 
     func testKeyboardFramesDoNotReevaluateStackContent() throws {
+        try skipUnlessRobolectric()
         let counter = RecompositionCounter()
         install(StackFixture(counter: counter) { EmptyView() })
         composeRule.onNodeWithText("Counted content").assertIsDisplayed()
@@ -43,6 +45,7 @@ final class KeyboardRecompositionTests: SkipUITestCase {
     }
 
     func testKeyboardFramesDoNotReevaluateSheetContent() throws {
+        try skipUnlessRobolectric()
         let counter = RecompositionCounter()
         let builderCounter = RecompositionCounter()
         install(KeyboardSheetFixture(counter: counter, builderCounter: builderCounter, sheetWindow: sheetWindow))
@@ -51,6 +54,12 @@ final class KeyboardRecompositionTests: SkipUITestCase {
         let initialBuilder = builderCounter.count
         assertKeyboardFramesKeep(counter, "the sheet's content")
         XCTAssertEqual(builderCounter.count, initialBuilder, "Keyboard frames re-ran the sheet's content builder (\(initialBuilder) → \(builderCounter.count))")
+    }
+
+    /// The test reports keyboard insets itself, which only reach Compose under Robolectric. On a device, the platform's
+    /// window insets can't carry them below API 30, and the real input method's insets replace them.
+    private func skipUnlessRobolectric() throws {
+        if !isRobolectric { throw XCTSkip("Reported keyboard insets only reach Compose under Robolectric") }
     }
 
     private func assertKeyboardFramesKeep(_ counter: RecompositionCounter, _ what: String) {
