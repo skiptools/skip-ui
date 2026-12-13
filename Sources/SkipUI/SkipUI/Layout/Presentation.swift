@@ -46,6 +46,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -109,10 +110,12 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         }
     }
     if isPresentedValue {
+        // Sample the keyboard before the sheet's window takes focus, without observing it, so that its animation frames
+        // don't re-evaluate the sheet's content
+        let keyboardVisible = Snapshot.withoutReadObservation { ime.getBottom(imeDensity) > 0 }
         LaunchedEffect(true) {
-            // Preserve the presenting field's focus and restore its keyboard after dismissal. Read the keyboard's
-            // height here rather than in composition, so that its animation frames don't re-evaluate the sheet's content
-            restoreKeyboard.value = ime.getBottom(imeDensity) > 0
+            // Preserve the presenting field's focus and restore its keyboard after dismissal.
+            restoreKeyboard.value = keyboardVisible
             presentingKeyboardController?.hide()
         }
     }
