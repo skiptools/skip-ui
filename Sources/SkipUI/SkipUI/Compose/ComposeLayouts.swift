@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /// Compose a view with the given frame.
 @Composable func FrameLayout(content: Renderable, context: ComposeContext, width: CGFloat?, height: CGFloat?, alignment: Alignment) {
@@ -234,8 +235,16 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     // Content may no longer scroll beneath any part of the safe area that we expanded into
     let contentScrollableBounds = Rect(top: min(scrollable.top, safeTop), left: min(scrollable.left, safeLeft), bottom: max(scrollable.bottom, safeBottom), right: max(scrollable.right, safeRight))
     let contentSafeArea = SafeArea(presentation: safeArea.presentationBoundsPx, safe: contentSafeBounds, absoluteSystemBars: safeArea.absoluteSystemBarEdges, scrollable: contentScrollableBounds)
+    // While a floating top bar slides away, the content beneath it moves up to take back its space. Reaching beneath
+    // the bar, we undo that move as we lay out, so that we stay in place and what we expand into never moves
+    let floatingTopBar = expansionTop > 0 ? EnvironmentValues.shared._floatingTopBar : nil
+    let expandedTopPx = safeArea.safeBoundsPx.top - Float(expansionTop)
     EnvironmentValues.shared.setValues {
         $0.set_safeArea(contentSafeArea)
+        if expansionTop > 0 {
+            // Our content no longer moves with the bar
+            $0.set_floatingTopBar(nil)
+        }
         return ComposeResult.ok
     } in: {
         Layout(modifier: modifier.onGloballyPositioned { coordinates in
@@ -273,6 +282,11 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
             // maxHeight == Constraints.Infinity, and adding the expansion overflows Int to a
             // negative value, crashing Constraints.copy. Preserve Infinity and never go below
             // the min constraints
+            var floatingTopBarSlide = 0
+            if let floatingTopBar, expandedTopPx < floatingTopBar.safeTopPx.value - Float(0.5) {
+                floatingTopBarSlide = min(expansionTop, floatingTopBar.slidePx.roundToInt())
+            }
+            let expansionTop = expansionTop - floatingTopBarSlide
             let updatedConstraints = constraints.copy(maxWidth: constraint(constraints.maxWidth, adding: expansionLeft + expansionRight, atLeast: constraints.minWidth), maxHeight: constraint(constraints.maxHeight, adding: expansionTop + expansionBottom, atLeast: constraints.minHeight))
             let targetPlaceables = measurables.map { $0.measure(updatedConstraints) }
             // Report our unexpanded size and draw the target beyond our bounds. Reporting the expanded size relies on the

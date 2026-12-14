@@ -83,6 +83,14 @@ struct SafeArea: Equatable, CustomStringConvertible {
         return SafeArea(presentation: presentationBoundsPx, safe: Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight), absoluteSystemBars: systemBarEdges, scrollable: Rect(top: scrollTop, left: scrollLeft, bottom: scrollBottom, right: scrollRight))
     }
 
+    /// Lets scrolling content scroll beneath a floating bar at the top, as far as `top`.
+    ///
+    /// Scroll views then extend beneath the bar and pad their content by its space, so that hiding the bar never resizes them.
+    func scrollingBeneathTop(to top: Float) -> SafeArea {
+        let (scrollLeft, scrollTop, scrollRight, scrollBottom) = scrollableBoundsPx
+        return SafeArea(presentation: presentationBoundsPx, safe: safeBoundsPx, absoluteSystemBars: absoluteSystemBarEdges, scrollable: Rect(top: min(scrollTop, top), left: scrollLeft, bottom: scrollBottom, right: scrollRight))
+    }
+
     /// The safe area of content that `safeAreaInset` or `safeAreaPadding` insets by the given amounts within the given bounds.
     ///
     /// Scrolling content may scroll beneath the inset, and beyond it wherever it could already scroll or the inset covers system bars.
