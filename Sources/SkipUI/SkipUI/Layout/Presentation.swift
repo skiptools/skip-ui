@@ -38,7 +38,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
@@ -61,14 +60,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
@@ -156,13 +152,16 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         let onDismissRequest = {
             isPresented.set(false)
         }
-        let properties = ModalBottomSheetProperties(shouldDismissOnBackPress: !backDismissDisabled)
+        let usesLightSystemBars = MaterialTheme.colorScheme.background.luminance() >= 0.5
+        let properties = ModalBottomSheetProperties(
+            isAppearanceLightStatusBars: usesLightSystemBars,
+            isAppearanceLightNavigationBars: usesLightSystemBars,
+            shouldDismissOnBackPress: !backDismissDisabled
+        )
         // A dialog has its own window registry. Keep its content under the presenting view's state holder.
         let contentState = rememberSaveableStateHolder()
         ModalBottomSheet(onDismissRequest: onDismissRequest, modifier: Modifier.alpha(sheetAlpha), sheetState: sheetState, sheetMaxWidth: sheetMaxWidth, sheetGesturesEnabled: !interactiveDismissDisabled, containerColor: presentationColor != nil ? androidx.compose.ui.graphics.Color.Transparent : androidx.compose.ui.graphics.Color.Unspecified, shape: shape, dragHandle: nil, contentWindowInsets: { WindowInsets(0.dp, 0.dp, 0.dp, 0.dp) }, properties: properties) {
             contentState.SaveableStateProvider(true) {
-
-                SyncSystemBarsWithTheme()
 
                 let verticalSizeClass = EnvironmentValues.shared.verticalSizeClass
                 let isEdgeToEdge = EnvironmentValues.shared._isEdgeToEdge == true
@@ -284,20 +283,6 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                 onDismissState.value?()
             }
         }
-    }
-}
-
-@Composable private func SyncSystemBarsWithTheme() {
-    let view = LocalView.current
-    let dark = MaterialTheme.colorScheme.background.luminance() < 0.5
-    DisposableEffect(dark) {
-        if let window = (view.parent as? DialogWindowProvider)?.window {
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
-            }
-        }
-        onDispose { }
     }
 }
 
