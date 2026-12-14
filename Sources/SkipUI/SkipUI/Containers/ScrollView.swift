@@ -54,6 +54,9 @@ public struct ScrollView : View, Renderable {
     #if SKIP
     // SKIP INSERT: @OptIn(ExperimentalMaterialApi::class)
     @Composable override func Render(context: ComposeContext) {
+        let contentViews = content.Evaluate(context: context, options: 0)
+        let containsLazyHStack = contentViews.any { $0.strip() is LazyHStack }
+
         // Some components in Compose have their own scrolling built in
         let builtinScrollAxisSet = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self) }
         let builtinScrollAxisSetCollector = PreferenceCollector<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self, state: builtinScrollAxisSet)
@@ -62,7 +65,9 @@ public struct ScrollView : View, Renderable {
         let coroutineScope = rememberCoroutineScope()
         let isScrollDisabled = EnvironmentValues.shared._scrollDisabled
         let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.vertical)
-        let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.horizontal)
+        let wantsHorizontalScroll = axes.contains(.horizontal)
+            && !containsLazyHStack
+            && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.horizontal)
         let scrollsContent = wantsVerticalScroll || wantsHorizontalScroll
         let density = LocalDensity.current.density
         let driver = remember(scrollState, wantsVerticalScroll) { ScrollViewDriver(state: scrollState, isVertical: wantsVerticalScroll, density: density) }
@@ -187,7 +192,9 @@ public struct ScrollView : View, Renderable {
                             return ComposeResult.ok
                         } in: {
                             PreferenceValues.shared.collectPreferences([builtinScrollAxisSetCollector]) {
-                                content.Compose(context: contentContext)
+                                for view in contentViews {
+                                    view.Render(context: contentContext)
+                                }
                             }
                         }
                     }
