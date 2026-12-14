@@ -765,9 +765,10 @@ public struct NavigationStack : View, Renderable {
                     topBarBottomDp = 0.dp
                 }
 
-                // Content insets itself by the bar's space, and gives it back while a floating bar slides away. Scrolling
-                // content runs beneath the bar instead, padding its own content by the bar's space so that hiding and
-                // showing the bar never moves it. Whole pixels, so that the padding and the safe area agree exactly
+                // Content insets itself by the bar's space, and gives it back while a floating bar slides away. When
+                // content may hide the bar, scrolling content runs beneath it instead, padding its own content by the
+                // bar's space so that hiding and showing the bar never moves it. Whole pixels, so that the padding and
+                // the safe area agree exactly
                 let hiddenTopPaddingPx = arguments.ignoresSafeAreaEdges.contains(.top) ? Float(with(density) { safeTopDp.roundToPx() }) : Float(0.0)
                 let topPaddingPx = max(Float(with(density) { topBarBottomDp.roundToPx() }), hiddenTopPaddingPx)
                 let topPadding = with(density) { topPaddingPx.toDp() }
@@ -778,7 +779,9 @@ public struct NavigationStack : View, Renderable {
                     contentSafeArea = safeArea
                         .insetting(.top, to: max(presentationTopPx + topPaddingPx, safeArea.safeBoundsPx.top))
                         .insetting(.bottom, to: bottomBarTopPx.value)
-                    if showsTopBar {
+                    // Only content that sets the bar's visibility can hide it, so only its scroll views run beneath a
+                    // visible bar, ready for a hide. Elsewhere scroll views keep their bounds and geometry under the bar
+                    if showsTopBar && topBarPreferences?.visibility != nil {
                         contentSafeArea = contentSafeArea?.scrollingBeneathTop(to: max(presentationTopPx + hiddenTopPaddingPx, safeArea.safeBoundsPx.top))
                     }
                 }
