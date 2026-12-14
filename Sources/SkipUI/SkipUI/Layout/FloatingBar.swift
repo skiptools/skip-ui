@@ -24,6 +24,9 @@ import kotlin.math.roundToInt
 /// non-scrolling content moves up in step with the bar, while layouts that reach beneath the bar, such as scroll views,
 /// stay where they are (see `IgnoresSafeAreaLayout`). Its values are snapshot state read only while laying out and
 /// drawing, so that the slide follows the bar's size without recomposing anything.
+///
+/// The content's safe area doesn't shrink while the bar is hidden: only the layout padding gives the space back. So
+/// a `GeometryReader` beneath a hidden bar still reports the bar's height in `safeAreaInsets.top`, where iOS reports less.
 final class FloatingBar {
     /// How far the bar shows, from 0 when hidden to 1 when shown.
     let fraction: State<Float>
@@ -47,6 +50,7 @@ final class FloatingBar {
 /// Remembers a floating bar that shows unless `isHidden`, animating between the two with `animation`.
 @Composable func rememberFloatingBar(isHidden: Bool, animation: Animation?, label: String) -> FloatingBar {
     let spec = animation?.asAnimationSpec()
+    // A slide runs one way and ends, so a non-finite spec, such as one that repeats forever, snaps instead
     let finiteSpec: FiniteAnimationSpec<Float> = spec is FiniteAnimationSpec ? spec as! FiniteAnimationSpec<Float> : snap()
     // The returned state stays the same as its target changes, so that layouts reading it keep observing it
     let fraction = animateFloatAsState(targetValue: isHidden ? Float(0.0) : Float(1.0), animationSpec: finiteSpec, label: label)

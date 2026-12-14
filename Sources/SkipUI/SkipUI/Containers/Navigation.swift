@@ -314,8 +314,10 @@ public struct NavigationStack : View, Renderable {
         }
         // In the Box layout, a bar hidden after it has shown floats: it stays composed and slides away over the content,
         // so that hiding and showing it never resizes scrolling content. A bar hidden from the start is never composed.
-        // Content's toolbar preferences reach us a frame after we first compose, so the bar only counts as shown once it
-        // has stayed visible for longer than that: a hidden preference arriving sooner cancels this effect
+        // Content's toolbar preferences usually reach us a frame after we first compose, so the bar only counts as shown
+        // once it has stayed visible for two frames: a hidden preference arriving sooner cancels this effect, and the bar
+        // leaves as it did before floating. This is a heuristic, not a guarantee: a hidden preference arriving later, say
+        // from state set after a delay or a load, shows the bar and then slides it away
         let topBarHasShown = remember { mutableStateOf(false) }
         LaunchedEffect(showTopBar) {
             if showTopBar && !topBarHasShown.value {
