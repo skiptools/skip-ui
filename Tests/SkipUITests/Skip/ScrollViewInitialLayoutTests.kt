@@ -54,14 +54,22 @@ class ScrollViewInitialLayoutTests {
     @Test fun paddedLazyVGridInitialLayout() =
         assertInitialLayout(Container.VGrid, padded = true)
 
+    @Test fun lazyHStackInsideCustomViewInitialLayout() =
+        assertInitialLayout(Container.HStack, padded = false, wrapped = true)
+
+    @Test fun paddedLazyHStackInsideCustomViewInitialLayout() =
+        assertInitialLayout(Container.HStack, padded = true, wrapped = true)
+
     private enum class Container(val horizontal: Boolean) {
         HStack(true), HGrid(true), VStack(false), VGrid(false)
     }
 
-    private fun assertInitialLayout(container: Container, padded: Boolean) {
+    private fun assertInitialLayout(container: Container, padded: Boolean, wrapped: Boolean = false) {
         val heights = mutableListOf<Int>()
         val measuredCells = mutableSetOf<Int>()
         val contentPresentDuringMeasure = mutableListOf<Boolean>()
+        var wrappedBodyEvaluations = 0
+        var wrappedBodyEvaluationsAtFirstMeasure: Int? = null
         val cells: () -> View = {
             ForEach(0 until 8) { index ->
                 ComposeView { context ->
@@ -97,7 +105,17 @@ class ScrollViewInitialLayoutTests {
         val axis = if (container.horizontal) Axis.Set.horizontal else Axis.Set.vertical
         val edges = if (container.horizontal) Edge.Set.horizontal else Edge.Set.vertical
         val scroller = ScrollView(axis, content = {
-            if (padded) lazy.padding(edges, 8.0) else lazy
+            val child = if (padded) lazy.padding(edges, 8.0) else lazy
+            if (wrapped) {
+                object : View {
+                    override fun body(): View {
+                        wrappedBodyEvaluations++
+                        return child
+                    }
+                }
+            } else {
+                child
+            }
         })
 
         rule.setContent {
@@ -108,6 +126,9 @@ class ScrollViewInitialLayoutTests {
                             scroller.Compose(context.content(
                                 modifier = Modifier
                                     .layout { measurable, constraints ->
+                                        if (wrappedBodyEvaluationsAtFirstMeasure == null) {
+                                            wrappedBodyEvaluationsAtFirstMeasure = wrappedBodyEvaluations
+                                        }
                                         val placeable = measurable.measure(constraints)
                                         contentPresentDuringMeasure.add(0 in measuredCells)
                                         layout(placeable.width, placeable.height) {
@@ -139,6 +160,13 @@ class ScrollViewInitialLayoutTests {
                 "Lazy content must be measured from the first pass",
                 contentPresentDuringMeasure.all { it }
             )
+            if (wrapped) {
+                assertEquals(
+                    "The wrapper body must be evaluated once before the first measurement",
+                    1,
+                    wrappedBodyEvaluationsAtFirstMeasure
+                )
+            }
             if (container.horizontal) {
                 assertEquals(
                     "The carousel must never be measured with an empty height",
