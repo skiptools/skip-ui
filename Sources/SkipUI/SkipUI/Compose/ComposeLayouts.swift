@@ -235,15 +235,20 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     // Content may no longer scroll beneath any part of the safe area that we expanded into
     let contentScrollableBounds = Rect(top: min(scrollable.top, safeTop), left: min(scrollable.left, safeLeft), bottom: max(scrollable.bottom, safeBottom), right: max(scrollable.right, safeRight))
     let contentSafeArea = SafeArea(presentation: safeArea.presentationBoundsPx, safe: contentSafeBounds, absoluteSystemBars: safeArea.absoluteSystemBarEdges, scrollable: contentScrollableBounds)
-    // While a floating top bar slides away, the content beneath it moves up to take back its space. Reaching beneath
-    // the bar, we undo that move as we lay out, so that we stay in place and what we expand into never moves
+    // While a floating bar slides away, the content beside it grows to take back its space. Reaching beneath the bar,
+    // we undo that growth as we lay out, so that we stay in place and what we expand into never moves
     let floatingTopBar = expansionTop > 0 ? EnvironmentValues.shared._floatingTopBar : nil
     let expandedTopPx = safeArea.safeBoundsPx.top - Float(expansionTop)
+    let floatingTabBar = expansionBottom > 0 ? EnvironmentValues.shared._floatingTabBar : nil
+    let expandedBottomPx = safeArea.safeBoundsPx.bottom + Float(expansionBottom)
     EnvironmentValues.shared.setValues {
         $0.set_safeArea(contentSafeArea)
+        // Our content no longer moves with the bars we reach beneath
         if expansionTop > 0 {
-            // Our content no longer moves with the bar
             $0.set_floatingTopBar(nil)
+        }
+        if expansionBottom > 0 {
+            $0.set_floatingTabBar(nil)
         }
         return ComposeResult.ok
     } in: {
@@ -287,6 +292,11 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
                 floatingTopBarSlide = min(expansionTop, floatingTopBar.slidePx.roundToInt())
             }
             let expansionTop = expansionTop - floatingTopBarSlide
+            var floatingTabBarSlide = 0
+            if let floatingTabBar, expandedBottomPx > floatingTabBar.safeEdgePx.value + Float(0.5) {
+                floatingTabBarSlide = min(expansionBottom, floatingTabBar.slidePx.roundToInt())
+            }
+            let expansionBottom = expansionBottom - floatingTabBarSlide
             let updatedConstraints = constraints.copy(maxWidth: constraint(constraints.maxWidth, adding: expansionLeft + expansionRight, atLeast: constraints.minWidth), maxHeight: constraint(constraints.maxHeight, adding: expansionTop + expansionBottom, atLeast: constraints.minHeight))
             let targetPlaceables = measurables.map { $0.measure(updatedConstraints) }
             // Report our unexpanded size and draw the target beyond our bounds. Reporting the expanded size relies on the

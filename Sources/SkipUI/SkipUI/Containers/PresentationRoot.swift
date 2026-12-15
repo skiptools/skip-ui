@@ -85,6 +85,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
                     $0.set_layoutScrollAxes(Axis.Set(rawValue: 0))
                     // Nor does the presenter's floating navigation bar slide this content
                     $0.set_floatingTopBar(nil)
+                    $0.set_floatingTabBar(nil)
                     $0.set_scrollAxes(Axis.Set(rawValue: 0))
                     return ComposeResult.ok
                 } in: {
