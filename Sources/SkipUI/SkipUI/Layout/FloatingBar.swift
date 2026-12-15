@@ -18,26 +18,31 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.offset
 import kotlin.math.roundToInt
 
-/// A bar that floats over its content and slides away when `toolbarVisibility` hides it after it has shown.
+/// A bar that floats over its content and slides away when `toolbarVisibility` hides it after it has shown: the
+/// navigation bar at the top of the screen, or the tab bar at the bottom.
 ///
 /// Hiding and showing the bar only slides it. The content beneath gives the bar's space back as it slides, so that
-/// non-scrolling content moves up in step with the bar, while layouts that reach beneath the bar, such as scroll views,
-/// stay where they are (see `IgnoresSafeAreaLayout`). Its values are snapshot state read only while laying out and
-/// drawing, so that the slide follows the bar's size without recomposing anything.
+/// non-scrolling content moves toward the bar's edge in step with it, while layouts that reach beneath the bar, such as
+/// scroll views, stay where they are (see `IgnoresSafeAreaLayout`). Its values are snapshot state read only while
+/// laying out and drawing, so that the slide follows the bar's size without recomposing anything.
 ///
 /// The content's safe area doesn't shrink while the bar is hidden: only the layout padding gives the space back. So
-/// a `GeometryReader` beneath a hidden bar still reports the bar's height in `safeAreaInsets.top`, where iOS reports less.
+/// a `GeometryReader` beneath a hidden bar still reports the bar's height in `safeAreaInsets`, where iOS reports less.
 final class FloatingBar {
+    /// The edge of the screen the bar sits against, and slides toward as it hides.
+    let edge: VerticalEdge
     /// How far the bar shows, from 0 when hidden to 1 when shown.
     let fraction: State<Float>
     /// The bar's height in pixels, including any system bar it covers: how far it slides to leave the screen.
     let heightPx: MutableState<Float> = mutableStateOf(Float(0.0))
     /// The space the bar takes from its content beyond what the content would have without it, in pixels.
     let spacePx: MutableState<Float> = mutableStateOf(Float(0.0))
-    /// The top of the safe area the bar gives its content, in root pixels. Only layouts against this edge follow the slide.
-    let safeTopPx: MutableState<Float> = mutableStateOf(Float(0.0))
+    /// The edge of the safe area the bar gives its content on its side, in root pixels. Only layouts that reach past
+    /// this edge follow the slide.
+    let safeEdgePx: MutableState<Float> = mutableStateOf(Float(0.0))
 
-    init(fraction: State<Float>) {
+    init(edge: VerticalEdge, fraction: State<Float>) {
+        self.edge = edge
         self.fraction = fraction
     }
 
@@ -47,21 +52,22 @@ final class FloatingBar {
     }
 }
 
-/// Remembers a floating bar that shows unless `isHidden`, animating between the two with `animation`.
-@Composable func rememberFloatingBar(isHidden: Bool, animation: Animation?, label: String) -> FloatingBar {
+/// Remembers a floating bar against `edge` that shows unless `isHidden`, animating between the two with `animation`.
+@Composable func rememberFloatingBar(edge: VerticalEdge, isHidden: Bool, animation: Animation?, label: String) -> FloatingBar {
     let spec = animation?.asAnimationSpec()
     // A slide runs one way and ends, so a non-finite spec, such as one that repeats forever, snaps instead
     let finiteSpec: FiniteAnimationSpec<Float> = spec is FiniteAnimationSpec ? spec as! FiniteAnimationSpec<Float> : snap()
     // The returned state stays the same as its target changes, so that layouts reading it keep observing it
     let fraction = animateFloatAsState(targetValue: isHidden ? Float(0.0) : Float(1.0), animationSpec: finiteSpec, label: label)
-    return remember { FloatingBar(fraction: fraction) }
+    return remember { FloatingBar(edge: edge, fraction: fraction) }
 }
 
 extension Modifier {
-    /// Slides a floating bar at the top of the screen up and away as it hides.
+    /// Slides a floating bar off its edge of the screen as it hides.
     func slidingAway(_ bar: FloatingBar) -> Modifier {
+        let direction = bar.edge == VerticalEdge.top ? Float(-1.0) : Float(1.0)
         return graphicsLayer {
-            translationY = -bar.heightPx.value * (Float(1.0) - bar.fraction.value)
+            translationY = direction * bar.heightPx.value * (Float(1.0) - bar.fraction.value)
         }
     }
 
