@@ -44,6 +44,7 @@ extension View {
         #if SKIP
         precondition(g == HorizontalAlignment.listRowSeparatorLeading || g == HorizontalAlignment.listRowSeparatorTrailing, "Only list row separator alignment guides are supported")
         return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
+            EnvironmentValues.shared._listRowSeparatorGuides?.isUsed = true
             let modifier = context.modifier.layout { measurable, constraints in
                 let placeable = measurable.measure(constraints)
                 let isRtl = layoutDirection == LayoutDirection.Rtl
@@ -68,6 +69,11 @@ extension View {
             computeValue(dimensions.width, dimensions.height, dimensions.separatorLeading, dimensions.separatorTrailing)
         }
     }
+}
+
+/// Tells a list row whether its content sets a separator guide, so the row only reads the guides' alignment lines then.
+final class ListRowSeparatorGuides {
+    var isUsed = false
 }
 
 #if SKIP

@@ -868,6 +868,7 @@ public final class List : View, Renderable {
             let hasSeparator = listItemModifier.separator != Visibility.hidden
             let separatorColor = Color.separator.colorImpl()
             let separatorBounds = remember { mutableStateOf(IntRect.Zero) }
+            let separatorGuides = remember { ListRowSeparatorGuides() }
             let separatorModifier = hasSeparator ? Modifier.drawBehind {
                 let bounds = separatorBounds.value
                 drawRect(color: separatorColor, topLeft: Offset(Float(bounds.left), Float(bounds.top)), size: Size(Float(bounds.width), Float(bounds.height)))
@@ -876,6 +877,7 @@ public final class List : View, Renderable {
                 let placement = EnvironmentValues.shared._placement
                 EnvironmentValues.shared.setValues {
                     $0.set_placement(placement.union(ViewPlacement.listItem))
+                    $0.set_listRowSeparatorGuides(hasSeparator ? separatorGuides : nil)
                     return ComposeResult.ok
                 } in: {
                     Self.RenderItemContent(item: itemRenderable, context: contentContext, modifier: contentModifier)
@@ -895,8 +897,11 @@ public final class List : View, Renderable {
                     let isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
                     // By default the separator starts at the row content's leading edge, like iOS
                     let inset = ((rowInsets?.leading ?? Self.horizontalItemInset) + level * Self.levelInset).dp.roundToPx()
-                    let leadingGuide = row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorLeading, isRtl: isRtl)]
-                    let trailingGuide = row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorTrailing, isRtl: isRtl)]
+                    // Read the guides only when the row's content sets one. Querying a row's alignment lines makes Compose
+                    // recalculate them whenever the row is placed again, which crashes when a node in the row's content
+                    // isn't measured at that moment ("Asking for measurement result of unmeasured layout modifier")
+                    let leadingGuide = separatorGuides.isUsed ? row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorLeading, isRtl: isRtl)] : AlignmentLine.Unspecified
+                    let trailingGuide = separatorGuides.isUsed ? row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorTrailing, isRtl: isRtl)] : AlignmentLine.Unspecified
                     let leading = leadingGuide == AlignmentLine.Unspecified ? (isRtl ? row.width - inset : inset) : leadingGuide
                     let trailingInset = styling.hasInsetRows ? Self.horizontalItemInset.dp.roundToPx() : 0
                     let trailing = trailingGuide == AlignmentLine.Unspecified ? (isRtl ? trailingInset : row.width - trailingInset) : trailingGuide

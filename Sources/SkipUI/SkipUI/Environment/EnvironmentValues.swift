@@ -864,6 +864,11 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_listItemTint", value: newValue, defaultValue: { nil }) }
     }
 
+    var _listRowSeparatorGuides: ListRowSeparatorGuides? {
+        get { builtinValue(key: "_listRowSeparatorGuides", defaultValue: { nil }) as! ListRowSeparatorGuides? }
+        set { setBuiltinValue(key: "_listRowSeparatorGuides", value: newValue, defaultValue: { nil }) }
+    }
+
     var _listSectionHeaderStyle: ListStyle? {
         get { builtinValue(key: "_listSectionHeaderStyle", defaultValue: { nil }) as! ListStyle? }
         set { setBuiltinValue(key: "_listSectionHeaderStyle", value: newValue, defaultValue: { nil }) }
