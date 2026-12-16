@@ -583,6 +583,52 @@ public struct NavigationStack : View, Renderable {
             }
         }
 
+        let version = EnvironmentValues.shared._layoutImplementationVersion
+        let entryContent: @Composable (Modifier, SafeArea?, Edge.Set) -> Void = { contentModifier, contentSafeArea, barEdges in
+            Box(modifier: contentModifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
+                var topPadding = 0.dp
+                let searchableState: SearchableState? = arguments.isRoot ? (EnvironmentValues.shared._searchableState ?? searchableStatePreference.value.reduced) : nil
+                if let searchableState {
+                    let searchFieldBackground = isSystemBackground ? Color.systemBarBackground.colorImpl() : androidx.compose.ui.graphics.Color.Transparent
+                    let searchFieldFadeOffset = searchFieldHeightPx / 3
+                    let searchFieldModifier = Modifier.height(searchFieldHeight.dp + searchFieldPadding)
+                        .align(androidx.compose.ui.Alignment.TopCenter)
+                        .offset({ IntOffset(0, Int(searchFieldOffsetPx.value)) })
+                        .background(searchFieldBackground)
+                        .padding(start: searchFieldPadding, bottom: searchFieldPadding, end: searchFieldPadding)
+                        // Offset is negative. Fade out quickly as it scrolls in case it is moving up under transparent nav bar
+                        .graphicsLayer { alpha = max(Float(0.0), (searchFieldFadeOffset + searchFieldOffsetPx.value) / searchFieldFadeOffset) }
+                        .fillMaxWidth()
+                    SearchField(state: searchableState, context: context.content(modifier: searchFieldModifier))
+                    let searchFieldPlaceholderPadding = searchFieldHeight.dp + searchFieldPadding + (with(LocalDensity.current) { searchFieldOffsetPx.value.toDp() })
+                    topPadding = searchFieldPlaceholderPadding
+                }
+                EnvironmentValues.shared.setValues {
+                    if let contentSafeArea {
+                        $0.set_safeArea(contentSafeArea)
+                    }
+                    $0.set_searchableState(searchableState)
+                    $0.set_isNavigationRoot(arguments.isRoot)
+                    $0.set_nestedScrollConnection(scrollBehavior.nestedScrollConnection)
+                    if version >= 2 {
+                        $0.set_scrollEdgeEffectBars(barEdges)
+                        $0.set_floatingTopBar(floatingTopBar)
+                        $0.set_scrollEdgeEffectBarBounds(scrollEdgeEffectBarBounds)
+                        // Content is drawn over our own background
+                        $0.set_scrollEdgeEffectBackground(nil)
+                    }
+                    return ComposeResult.ok
+                } in: {
+                    // Elevate the top padding modifier so that content always has the same context, allowing it to avoid recomposition
+                    Box(modifier: Modifier.padding(top: topPadding)) {
+                        PreferenceValues.shared.collectPreferences([searchableStateCollector, scrollToTopCollector, scrollEdgeEffectBarsCollector]) {
+                            content(context.content())
+                        }
+                    }
+                }
+            }
+        }
+
         let bottomBarTopPx = remember { mutableStateOf(Float(0.0)) }
         let bottomBarHeightPx = remember { mutableStateOf(Float(0.0)) }
         let bottomBar: @Composable () -> Void = {
@@ -677,8 +723,7 @@ public struct NavigationStack : View, Renderable {
 
         // We place nav bars within each entry rather than at the navigation controller level so toolbar preferences apply per entry.
 
-        let layoutImplementationVersion = EnvironmentValues.shared._layoutImplementationVersion
-        if layoutImplementationVersion < 2 {
+        if version < 2 {
             // Old Column layout (version < 2)
             Column(modifier: modifier.background(Color.background.colorImpl())) {
                 // Calculate safe area for content
@@ -694,41 +739,7 @@ public struct NavigationStack : View, Renderable {
                 let contentModifier = Modifier.fillMaxWidth().weight(Float(1.0)).padding(top: topPadding, bottom: bottomPadding)
 
                 topBar()
-                Box(modifier: contentModifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
-                    var topPadding = 0.dp
-                    let searchableState: SearchableState? = arguments.isRoot ? (EnvironmentValues.shared._searchableState ?? searchableStatePreference.value.reduced) : nil
-                    if let searchableState {
-                        let searchFieldBackground = isSystemBackground ? Color.systemBarBackground.colorImpl() : androidx.compose.ui.graphics.Color.Transparent
-                        let searchFieldFadeOffset = searchFieldHeightPx / 3
-                        let searchFieldModifier = Modifier.height(searchFieldHeight.dp + searchFieldPadding)
-                            .align(androidx.compose.ui.Alignment.TopCenter)
-                            .offset({ IntOffset(0, Int(searchFieldOffsetPx.value)) })
-                            .background(searchFieldBackground)
-                            .padding(start: searchFieldPadding, bottom: searchFieldPadding, end: searchFieldPadding)
-                            // Offset is negative. Fade out quickly as it scrolls in case it is moving up under transparent nav bar
-                            .graphicsLayer { alpha = max(Float(0.0), (searchFieldFadeOffset + searchFieldOffsetPx.value) / searchFieldFadeOffset) }
-                            .fillMaxWidth()
-                        SearchField(state: searchableState, context: context.content(modifier: searchFieldModifier))
-                        let searchFieldPlaceholderPadding = searchFieldHeight.dp + searchFieldPadding + (with(LocalDensity.current) { searchFieldOffsetPx.value.toDp() })
-                        topPadding = searchFieldPlaceholderPadding
-                    }
-                    EnvironmentValues.shared.setValues {
-                        if let contentSafeArea {
-                            $0.set_safeArea(contentSafeArea)
-                        }
-                        $0.set_searchableState(searchableState)
-                        $0.set_isNavigationRoot(arguments.isRoot)
-                        $0.set_nestedScrollConnection(scrollBehavior.nestedScrollConnection)
-                        return ComposeResult.ok
-                    } in: {
-                        // Elevate the top padding modifier so that content always has the same context, allowing it to avoid recomposition
-                        Box(modifier: Modifier.padding(top: topPadding)) {
-                            PreferenceValues.shared.collectPreferences([searchableStateCollector, scrollToTopCollector]) {
-                                content(context.content())
-                            }
-                        }
-                    }
-                }
+                entryContent(contentModifier, contentSafeArea, [])
                 bottomBar()
             }
         } else {
@@ -856,46 +867,7 @@ public struct NavigationStack : View, Renderable {
                 if bottomBarHeightPx.value > Float(0.0) {
                     barEdges.insert(Edge.Set.bottom)
                 }
-                Box(modifier: contentModifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
-                    var topPadding = 0.dp
-                    let searchableState: SearchableState? = arguments.isRoot ? (EnvironmentValues.shared._searchableState ?? searchableStatePreference.value.reduced) : nil
-                    if let searchableState {
-                        let searchFieldBackground = isSystemBackground ? Color.systemBarBackground.colorImpl() : androidx.compose.ui.graphics.Color.Transparent
-                        let searchFieldFadeOffset = searchFieldHeightPx / 3
-                        let searchFieldModifier = Modifier.height(searchFieldHeight.dp + searchFieldPadding)
-                            .align(androidx.compose.ui.Alignment.TopCenter)
-                            .offset({ IntOffset(0, Int(searchFieldOffsetPx.value)) })
-                            .background(searchFieldBackground)
-                            .padding(start: searchFieldPadding, bottom: searchFieldPadding, end: searchFieldPadding)
-                            // Offset is negative. Fade out quickly as it scrolls in case it is moving up under transparent nav bar
-                            .graphicsLayer { alpha = max(Float(0.0), (searchFieldFadeOffset + searchFieldOffsetPx.value) / searchFieldFadeOffset) }
-                            .fillMaxWidth()
-                        SearchField(state: searchableState, context: context.content(modifier: searchFieldModifier))
-                        let searchFieldPlaceholderPadding = searchFieldHeight.dp + searchFieldPadding + (with(LocalDensity.current) { searchFieldOffsetPx.value.toDp() })
-                        topPadding = searchFieldPlaceholderPadding
-                    }
-                    EnvironmentValues.shared.setValues {
-                        if let contentSafeArea {
-                            $0.set_safeArea(contentSafeArea)
-                        }
-                        $0.set_searchableState(searchableState)
-                        $0.set_isNavigationRoot(arguments.isRoot)
-                        $0.set_nestedScrollConnection(scrollBehavior.nestedScrollConnection)
-                        $0.set_scrollEdgeEffectBars(barEdges)
-                        $0.set_floatingTopBar(floatingTopBar)
-                        $0.set_scrollEdgeEffectBarBounds(scrollEdgeEffectBarBounds)
-                        // Content is drawn over our own background
-                        $0.set_scrollEdgeEffectBackground(nil)
-                        return ComposeResult.ok
-                    } in: {
-                        // Elevate the top padding modifier so that content always has the same context, allowing it to avoid recomposition
-                        Box(modifier: Modifier.padding(top: topPadding)) {
-                            PreferenceValues.shared.collectPreferences([searchableStateCollector, scrollToTopCollector, scrollEdgeEffectBarsCollector]) {
-                                content(context.content())
-                            }
-                        }
-                    }
-                }
+                entryContent(contentModifier, contentSafeArea, barEdges)
             }
         }
     }
