@@ -454,9 +454,32 @@ final class LayoutTests: XCSnapshotTestCase {
             throw XCTSkip("fails on Android")
         }
 
-        XCTAssertEqual(try render(compact: 2, view: ZStack {
+        let view = ZStack {
             Text("T").foregroundColor(Color.white)
-        }.background(Color.black)).pixmap,
+        }.background(Color.black)
+
+        #if os(macOS)
+        // macOS versions vary in how brightly they render the crossbar of the T.
+        XCTAssertEqual(try pixmap(brightness: 0.25, content: view), """
+        . . . . . . . . .
+        . . . . . . . . .
+        . . . . . . . . .
+                        .
+                        .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . . . . . . . .
+        . . . . . . . . .
+        . . . . . . . . .
+        """)
+        #else
+        XCTAssertEqual(try render(compact: 2, view: view).pixmap,
         plaf("""
         00 00 00 00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00 00 00 00
@@ -479,23 +502,6 @@ final class LayoutTests: XCSnapshotTestCase {
         00 00 00 00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00 00 00 00
-        """, macos: """
-        00 00 00 00 00 00 00 00 00
-        00 00 00 00 00 00 00 00 00
-        00 00 00 00 00 00 00 00 00
-        53 92 92 92 92 92 92 76 00
-        8F F6 F6 FF FF F6 F6 C9 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A2 E0 00 00 00 00
-        00 00 00 00 00 00 00 00 00
-        00 00 00 00 00 00 00 00 00
-        00 00 00 00 00 00 00 00 00
         """, android: """
         00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00
@@ -533,6 +539,7 @@ final class LayoutTests: XCSnapshotTestCase {
         00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00
         """))
+        #endif
     }
 
     func testZStackSquareBottomTrailing() throws {
