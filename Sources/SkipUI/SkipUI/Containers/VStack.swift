@@ -260,20 +260,24 @@ public struct VStack : View, Renderable {
             }
         }
         let isSpacer = stripped is Spacer
-        if layoutImplementationVersion == 0 {
-            if let lastBottomWasText {
-                let spacing = lastBottomWasText && topIsText ? (spacing ?? Self.textSpacing) : (spacing ?? Self.defaultSpacing)
-                androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(spacing.dp))
-            }
-        } else {
-            // Add spacing before any non-Spacer
-            if let lastWasSpacer, !lastWasSpacer && !isSpacer {
-                let spacing = lastBottomWasText == true && topIsText ? (spacing ?? Self.textSpacing) : (spacing ?? Self.defaultSpacing)
-                androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(spacing.dp))
+        // The legacy layout also inserts gaps next to Spacers.
+        if let lastBottomWasText, layoutImplementationVersion == 0 || (lastWasSpacer == false && !isSpacer) {
+            if spacing == nil && stripped is Text {
+                // Animate the change in default spacing along with the facing padding.
+                let target = lastBottomWasText && topIsText ? Self.textSpacing : Self.defaultSpacing
+                RenderDefaultGap(target: target, context: context)
+            } else {
+                androidx.compose.foundation.layout.Spacer(modifier: Modifier.height((spacing ?? Self.defaultSpacing).dp))
             }
         }
         renderable.Render(context: context)
         return (bottomIsText, isSpacer)
+    }
+
+    // Keep per-frame animation reads out of the loop that renders the stack's children.
+    @Composable private func RenderDefaultGap(target: Double, context: ComposeContext) {
+        let gap = Float(target).asAnimatable(context: context)
+        androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(gap.value.dp))
     }
 
     private func childKey(for renderable: Renderable, index: Int, occurrences: MutableMap<Any, Int>) -> Any {
