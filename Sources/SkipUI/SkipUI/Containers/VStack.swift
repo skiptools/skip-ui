@@ -248,7 +248,7 @@ public struct VStack : View, Renderable {
 
         // If the Text has spacing modifiers, no longer special case its spacing
         let stripped = renderable.strip()
-        let isText = stripped is Text && renderable.forEachModifier { $0.role == .spacing ? true : nil } == true
+        let isText = stripped is Text && renderable.forEachModifier { $0.role == .spacing ? true : nil } == nil
         let isSpacer = stripped is Spacer
         if layoutImplementationVersion == 0 {
             if let lastWasText {
