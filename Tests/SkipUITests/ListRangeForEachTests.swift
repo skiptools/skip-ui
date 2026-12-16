@@ -19,7 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 
-/// Swipe actions and `.onDelete` on the rows of a `List` built from a range `ForEach`, such as `ForEach(0..<n)`.
+/// Swipe actions, deletion and reordering on the rows of a `List` built from a range `ForEach`, such as `ForEach(0..<n)`.
 final class ListRangeForEachTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createComposeRule()
 
@@ -32,22 +32,38 @@ final class ListRangeForEachTests: SkipUITestCase {
     }
 
     func testOnDeleteSwipeDeletesOnceOnConstantRange() throws {
-        composeRule.setContent { ConstantRangeOnDeleteFixture().Compose() }
-        swipeAcrossRow(list(), composeRule.onNodeWithText("Item 2"), fromFraction: Float(0.9), toFraction: Float(0.1), durationMillis: 300)
+        composeRule.setContent { ConstantRangeEditFixture().Compose() }
+        swipeAcrossRow(list(), composeRule.onNodeWithText("Item 7"), fromFraction: Float(0.9), toFraction: Float(0.1), durationMillis: 300)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Deleted: 2").assertExists()
 
         // The row resets, so it can be swiped again
-        swipeAcrossRow(list(), composeRule.onNodeWithText("Item 2"), fromFraction: Float(0.9), toFraction: Float(0.1), durationMillis: 300)
+        swipeAcrossRow(list(), composeRule.onNodeWithText("Item 7"), fromFraction: Float(0.9), toFraction: Float(0.1), durationMillis: 300)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Deleted: 2,2").assertExists()
     }
 
     func testOnDeleteSwipeThatReversesDeletesOnce() throws {
-        composeRule.setContent { ConstantRangeOnDeleteFixture().Compose() }
-        swipeAcrossRow(list(), composeRule.onNodeWithText("Item 2"), fractions: [Float(0.9), Float(0.2), Float(0.8), Float(0.1)], durationMillis: 600)
+        composeRule.setContent { ConstantRangeEditFixture().Compose() }
+        swipeAcrossRow(list(), composeRule.onNodeWithText("Item 7"), fractions: [Float(0.9), Float(0.2), Float(0.8), Float(0.1)], durationMillis: 600)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Deleted: 2").assertExists()
+    }
+
+    func testOnMoveReportsLocalOffsetsForUnkeyedRangeRows() throws {
+        composeRule.setContent { ConstantRangeEditFixture().Compose() }
+        let source = composeRule.onNodeWithText("Item 7")
+        let target = composeRule.onNodeWithText("Item 8")
+        // SKIP INSERT: val distance = target.fetchSemanticsNode().boundsInRoot.center.y - source.fetchSemanticsNode().boundsInRoot.center.y
+        // SKIP INSERT: source.performTouchInput {
+        // SKIP INSERT:     down(center)
+        // SKIP INSERT:     advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+        // SKIP INSERT:     // Keep steps below touch slop to avoid scrolling. Drag past the bottom of the next row.
+        // SKIP INSERT:     for (step in 1..16) moveTo(center + Offset(0f, distance * step / 10))
+        // SKIP INSERT:     up()
+        // SKIP INSERT: }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Moved: 2 to 4").assertExists()
     }
 
     func testOnDeleteSwipeDeletesExactlyOneRowOfShrinkingRange() throws {
@@ -155,20 +171,26 @@ struct RangeSwipeActionsFixture: View {
     }
 }
 
-/// A constant range whose `.onDelete` records the deleted offsets without changing the range, as SwiftUI requires of
-/// `ForEach(0..<n)` without an `id`.
-struct ConstantRangeOnDeleteFixture: View {
+/// Record local edit offsets without changing the constant range.
+struct ConstantRangeEditFixture: View {
     @State var deleted: [Int] = []
+    @State var moved = "none"
 
     var body: some View {
         VStack {
+            Text("Moved: \(moved)")
             Text("Deleted: \(deleted.map { String($0) }.joined(separator: ","))")
             List {
-                ForEach(0..<6) { index in
+                // Item 7 has local offset 2, independent of the range start and list position.
+                Text("Before range")
+                ForEach(5..<11) { index in
                     Text("Item \(index)")
                 }
                 .onDelete { offsets in
                     deleted.append(contentsOf: offsets)
+                }
+                .onMove { offsets, destination in
+                    moved = "\(offsets.map { String($0) }.joined(separator: ",")) to \(destination)"
                 }
             }
         }
