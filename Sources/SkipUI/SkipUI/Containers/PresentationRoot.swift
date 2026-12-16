@@ -29,9 +29,14 @@ import androidx.compose.ui.platform.LocalLayoutDirection
     launchUIApplicationActivity()
 
     let preferredColorScheme = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PreferredColorScheme>(key: PreferredColorSchemePreferenceKey.self) }
-    let preferredColorSchemeCollector = PreferenceCollector<PreferredColorScheme>(key: PreferredColorSchemePreferenceKey.self, state: preferredColorScheme)
+    let preferredColorSchemeCollector = remember(preferredColorScheme) { PreferenceCollector<PreferredColorScheme>(key: PreferredColorSchemePreferenceKey.self, state: preferredColorScheme) }
     PreferenceValues.shared.collectPreferences([preferredColorSchemeCollector]) {
-        let materialColorScheme = preferredColorScheme.value.reduced.colorScheme?.asMaterialTheme() ?? defaultColorScheme?.asMaterialTheme() ?? MaterialTheme.colorScheme
+        let computedMaterialColorScheme = (preferredColorScheme.value.reduced.colorScheme ?? defaultColorScheme)?.asMaterialTheme() ?? MaterialTheme.colorScheme
+        // `asMaterialTheme` makes a new instance on every call, and MaterialTheme provides it in a static composition
+        // local, so a new instance recomposes everything beneath it, even if it has the same colors. Keep the previous
+        // instance while the colors are the same, e.g. when the content first contributes a preferred scheme that
+        // matches the default
+        let materialColorScheme = remember(materialColors(of: computedMaterialColorScheme)) { computedMaterialColorScheme }
         MaterialTheme(colorScheme: materialColorScheme) {
             let presentationBounds = remember { mutableStateOf(Rect.Zero) }
             let density = LocalDensity.current
@@ -95,6 +100,26 @@ import androidx.compose.ui.platform.LocalLayoutDirection
             }
         }
     }
+}
+
+/// All of a material color scheme's colors, to compare schemes by value, since `ColorScheme` doesn't implement `equals`.
+/// When upgrading Material 3, include any new color roles here so changes to those colors invalidate the cached scheme.
+private func materialColors(of colorScheme: androidx.compose.material3.ColorScheme) -> kotlin.collections.List<androidx.compose.ui.graphics.Color> {
+    return listOf(colorScheme.primary, colorScheme.onPrimary, colorScheme.primaryContainer,
+        colorScheme.onPrimaryContainer, colorScheme.inversePrimary, colorScheme.secondary, colorScheme.onSecondary,
+        colorScheme.secondaryContainer, colorScheme.onSecondaryContainer, colorScheme.tertiary,
+        colorScheme.onTertiary, colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer,
+        colorScheme.background, colorScheme.onBackground, colorScheme.surface, colorScheme.onSurface,
+        colorScheme.surfaceVariant, colorScheme.onSurfaceVariant, colorScheme.surfaceTint,
+        colorScheme.inverseSurface, colorScheme.inverseOnSurface, colorScheme.error, colorScheme.onError,
+        colorScheme.errorContainer, colorScheme.onErrorContainer, colorScheme.outline, colorScheme.outlineVariant,
+        colorScheme.scrim, colorScheme.surfaceBright, colorScheme.surfaceDim, colorScheme.surfaceContainer,
+        colorScheme.surfaceContainerHigh, colorScheme.surfaceContainerHighest, colorScheme.surfaceContainerLow,
+        colorScheme.surfaceContainerLowest, colorScheme.primaryFixed, colorScheme.primaryFixedDim,
+        colorScheme.onPrimaryFixed, colorScheme.onPrimaryFixedVariant, colorScheme.secondaryFixed,
+        colorScheme.secondaryFixedDim, colorScheme.onSecondaryFixed, colorScheme.onSecondaryFixedVariant,
+        colorScheme.tertiaryFixed, colorScheme.tertiaryFixedDim, colorScheme.onTertiaryFixed,
+        colorScheme.onTertiaryFixedVariant)
 }
 
 @Composable func launchUIApplicationActivity() {

@@ -46,6 +46,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -98,7 +99,8 @@ private let AlertDialogMaxWidth: Dp = 560.dp
     let isPresentedValue = isPresented.get()
     let presentingKeyboardController = LocalSoftwareKeyboardController.current
     let restoreKeyboard = remember { mutableStateOf(false) }
-    let keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    let ime = WindowInsets.ime
+    let imeDensity = LocalDensity.current
     let windowFocused = LocalWindowInfo.current.isWindowFocused
     let presentationVisible = isPresentedValue || sheetState.isVisible
     LaunchedEffect(presentationVisible, windowFocused) {
@@ -108,6 +110,9 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         }
     }
     if isPresentedValue {
+        // Sample the keyboard before the sheet's window takes focus, without observing it, so that its animation frames
+        // don't re-evaluate the sheet's content
+        let keyboardVisible = Snapshot.withoutReadObservation { ime.getBottom(imeDensity) > 0 }
         LaunchedEffect(true) {
             // Preserve the presenting field's focus and restore its keyboard after dismissal.
             restoreKeyboard.value = keyboardVisible
@@ -115,8 +120,9 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         }
     }
     if presentationVisible {
-        // Don't fully evaluate content until we set up the presented environment. For now we just want
-        // to get at the modifiers to look for `BackDismissDisabled`
+        // Inspect back dismissal and background modifiers before creating the dialog. RenderSheetContent
+        // evaluates the builder again because SheetPresentation rebuilds these renderables when its own
+        // state changes, even when the content closure stays the same.
         let contentRenderables = ComposeBuilder.from(content).Evaluate(context: context, options: EvaluateOptions(isKeepNonModified: true).value)
         // Content reads `isPresented` through this state, so it flips to false while the sheet animates out
         let isPresentedState = rememberUpdatedState(isPresentedValue)
@@ -245,9 +251,7 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                             return ComposeResult.ok
                         } in: {
                             PreferenceValues.shared.collectPreferences([interactiveDismissDisabledCollector, detentPreferencesCollector, dragIndicatorPreferencesCollector]) {
-                                for renderable in contentRenderables {
-                                    renderable.Render(context: context)
-                                }
+                                RenderSheetContent(content, context: context)
                             }
                         }
                         // PresentationRoot only renders its content once the presentation has been laid out, so
@@ -283,6 +287,16 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                 onDismissState.value?()
             }
         }
+    }
+}
+
+/// Evaluate and render a sheet's content in its own function, so that it skips when the sheet recomposes for its own
+/// state, such as its first-pass reveal, detent, or the keyboard. Evaluating creates new views, which would recompose
+/// all of the content.
+@Composable private func RenderSheetContent(_ content: () -> any View, context: ComposeContext) {
+    let renderables = ComposeBuilder.from(content).Evaluate(context: context, options: EvaluateOptions(isKeepNonModified: true).value)
+    for renderable in renderables {
+        renderable.Render(context: context)
     }
 }
 
