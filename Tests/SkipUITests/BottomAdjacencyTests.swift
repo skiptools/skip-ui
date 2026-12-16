@@ -27,12 +27,14 @@ final class BottomAdjacencyTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     func testKeyboardFramesKeepListBottomAdjacent() throws {
+        if !isRobolectric { throw XCTSkip("Requires Robolectric to dispatch synthetic keyboard insets") }
         let recorder = BottomAdjacencyRecorder()
         install(BottomAdjacencyRecordingList(recorder: recorder))
         assertKeyboardFramesKeepBottomAdjacency(recorder)
     }
 
     func testKeyboardFramesKeepTabbedStackListBottomAdjacent() throws {
+        if !isRobolectric { throw XCTSkip("Requires Robolectric to dispatch synthetic keyboard insets") }
         let recorder = BottomAdjacencyRecorder()
         install(TabView {
             NavigationStack {
