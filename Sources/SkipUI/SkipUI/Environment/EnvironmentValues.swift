@@ -889,6 +889,11 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_material3Button", value: newValue, defaultValue: { nil }) }
     }
 
+    var _material3ProgressIndicator: (@Composable (Material3ProgressIndicatorOptions) -> Material3ProgressIndicatorOptions)? {
+        get { builtinValue(key: "_material3ProgressIndicator", defaultValue: { nil }) as! (@Composable (Material3ProgressIndicatorOptions) -> Material3ProgressIndicatorOptions)? }
+        set { setBuiltinValue(key: "_material3ProgressIndicator", value: newValue, defaultValue: { nil }) }
+    }
+
     var _material3ColorScheme: (@Composable (androidx.compose.material3.ColorScheme, Bool) -> androidx.compose.material3.ColorScheme)? {
         get { builtinValue(key: "_material3ColorScheme", defaultValue: { nil }) as! (@Composable (androidx.compose.material3.ColorScheme, Bool) -> androidx.compose.material3.ColorScheme)? }
         set { setBuiltinValue(key: "_material3ColorScheme", value: newValue, defaultValue: { nil }) }
