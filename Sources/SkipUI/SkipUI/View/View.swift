@@ -31,6 +31,7 @@ extension View {
     ///
     /// Calls to `Compose` are added by the transpiler.
     @Composable public func Compose(context: ComposeContext) -> ComposeResult {
+        RecompositionLog.compose(self)
         if let composer = context.composer {
             let composerContext: (Bool) -> ComposeContext = { retain in
                 guard !retain else {
@@ -67,6 +68,7 @@ extension View {
         if let renderable = self as? Renderable {
             return listOf(self)
         } else {
+            RecompositionLog.body(self)
             StateTracking.pushBody()
             let renderables = body.Evaluate(context: context, options: options)
             StateTracking.popBody()

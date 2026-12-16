@@ -646,6 +646,40 @@ The boundary inherits the current Compose composition locals, including SkipUI e
 
 An Android composition boundary creates a separate Compose host, so it is heavier than `.androidEquatable(...)`. Prefer equality reuse for ordinary views and collection rows. Use a composition boundary when the subtree specifically needs retained hosting or lifecycle isolation.
 
+### Counting Body Evaluations
+
+To find views whose bodies are evaluated more often than you expect on Android, turn on `RecompositionLog`. It counts how many times each view type's `body` is evaluated and logs the counts to logcat with the tag `SkipRecompose`.
+
+It's off by default. To enable it, set the log level for the tag before launching the app:
+
+```
+adb shell setprop log.tag.SkipRecompose DEBUG
+adb logcat -s SkipRecompose
+```
+
+Alternatively, call `RecompositionLog.enable()` on the main thread from Android-only code, for example in your `Application` subclass. Turn it back off with `adb shell setprop log.tag.SkipRecompose INFO` and relaunch the app. While it's off, the hooks cost a boolean check per view.
+
+The log looks like this:
+
+```
+frame t=48210ms bodies=37: ContactRow×30, ContactList×1, ContentView×1, …
+=== burst t=48190..48260ms (70ms) bodies=37 composes=112 writes=1
+  body 30× ContactRow
+  body 1× ContactList
+  compose 30× ContactRow
+  …
+  write 1× ParcelableSnapshotMutableState @ ContentView$body$1.invoke:42 < …
+```
+
+- A `frame` line lists the bodies evaluated since the previous `frame` line, most frequent first. Usually that's one frame's worth.
+- A `burst` groups all the activity until the app has been quiet for 300ms. It lists the view types whose bodies were evaluated (`body`) or that were composed (`compose`), and the global snapshot state writes made during the burst (`write`), each with the innermost few non-framework frames that made the write. The writes are usually what started the burst, but the log doesn't prove it, and writes made inside other snapshots, such as during composition, aren't listed. Each section shows its 20 largest entries.
+
+Counts are per type, using the type's unqualified Kotlin class name. A body evaluated 30 times in one burst is often 30 instances of that view, such as list rows, rather than one view evaluated 30 times, and types with the same name in different packages share a count.
+
+A view whose body is evaluated even though nothing it displays changed is a candidate for [`.androidEquatable()`](#reusing-equal-content). To see which container re-ran a particular view's body, set `RecompositionLog.tracedViews = setOf("ContactRow")` to log the composition call stack each time its body is evaluated. `RecompositionLog.note { "message" }` adds your own lines to the log, and only builds the message while logging is on.
+
+In Robolectric tests, call `RecompositionLog.enable()` and `RecompositionLog.reset()`, then assert on `RecompositionLog.bodyCount("ContactRow")` after a state change. Call `RecompositionLog.disable()` when the test is done.
+
 ## Supported SwiftUI
 
 The following table summarizes SkipUI's SwiftUI support on Android. Anything not listed here is likely not supported. Note that in your iOS-only code - i.e. code within `#if !os(Android)` blocks - you can use any SwiftUI you want.
