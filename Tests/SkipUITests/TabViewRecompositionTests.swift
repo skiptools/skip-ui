@@ -4,6 +4,7 @@ import XCTest
 
 #if SKIP
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -16,6 +17,28 @@ import androidx.compose.ui.test.performClick
 /// tab's content builds fresh views, so it recomposes everything below it, which is costly in a real app.
 final class TabViewRecompositionTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createComposeRule()
+
+    func testTabBarKeepsSystemBackgroundAcrossRecompositions() throws {
+        let probe = TabBarBackgroundProbe()
+        install(TabBarBackgroundFixture(probe: probe))
+        assertTabBar(visible: true)
+        XCTAssertEqual(probe.isSystem, true)
+
+        // Force the bar to reduce its preferences again while the grouped list remains selected.
+        composeRule.runOnIdle { probe.tabBarHidden.wrappedValue = true }
+        assertTabBar(visible: false)
+        composeRule.runOnIdle {
+            probe.isSystem = nil
+            probe.tabBarHidden.wrappedValue = false
+        }
+        assertTabBar(visible: true)
+        XCTAssertEqual(probe.isSystem, true)
+
+        tap("Other")
+        XCTAssertEqual(probe.isSystem, false)
+        tap("Grouped")
+        XCTAssertEqual(probe.isSystem, true)
+    }
 
     func testTogglingTabBarVisibilityDoesNotReevaluateTabContent() throws {
         let tabBarHidden = State(initialValue: false)
@@ -104,6 +127,30 @@ final class TabViewRecompositionTests: SkipUITestCase {
     private func tap(_ label: String) {
         composeRule.onNode(hasText(label).and(hasClickAction())).performClick()
         composeRule.waitForIdle()
+    }
+}
+
+final class TabBarBackgroundProbe {
+    let tabBarHidden = State(initialValue: false)
+    var isSystem: Bool? = nil
+}
+
+struct TabBarBackgroundFixture: View {
+    let probe: TabBarBackgroundProbe
+
+    var body: some View {
+        TabView {
+            List { TabBarVisibilityToggle(tabBarHidden: probe.tabBarHidden) }
+                .listStyle(.grouped)
+                .tabItem { Label("Grouped", systemImage: "house") }
+            Text("Second")
+                .tabItem { Label("Other", systemImage: "gear") }
+        }
+        .material3NavigationBar { options in
+            let isSystem = options.containerColor == Color.systemBarBackground.colorImpl()
+            SideEffect { probe.isSystem = isSystem }
+            return options
+        }
     }
 }
 

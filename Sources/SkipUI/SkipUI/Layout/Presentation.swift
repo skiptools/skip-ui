@@ -120,8 +120,9 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         }
     }
     if presentationVisible {
-        // Don't fully evaluate content until we set up the presented environment. For now we just want
-        // to get at the modifiers to look for `BackDismissDisabled`
+        // Inspect back dismissal and background modifiers before creating the dialog. RenderSheetContent
+        // evaluates the builder again because SheetPresentation rebuilds these renderables when its own
+        // state changes, even when the content closure stays the same.
         let contentRenderables = ComposeBuilder.from(content).Evaluate(context: context, options: EvaluateOptions(isKeepNonModified: true).value)
         // Content reads `isPresented` through this state, so it flips to false while the sheet animates out
         let isPresentedState = rememberUpdatedState(isPresentedValue)

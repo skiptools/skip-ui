@@ -103,6 +103,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 }
 
 /// All of a material color scheme's colors, to compare schemes by value, since `ColorScheme` doesn't implement `equals`.
+/// When upgrading Material 3, include any new color roles here so changes to those colors invalidate the cached scheme.
 private func materialColors(of colorScheme: androidx.compose.material3.ColorScheme) -> kotlin.collections.List<androidx.compose.ui.graphics.Color> {
     return listOf(colorScheme.primary, colorScheme.onPrimary, colorScheme.primaryContainer,
         colorScheme.onPrimaryContainer, colorScheme.inversePrimary, colorScheme.secondary, colorScheme.onSecondary,
