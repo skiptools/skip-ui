@@ -115,14 +115,14 @@ public struct VStack : View, Renderable {
                             $0.set_flexibleHeightModifier(flexibleHeightModifier)
                             return ComposeResult.ok
                         } in: {
-                            var lastWasText: Bool? = nil
+                            var lastBottomWasText: Bool? = nil
                             var lastWasSpacer: Bool? = nil
                             let occurrences = mutableMapOf<Any, Int>()
                             for index in 0..<renderables.size {
                                 let renderable = renderables[index]
                                 let key = childKey(for: renderable, index: index, occurrences: occurrences)
                                 androidx.compose.runtime.key(key) {
-                                    (lastWasText, lastWasSpacer) = RenderSpaced(renderable: renderable, adaptiveSpacing: adaptiveSpacing, lastWasText: lastWasText, lastWasSpacer: lastWasSpacer, context: contentContext, layoutImplementationVersion: layoutImplementationVersion)
+                                    (lastBottomWasText, lastWasSpacer) = RenderSpaced(renderable: renderable, adaptiveSpacing: adaptiveSpacing, lastBottomWasText: lastBottomWasText, lastWasSpacer: lastWasSpacer, context: contentContext, layoutImplementationVersion: layoutImplementationVersion)
                                 }
                             }
                         }
@@ -136,14 +136,14 @@ public struct VStack : View, Renderable {
                             $0.set_flexibleHeightModifier(flexibleHeightModifier)
                             return ComposeResult.ok
                         } in: {
-                            var lastWasText: Bool? = nil
+                            var lastBottomWasText: Bool? = nil
                             var lastWasSpacer: Bool? = nil
                             let occurrences = mutableMapOf<Any, Int>()
                             for index in 0..<renderables.size {
                                 let renderable = renderables[index]
                                 let key = childKey(for: renderable, index: index, occurrences: occurrences)
                                 androidx.compose.runtime.key(key) {
-                                    (lastWasText, lastWasSpacer) = RenderSpaced(renderable: renderable, adaptiveSpacing: adaptiveSpacing, lastWasText: lastWasText, lastWasSpacer: lastWasSpacer, context: contentContext, layoutImplementationVersion: layoutImplementationVersion)
+                                    (lastBottomWasText, lastWasSpacer) = RenderSpaced(renderable: renderable, adaptiveSpacing: adaptiveSpacing, lastBottomWasText: lastBottomWasText, lastWasSpacer: lastWasSpacer, context: contentContext, layoutImplementationVersion: layoutImplementationVersion)
                                 }
                             }
                         }
@@ -193,7 +193,7 @@ public struct VStack : View, Renderable {
                         $0.set_flexibleHeightModifier(flexibleHeightModifier)
                         return ComposeResult.ok
                     } in: {
-                        var lastWasText: Bool? = nil
+                        var lastBottomWasText: Bool? = nil
                         var lastWasSpacer: Bool? = nil
                         for renderable in state {
                             let id = arguments.idMap(renderable)
@@ -206,7 +206,7 @@ public struct VStack : View, Renderable {
                                 modifier = modifier.animateEnterExit(enter: enter, exit: exit)
                             }
                             let contentContext = context.content(modifier: modifier)
-                            (lastWasText, lastWasSpacer) = RenderSpaced(renderable: renderable, adaptiveSpacing: adaptiveSpacing, lastWasText: lastWasText, lastWasSpacer: lastWasSpacer, layoutImplementationVersion: layoutImplementationVersion, context: contentContext)
+                            (lastBottomWasText, lastWasSpacer) = RenderSpaced(renderable: renderable, adaptiveSpacing: adaptiveSpacing, lastBottomWasText: lastBottomWasText, lastWasSpacer: lastWasSpacer, layoutImplementationVersion: layoutImplementationVersion, context: contentContext)
                         }
                     }
                 }
@@ -219,7 +219,7 @@ public struct VStack : View, Renderable {
                         $0.set_flexibleHeightModifier(flexibleHeightModifier)
                         return ComposeResult.ok
                     } in: {
-                        var lastWasText: Bool? = nil
+                        var lastBottomWasText: Bool? = nil
                         var lastWasSpacer: Bool? = nil
                         for renderable in state {
                             let id = arguments.idMap(renderable)
@@ -232,7 +232,7 @@ public struct VStack : View, Renderable {
                                 modifier = modifier.animateEnterExit(enter: enter, exit: exit)
                             }
                             let contentContext = context.content(modifier: modifier)
-                            (lastWasText, lastWasSpacer) = RenderSpaced(renderable: renderable, adaptiveSpacing: adaptiveSpacing, lastWasText: lastWasText, lastWasSpacer: lastWasSpacer, layoutImplementationVersion: layoutImplementationVersion, context: contentContext)
+                            (lastBottomWasText, lastWasSpacer) = RenderSpaced(renderable: renderable, adaptiveSpacing: adaptiveSpacing, lastBottomWasText: lastBottomWasText, lastWasSpacer: lastWasSpacer, layoutImplementationVersion: layoutImplementationVersion, context: contentContext)
                         }
                     }
                 }
@@ -240,30 +240,40 @@ public struct VStack : View, Renderable {
         }, label: "VStack")
     }
 
-    @Composable private func RenderSpaced(renderable: Renderable, adaptiveSpacing: Bool, lastWasText: Bool?, lastWasSpacer: Bool?, layoutImplementationVersion: Int, context: ComposeContext) -> (Bool?, Bool?) {
+    @Composable private func RenderSpaced(renderable: Renderable, adaptiveSpacing: Bool, lastBottomWasText: Bool?, lastWasSpacer: Bool?, layoutImplementationVersion: Int, context: ComposeContext) -> (Bool?, Bool?) {
         guard adaptiveSpacing else {
             renderable.Render(context: context)
             return (nil, nil)
         }
 
-        // If the Text has spacing modifiers, no longer special case its spacing
+        // Only padding on the two facing edges affects the gap between Text views.
         let stripped = renderable.strip()
-        let isText = stripped is Text && renderable.forEachModifier { $0.role == .spacing ? true : nil } == nil
+        var topIsText = stripped is Text
+        var bottomIsText = topIsText
+        if topIsText {
+            let _: Bool? = renderable.forEachModifier { (modifier: ModifierProtocol) -> Bool? in
+                if let padding = modifier as? PaddingModifier {
+                    if padding.insets.top != 0.0 { topIsText = false }
+                    if padding.insets.bottom != 0.0 { bottomIsText = false }
+                }
+                return nil
+            }
+        }
         let isSpacer = stripped is Spacer
         if layoutImplementationVersion == 0 {
-            if let lastWasText {
-                let spacing = lastWasText && isText ? (spacing ?? Self.textSpacing) : (spacing ?? Self.defaultSpacing)
+            if let lastBottomWasText {
+                let spacing = lastBottomWasText && topIsText ? (spacing ?? Self.textSpacing) : (spacing ?? Self.defaultSpacing)
                 androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(spacing.dp))
             }
         } else {
             // Add spacing before any non-Spacer
             if let lastWasSpacer, !lastWasSpacer && !isSpacer {
-                let spacing = lastWasText == true && isText ? (spacing ?? Self.textSpacing) : (spacing ?? Self.defaultSpacing)
+                let spacing = lastBottomWasText == true && topIsText ? (spacing ?? Self.textSpacing) : (spacing ?? Self.defaultSpacing)
                 androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(spacing.dp))
             }
         }
         renderable.Render(context: context)
-        return (isText, isSpacer)
+        return (bottomIsText, isSpacer)
     }
 
     private func childKey(for renderable: Renderable, index: Int, occurrences: MutableMap<Any, Int>) -> Any {

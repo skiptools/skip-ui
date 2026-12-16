@@ -49,6 +49,25 @@ final class VStackSpacingTests: SkipUITestCase {
         }
     }
 
+    func testOnlyPaddingBetweenTextsAffectsSpacing() throws {
+        install { v in
+            VStack {
+                Text("A\(v)").padding(.horizontal)
+                Text("B\(v)").padding(0.0)
+                Text("C\(v)").padding(.top, 5.0).padding(.horizontal)
+                Text("D\(v)").padding(.bottom, 7.0)
+                Text("E\(v)")
+            }
+        }
+        for v in layoutVersions {
+            // C and D have padding on their outer edges only.
+            XCTAssertEqual(gap(between: "A\(v)", and: "B\(v)"), 3.0, accuracy: 0.5, "layout version \(v)")
+            XCTAssertEqual(gap(between: "B\(v)", and: "C\(v)"), 13.0, accuracy: 0.5, "layout version \(v)")
+            XCTAssertEqual(gap(between: "C\(v)", and: "D\(v)"), 3.0, accuracy: 0.5, "layout version \(v)")
+            XCTAssertEqual(gap(between: "D\(v)", and: "E\(v)"), 15.0, accuracy: 0.5, "layout version \(v)")
+        }
+    }
+
     func testTextNextToNonTextUsesDefaultSpacing() throws {
         install { v in
             VStack {
