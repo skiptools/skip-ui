@@ -118,11 +118,20 @@ internal fun <T> ReadEnvironmentValue(local: CompositionLocal<T>): T {
     var provider = returningEnvironmentProvider.get() ?: return local.current
     val composer = currentComposer
     val scope = composer.recomposeScope ?: return local.current
+    // Resolve the effective holder at most once, and only if some provider owns a binding for this local.
+    var resolved: Any? = null
+    var isResolved = false
     do {
         if (provider.composer === composer && provider.scope === scope) {
             val binding = provider.bindings[local]
-            if (binding != null && composer.currentCompositionLocalMap.binding(local) === binding) {
-                return Snapshot.withoutReadObservation { composer.consume(local) }
+            if (binding != null) {
+                if (!isResolved) {
+                    resolved = composer.currentCompositionLocalMap.binding(local)
+                    isResolved = true
+                }
+                if (resolved === binding) {
+                    return Snapshot.withoutReadObservation { composer.consume(local) }
+                }
             }
         }
         provider = provider.previous ?: break
@@ -133,7 +142,7 @@ internal fun <T> ReadEnvironmentValue(local: CompositionLocal<T>): T {
 /**
  * The value holder that [local] is bound to in this map. Compose's persistent composition-local map is a `Map` from
  * locals to holders; if a future Compose release changes that, this returns null and every read falls back to ordinary
- * observation, which ReturningEnvironmentTests and EnvironmentSelfInvalidationTests will catch as loops.
+ * observation. ReturningEnvironmentTests.compositionLocalMapMapsLocalsToHolders fails clearly if that happens.
  */
-private fun CompositionLocalMap.binding(local: CompositionLocal<*>): Any? =
+internal fun CompositionLocalMap.binding(local: CompositionLocal<*>): Any? =
     (this as? Map<*, *>)?.get(local)

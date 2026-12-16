@@ -13,6 +13,7 @@ import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +22,8 @@ import androidx.compose.runtime.withCompositionLocal
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,6 +37,27 @@ import kotlin.coroutines.EmptyCoroutineContext
 @org.junit.runner.RunWith(androidx.test.ext.junit.runners.AndroidJUnit4::class)
 class ReturningEnvironmentTests {
     @get:org.junit.Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    /**
+     * ReadEnvironmentValue recognizes the holders a returning provider installed by treating Compose's composition-local
+     * map as a `Map` from locals to holders. If a Compose upgrade breaks that, reads silently fall back to observation
+     * and the self-invalidation tests only time out, so check the assumption directly.
+     */
+    @Test fun compositionLocalMapMapsLocalsToHolders() {
+        val local = compositionLocalOf<Any?> { null }
+        var provided: Any? = null
+        var absent: Any? = "unset"
+        rule.setContent {
+            CompositionLocalProvider(local provides "value") {
+                provided = currentComposer.currentCompositionLocalMap.binding(local)
+            }
+            absent = currentComposer.currentCompositionLocalMap.binding(local)
+        }
+        rule.runOnIdle {
+            assertNotNull("Compose's CompositionLocalMap no longer maps locals to their value holders, so ReadEnvironmentValue can't recognize a returning provider's own bindings and returning evaluation can recompose forever", provided)
+            assertNull(absent)
+        }
+    }
 
     /** A reader can restart after the provider's synchronous tracking stack has disappeared. */
     @Test fun independentlyRestartedReaderKeepsEnvironmentSubscription() {

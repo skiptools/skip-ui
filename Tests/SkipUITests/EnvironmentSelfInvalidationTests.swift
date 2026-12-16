@@ -68,9 +68,7 @@ final class EnvironmentSelfInvalidationTests: SkipUITestCase {
         #if !SKIP
         throw XCTSkip("Android-only")
         #else
-        if #available(iOS 17.0, macOS 14.0, *) {
-            checkSettles(FreshObservableHost(), expect: { "object \($0)" })
-        }
+        checkSettles(FreshObservableHost(), expect: { "object \($0)" })
         #endif
     }
 
@@ -105,14 +103,7 @@ final class EnvironmentSelfInvalidationTests: SkipUITestCase {
         #if !SKIP
         throw XCTSkip("Android-only")
         #else
-        withShortIdleTimeout {
-            composeRule.setContent { SwipeTintHost().Compose() }
-            composeRule.onNodeWithTag("reader").assertTextEquals("count 0")
-            composeRule.onNodeWithTag("bump").performClick()
-            composeRule.onNodeWithTag("reader").assertTextEquals("count 1")
-            composeRule.onNodeWithTag("bump").performClick()
-            composeRule.onNodeWithTag("reader").assertTextEquals("count 2")
-        }
+        checkSettles(SwipeTintHost(), expect: { "count \($0)" })
         #endif
     }
 }
