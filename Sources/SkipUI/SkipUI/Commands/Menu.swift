@@ -172,7 +172,8 @@ public final class Menu : View, Renderable {
             let isItemEnabled = !isDisabled(renderable)
             if let button = stripped as? Button {
                 let isSelected: Bool?
-                if let tagModifier = TagModifier.on(content: renderable, role: .tag) {
+                // ForEach assigns tags even to ordinary menu actions. Only a picker supplies a selection.
+                if let selection, let tagModifier = TagModifier.on(content: renderable, role: .tag) {
                     isSelected = tagModifier.value == selection
                 } else {
                     isSelected = nil
@@ -202,7 +203,14 @@ public final class Menu : View, Renderable {
                         replaceMenu(isItemEnabled ? menu : Menu(bridgedContent: ModifiedContent(content: menu.content, modifier: DisabledModifier(true)), bridgedLabel: EmptyView(), primaryAction: nil))
                     }
                 }
-            } else {
+            } else if let toggle = stripped as? Toggle {
+                // As in SwiftUI, a toggle in a menu is an item checked while it is on
+                let isOn = toggle.isOn
+                RenderDropdownMenuItem(for: ComposeBuilder(view: toggle.label), context: context, modifier: itemModifier, isSelected: isOn.wrappedValue, isEnabled: isItemEnabled) {
+                    isOn.wrappedValue = !isOn.wrappedValue
+                    replaceMenu(nil)
+                }
+            } else if !stripped.RenderMenuRows(renderable: renderable, context: context, itemModifier: itemModifier, isEnabled: isItemEnabled, replaceMenu: replaceMenu) {
                 // Dividers are also supported... maybe other view types?
                 renderable.Render(context: context)
             }
