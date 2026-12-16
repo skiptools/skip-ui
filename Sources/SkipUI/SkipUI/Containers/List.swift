@@ -60,7 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.SwipeToDismissBoxDefaults
-import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -461,9 +461,14 @@ public final class List : View, Renderable {
                 indexedItems: { range, identifier, offset, onDelete, onMove, level, factory in
                     let count = range.endExclusive - range.start
                     let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
-                    let key: ((Int) -> String)? = identifier == nil ? nil : { composeBundleString(for: identifier!(range.start + itemCollector.value.remapIndex($0, from: offset))) }
+                    // Editing and swipe actions need a row key. Without an id, key rows by their position in the list,
+                    // as Compose would by default.
+                    let key: (Int) -> String = {
+                        let index = itemCollector.value.remapIndex($0, from: offset)
+                        return identifier == nil ? "range-position:\(startItemIndex + offset + index)" : composeBundleString(for: identifier!(range.start + index))
+                    }
                     items(count: count, key: key) { index in
-                        let keyValue = key?(index) // Key closure already remaps index
+                        let keyValue = key(index) // Key closure already remaps index
                         let index = itemCollector.value.remapIndex(index, from: offset)
                         let textInputFocused = remember { mutableStateOf(false) }
                         let suppressTextInputAnimation = remember { mutableStateOf(false) }
@@ -474,7 +479,7 @@ public final class List : View, Renderable {
                         Self.RenderItemAnimation(
                             cornerRadius: styling.cornerRadius,
                             forceUnanimatedItems: forceUnanimatedItems,
-                            isDragging: keyValue != nil && reorderableState.draggingItemKey == keyValue,
+                            isDragging: reorderableState.draggingItemKey == keyValue,
                             isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
                             isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(startItemIndex + offset + index),
                             suppressAnimation: suppressTextInputAnimation,
@@ -917,12 +922,8 @@ public final class List : View, Renderable {
         }
     }
 
-    @Composable private func RenderEditableItem(content: Renderable, level: Int, context: ComposeContext, modifier: Modifier, decorationModifier: Modifier, styling: ListStyling, objectsBinding: Binding<RandomAccessCollection<Any>>? = nil, key: String?, index: Int, editActions: EditActions = [], onDelete: ((IndexSet) -> Void)?, onMove: ((IndexSet, Int) -> Void)?, reorderableState: ReorderableLazyListState, activeSwipeKey: MutableState<String?>) {
+    @Composable private func RenderEditableItem(content: Renderable, level: Int, context: ComposeContext, modifier: Modifier, decorationModifier: Modifier, styling: ListStyling, objectsBinding: Binding<RandomAccessCollection<Any>>? = nil, key: String, index: Int, editActions: EditActions = [], onDelete: ((IndexSet) -> Void)?, onMove: ((IndexSet, Int) -> Void)?, reorderableState: ReorderableLazyListState, activeSwipeKey: MutableState<String?>) {
         guard !content.isSwiftUIEmptyView else {
-            return
-        }
-        guard let key else {
-            RenderItem(content: content, level: level, context: context, modifier: modifier.then(decorationModifier), styling: styling)
             return
         }
         let editActionsModifier = EditActionsModifier.combined(for: content)
@@ -969,16 +970,16 @@ public final class List : View, Renderable {
                     withAnimation { (objectsBinding.wrappedValue as? RangeReplaceableCollection<Any>)?.remove(at: index) }
                 }
             })
-            let coroutineScope = rememberCoroutineScope()
-            let positionalThreshold = with(LocalDensity.current) { 164.dp.toPx() }
-            let dismissState = rememberSwipeToDismissBoxState(confirmValueChange: {
-                if $0 == SwipeToDismissBoxValue.EndToStart {
-                    coroutineScope.launch {
-                        rememberedOnDelete.value()
-                    }
+            let positionalThreshold = SwipeToDismissBoxDefaults.positionalThreshold
+            /* Delete once the swipe settles dismissed, then reset the row: a row keyed by position stays composed to
+               show the next item. Not saveable, so restoring a dismissed row can't delete it again. */
+            let dismissState = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, positionalThreshold) }
+            LaunchedEffect(dismissState.settledValue) {
+                if dismissState.settledValue == SwipeToDismissBoxValue.EndToStart {
+                    rememberedOnDelete.value()
+                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
                 }
-                return false
-            }, positionalThreshold = SwipeToDismissBoxDefaults.positionalThreshold)
+            }
 
             itemContent = {
                 SwipeToDismissBox(state: dismissState, enableDismissFromEndToStart: true, enableDismissFromStartToEnd: false, modifier: $0, backgroundContent: {
