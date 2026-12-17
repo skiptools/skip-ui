@@ -5,6 +5,7 @@ import Foundation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onPlaced
 #endif
 
@@ -312,7 +313,12 @@ final class ForEachIdentityModifier: RenderModifier {
             // As on iOS, an element is a target of the enclosing ScrollView's programmatic scrolling. Unrolled nested
             // loops register the innermost element only
             if let registerScrollTarget = EnvironmentValues.shared._registerScrollTarget, ForEachIdentityModifier.key(for: renderable) == nil {
-                context.modifier = context.modifier.onPlaced { registerScrollTarget(identity, $0) }
+                // onPlaced compares callbacks by reference. Remember by value so a fresh but equal
+                // bridged ID doesn't change the row's ComposeContext on every parent update.
+                let target = remember(identity, registerScrollTarget) {
+                    Modifier.onPlaced { registerScrollTarget(identity, $0) }
+                }
+                context.modifier = context.modifier.then(target)
             }
             androidx.compose.runtime.key(identity) {
                 renderable.Render(context: context)

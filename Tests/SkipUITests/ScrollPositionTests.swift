@@ -79,6 +79,30 @@ final class ScrollPositionTests: SkipUITestCase {
         composeRule.onNodeWithTag("row-0").assertIsNotDisplayed()
     }
 
+    func testScrollViewReaderUsesUpdatedForEachIDs() throws {
+        let start = mutableStateOf(1000)
+        composeRule.setContent {
+            let first = start.value
+            ScrollViewReader { proxy in
+                VStack {
+                    Button("Scroll") { proxy.scrollTo(2010, anchor: .top) }
+                    ScrollView {
+                        ForEach(first..<(first + 20), id: \.self) { index in
+                            Text("Row \(index)").frame(height: 60.0)
+                        }
+                    }.frame(height: 300.0)
+                }
+            }.Compose()
+        }
+        composeRule.onNodeWithText("Row 1000").assertIsDisplayed()
+        composeRule.runOnIdle { start.value = 2000 }
+        composeRule.onNodeWithText("Row 2000").assertIsDisplayed()
+        composeRule.onNodeWithText("Scroll").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Row 2010").assertIsDisplayed()
+        composeRule.onNodeWithText("Row 2000").assertIsNotDisplayed()
+    }
+
     // As on iOS, a reader scrolls whichever of its scroll views holds the ID
     func testScrollViewReaderScrollsTheScrollViewHoldingTheID() throws {
         composeRule.setContent { ScrollPositionFixture(container: .lazyVStack, hasMenu: true).Compose() }

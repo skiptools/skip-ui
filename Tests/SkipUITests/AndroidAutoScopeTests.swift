@@ -41,6 +41,19 @@ final class AndroidAutoScopeTests: SkipUITestCase {
         XCTAssertFalse(androidViewInputsEqual(view, AutoModelsView(models: [AutoModel()])))
     }
 
+    func testEagerScrollRowsSkipEqualIDsAndRefreshChangedInputs() throws {
+        composeRule.setContent { AutoScrollParent().Compose() }
+        composeRule.waitForIdle()
+        let initial = autoCounts.child
+        XCTAssertTrue(initial > 0)
+        composeRule.onNodeWithTag("auto-increment").performClick()
+        composeRule.onNodeWithTag("auto-tick").assertTextEquals("1")
+        XCTAssertEqual(autoCounts.child, initial)
+        composeRule.onNodeWithTag("change").performClick()
+        composeRule.onNodeWithTag("auto-child-title").assertTextEquals("B")
+        XCTAssertEqual(autoCounts.child, initial + 1)
+    }
+
     func testGeneratedScopeSkipsAndRefreshesChangedInputs() throws {
         try requireGeneratedScopes()
         composeRule.setContent { AutoTickParent().Compose() }
@@ -144,6 +157,28 @@ struct InnerMarker: View, AndroidAutoScope {
     var body: some View {
         let _ = autoCounts.child += 1
         VStack { Text(title).accessibilityIdentifier("auto-child-title") }
+    }
+}
+
+// SKIP @noviewscope
+struct AutoScrollParent: View {
+    @State var tick = 0
+    @State var title = "A"
+
+    var body: some View {
+        VStack {
+            Text("\(tick)").accessibilityIdentifier("auto-tick")
+            Button("Increment") { tick += 1 }.accessibilityIdentifier("auto-increment")
+            Button("Change") { title = "B" }.accessibilityIdentifier("change")
+            ScrollView {
+                VStack {
+                    // Outside the JVM Integer cache, equal IDs are boxed as fresh objects.
+                    ForEach(1000..<1001) { _ in
+                        InnerMarker(title: title)
+                    }
+                }
+            }
+        }
     }
 }
 
