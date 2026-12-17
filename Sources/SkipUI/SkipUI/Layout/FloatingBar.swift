@@ -54,9 +54,26 @@ final class FloatingBar {
         return fraction.value * controlFraction
     }
 
+    // Explicit toolbar visibility moves the entire bar, including the large
+    // title. Scroll minimization moves only the controls in reverse mode.
+    func displacement(underlay: Bool) -> Float {
+        guard let reverse = minimizer?.reverseTitle else {
+            return heightPx.value * (Float(1.0) - visibleFraction)
+        }
+        // The underlay uses the measured height. The full toolbar still
+        // includes the controls removed from that measurement.
+        let removed = reverse.removed(self)
+        let scroll = reverse.displacement(controlFraction) - removed
+        let moved = heightPx.value * (Float(1.0) - fraction.value) + scroll * fraction.value
+        return underlay ? moved : moved + removed
+    }
+
     /// How much of its space the bar has given back to its content as it slides away, in pixels.
     // Round once so the parent padding and the inverse ISAL offset cancel even at half pixels.
     var slidePx: Int {
+        if adjusts, let reverse = minimizer?.reverseTitle {
+            return (spacePx.value * (Float(1.0) - fraction.value) + reverse.slide(controlFraction) * fraction.value).roundToInt()
+        }
         return (spacePx.value * (Float(1.0) - (adjusts ? visibleFraction : fraction.value))).roundToInt()
     }
 }
@@ -73,9 +90,9 @@ final class FloatingBar {
 
 extension Modifier {
     /// Slides a floating bar at the top of the screen up and away as it hides.
-    func slidingAway(_ bar: FloatingBar) -> Modifier {
+    func slidingAway(_ bar: FloatingBar, underlay: Bool = false) -> Modifier {
         return graphicsLayer {
-            translationY = -bar.heightPx.value * (Float(1.0) - bar.visibleFraction)
+            translationY = -bar.displacement(underlay: underlay)
         }
     }
 
