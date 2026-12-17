@@ -25,9 +25,11 @@ public struct GeometryReader : View, Renderable {
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
         let geometry = remember { GeometryReaderState() }
+        let bar = geometryBar()
+        let area = bar == nil ? nil : EnvironmentValues.shared._safeArea
         UpdateGeometryReaderSafeArea(geometry)
         Box(modifier: context.modifier.fillSize().onGloballyPositioned {
-            geometry.update(size: $0.size, frame: $0.boundsInRoot())
+            geometry.updateNavigation($0, area: area, bar: bar)
         }) {
             if geometry.isPositioned {
                 // Constructing the proxy must not read its frame or safe area. The content decides

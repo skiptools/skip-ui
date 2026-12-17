@@ -10,6 +10,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -66,6 +69,22 @@ internal class GeometryReaderState : GeometryValues {
         }
     }
 
+    // Sample the slide and the frame in the same layout pass. Keep the scroll
+    // container's original padding intact while reporting the moving safe edge.
+    fun updateNavigation(coordinates: LayoutCoordinates, area: SafeArea?, bar: FloatingBar?) {
+        update(coordinates.size, coordinates.boundsInRoot())
+        if (bar == null || area == null) return
+        val frame = coordinates.boundsInWindow()
+        val safe = area.safeBoundsPx
+        val bounds = area.presentationBoundsPx
+        val current = area.currentSafeBoundsPx(bar)
+        val local = SafeArea(bounds, safe.copy(
+            top = if (frame.top <= current.top + .5f) safe.top - bar.slidePx else bounds.top,
+            bottom = if (frame.bottom >= current.bottom - .5f) safe.bottom else bounds.bottom
+        ))
+        updateSafeArea(local)
+    }
+
     /** Compare inset distances, while other safe-area consumers retain their absolute bounds. */
     fun updateSafeArea(area: SafeArea?) {
         insets.value = if (area == null) GeometryReaderInsets() else GeometryReaderInsets(
@@ -112,5 +131,21 @@ internal data class GeometryReaderInsets(
  */
 @Composable
 internal fun UpdateGeometryReaderSafeArea(geometry: GeometryReaderState) {
-    geometry.updateSafeArea(EnvironmentValues.shared._safeArea)
+    if (geometryBar() == null) geometry.updateSafeArea(geometrySafeArea())
+}
+
+// A scrolling row crosses the viewport edges without acquiring their insets.
+// Only change the geometry proxy. The scroll container still needs the actual
+// safe bounds to position content and draw under the bars.
+@Composable internal fun geometryBar(): FloatingBar? {
+    val env = EnvironmentValues.shared
+    return if (env._layoutImplementationVersion >= 3 && !env._isVerticalScrollContent) env._floatingTopBar else null
+}
+
+@Composable internal fun geometrySafeArea(): SafeArea? {
+    val env = EnvironmentValues.shared
+    val area = env._safeArea ?: return null
+    if (env._layoutImplementationVersion < 3 || !env._isVerticalScrollContent) return area
+    val bounds = area.presentationBoundsPx
+    return SafeArea(bounds, area.safeBoundsPx.copy(top = bounds.top, bottom = bounds.bottom))
 }

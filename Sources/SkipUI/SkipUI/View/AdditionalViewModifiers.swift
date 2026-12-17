@@ -1047,12 +1047,14 @@ extension View {
         #if SKIP
         return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
             let geometry = remember { GeometryReaderState() }
+            let bar = geometryBar()
+            let safeArea = bar == nil ? nil : EnvironmentValues.shared._safeArea
             UpdateGeometryReaderSafeArea(geometry)
             ObserveGeometryChange(geometry, transform: transform, action: action)
 
             var updatedContext = context
             updatedContext.modifier = context.modifier.onGloballyPositioned {
-                geometry.update(size: $0.size, frame: $0.boundsInRoot())
+                geometry.updateNavigation($0, area: safeArea, bar: bar)
             }
             renderable.Render(context: updatedContext)
         })

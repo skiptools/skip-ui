@@ -25,8 +25,7 @@ import kotlin.math.roundToInt
 /// stay where they are (see `IgnoresSafeAreaLayout`). Its values are snapshot state read only while laying out and
 /// drawing, so that the slide follows the bar's size without recomposing anything.
 ///
-/// The content's safe area doesn't shrink while the bar is hidden: only the layout padding gives the space back. So
-/// a `GeometryReader` beneath a hidden bar still reports the bar's height in `safeAreaInsets.top`, where iOS reports less.
+/// Keep the full expansion for scroll padding. Geometry readers and adjacency probes use the current layout edge.
 final class FloatingBar {
     /// How far the bar shows, from 0 when hidden to 1 when shown.
     let fraction: State<Float>
@@ -42,8 +41,8 @@ final class FloatingBar {
     }
 
     /// How much of its space the bar has given back to its content as it slides away, in pixels.
-    var slidePx: Float {
-        return spacePx.value * (Float(1.0) - fraction.value)
+    var slidePx: Int {
+        return (spacePx.value * (Float(1.0) - fraction.value)).roundToInt()
     }
 }
 
@@ -70,7 +69,7 @@ extension Modifier {
     /// The inset is applied while laying out, so the content moves with the bar without recomposing.
     func floatingBarTopPadding(_ bar: FloatingBar, topPx: Float) -> Modifier {
         return layout { measurable, constraints in
-            let top = max(0, (topPx - bar.slidePx).roundToInt())
+            let top = max(0, topPx.roundToInt() - bar.slidePx)
             let placeable = measurable.measure(constraints.offset(vertical: -top))
             return layout(width: placeable.width, height: min(constraints.maxHeight, placeable.height + top)) {
                 placeable.place(x: 0, y: top)

@@ -46,7 +46,7 @@ struct SafeArea: Equatable, CustomStringConvertible {
     let absoluteSystemBarEdges: Edge.Set
 
     /// Bounds that scrolling content may scroll beneath, beyond the safe bounds, because the safe area on that edge is due to
-    /// `safeAreaInset` or `safeAreaPadding` rather than app chrome. Equal to the safe bounds where there is nothing to scroll beneath.
+    /// a floating bar, `safeAreaInset` or `safeAreaPadding`. Equal to the safe bounds where there is nothing to scroll beneath.
     let scrollableBoundsPx: Rect
 
     /// The presentation root's layout, which tells where it is in the current layout pass.
@@ -56,14 +56,18 @@ struct SafeArea: Equatable, CustomStringConvertible {
     /// right, as in `absoluteSystemBarEdges`. Edges that `safeAreaInset` or `safeAreaPadding` set from a view's bounds
     /// follow that view instead.
     let rootRelativeEdges: Edge.Set
+    let topAnchor: NavigationAnchor?
+    let bottomAnchor: NavigationAnchor?
 
-    init(presentation: Rect, safe: Rect, absoluteSystemBars: Edge.Set = [], scrollable: Rect? = nil, presentationLayout: PresentationLayout? = nil, rootRelativeEdges: Edge.Set = .all) {
+    init(presentation: Rect, safe: Rect, absoluteSystemBars: Edge.Set = [], scrollable: Rect? = nil, presentationLayout: PresentationLayout? = nil, rootRelativeEdges: Edge.Set = .all, topAnchor: NavigationAnchor? = nil, bottomAnchor: NavigationAnchor? = nil) {
         self.presentationBoundsPx = presentation
         self.safeBoundsPx = safe
         self.absoluteSystemBarEdges = absoluteSystemBars
         self.scrollableBoundsPx = scrollable ?? safe
         self.presentationLayout = presentationLayout
         self.rootRelativeEdges = rootRelativeEdges
+        self.topAnchor = topAnchor
+        self.bottomAnchor = bottomAnchor
     }
 
     /// The safe bounds as of the current layout pass, for comparing with bounds measured in it.
@@ -71,21 +75,24 @@ struct SafeArea: Equatable, CustomStringConvertible {
     /// The safe area is composed from the presentation root's bounds as of an earlier layout pass. The root may have
     /// moved or resized since, as when the keyboard animates and the root is padded above it, so each root-relative safe
     /// edge moves with the corresponding edge of the root. Other edges keep their composed position.
-    func currentSafeBoundsPx() -> Rect {
-        guard let current = presentationLayout?.boundsInWindow() else {
-            return safeBoundsPx
-        }
+    func currentSafeBoundsPx(floatingTopBar: FloatingBar?) -> Rect {
+        let current = presentationLayout?.boundsInWindow() ?? presentationBoundsPx
         var (left, top, right, bottom) = safeBoundsPx
+        top -= Float(floatingTopBar?.slidePx ?? 0)
         if rootRelativeEdges.contains(.leading) {
             left += current.left - presentationBoundsPx.left
         }
-        if rootRelativeEdges.contains(.top) {
+        if let topAnchor {
+            top += topAnchor.topDelta
+        } else if rootRelativeEdges.contains(.top) {
             top += current.top - presentationBoundsPx.top
         }
         if rootRelativeEdges.contains(.trailing) {
             right += current.right - presentationBoundsPx.right
         }
-        if rootRelativeEdges.contains(.bottom) {
+        if let bottomAnchor {
+            bottom += bottomAnchor.bottomDelta
+        } else if rootRelativeEdges.contains(.bottom) {
             bottom += current.bottom - presentationBoundsPx.bottom
         }
         return Rect(left: left, top: top, right: right, bottom: bottom)
@@ -117,7 +124,7 @@ struct SafeArea: Equatable, CustomStringConvertible {
             scrollRight = value
             systemBarEdges.remove(.trailing)
         }
-        return SafeArea(presentation: presentationBoundsPx, safe: Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight), absoluteSystemBars: systemBarEdges, scrollable: Rect(top: scrollTop, left: scrollLeft, bottom: scrollBottom, right: scrollRight), presentationLayout: presentationLayout, rootRelativeEdges: rootRelativeEdges)
+        return SafeArea(presentation: presentationBoundsPx, safe: Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight), absoluteSystemBars: systemBarEdges, scrollable: Rect(top: scrollTop, left: scrollLeft, bottom: scrollBottom, right: scrollRight), presentationLayout: presentationLayout, rootRelativeEdges: rootRelativeEdges, topAnchor: topAnchor, bottomAnchor: bottomAnchor)
     }
 
     /// Lets scrolling content scroll beneath a floating bar at the top, as far as `top`.
@@ -125,7 +132,73 @@ struct SafeArea: Equatable, CustomStringConvertible {
     /// Scroll views then extend beneath the bar and pad their content by its space, so that hiding the bar never resizes them.
     func scrollingBeneathTop(to top: Float) -> SafeArea {
         let (scrollLeft, scrollTop, scrollRight, scrollBottom) = scrollableBoundsPx
-        return SafeArea(presentation: presentationBoundsPx, safe: safeBoundsPx, absoluteSystemBars: absoluteSystemBarEdges, scrollable: Rect(top: min(scrollTop, top), left: scrollLeft, bottom: scrollBottom, right: scrollRight), presentationLayout: presentationLayout, rootRelativeEdges: rootRelativeEdges)
+        return SafeArea(presentation: presentationBoundsPx, safe: safeBoundsPx, absoluteSystemBars: absoluteSystemBarEdges, scrollable: Rect(top: min(scrollTop, top), left: scrollLeft, bottom: scrollBottom, right: scrollRight), presentationLayout: presentationLayout, rootRelativeEdges: rootRelativeEdges, topAnchor: topAnchor, bottomAnchor: bottomAnchor)
+    }
+
+    /// Convert the measured bars to root coordinates once, at the container boundary.
+    /// Only edges expanded into system bars start at the presentation boundary. A nested
+    /// stack starts inside its parent’s bars. Floating controls let scroll views draw
+    /// through to the previous safe edge while keeping the first and last rows reachable.
+    /// When a sibling separates the container from an edge, anchor that bar to
+    /// the container instead. It no longer follows changes to the root edge.
+    func insettingBars(expanded: Edge.Set, container: NavigationBounds? = nil, bounds: Rect? = nil, top: Float = Float(0.0), bottom: Float = Float(0.0), leading: Float = Float(0.0), isRTL: Bool = false, floatingTop: Bool = false, floatingBottom: Bool = false) -> SafeArea {
+        var edges = absoluteSystemBarEdges
+        let bounds = container?.value ?? bounds
+        var relative = rootRelativeEdges
+        var (outerLeft, outerTop, outerRight, outerBottom) = presentationBoundsPx
+        var topAnchor = self.topAnchor
+        var bottomAnchor = self.bottomAnchor
+        var (left, upper, right, lower) = safeBoundsPx
+        var (scrollLeft, scrollTop, scrollRight, scrollBottom) = scrollableBoundsPx
+        if top > 0 {
+            let start = expanded.contains(Edge.Set.top) ? presentationBoundsPx.top : upper
+            let origin = max(start, bounds?.top ?? start)
+            if origin > start {
+                outerTop = origin
+                relative.remove(.top)
+            }
+            if let container { topAnchor = NavigationAnchor(container: container, origin: origin) }
+            upper = max(upper, origin + top)
+            scrollTop = floatingTop ? max(safeBoundsPx.top, origin) : upper
+            edges.remove(.top)
+        }
+        // When the keyboard covers the tab bar its measured inset becomes
+        // zero, but a sibling below the tabs still limits the viewport.
+        if bottom > 0 || (bounds?.bottom ?? lower) < lower - Float(0.5) {
+            let end = expanded.contains(Edge.Set.bottom) ? presentationBoundsPx.bottom : lower
+            let origin = min(end, bounds?.bottom ?? end)
+            if origin < end {
+                outerBottom = origin
+                relative.remove(.bottom)
+            }
+            if let container { bottomAnchor = NavigationAnchor(container: container, origin: origin) }
+            lower = min(lower, origin - bottom)
+            scrollBottom = floatingBottom ? min(safeBoundsPx.bottom, origin) : lower
+            edges.remove(.bottom)
+        }
+        if leading > 0 {
+            if isRTL {
+                if let bounds, bounds.right < right {
+                    right = bounds.right
+                    outerRight = right
+                    relative.remove(.trailing)
+                }
+                right -= leading
+                scrollRight = right
+                edges.remove(.trailing)
+            } else {
+                if let bounds, bounds.left > left {
+                    left = bounds.left
+                    outerLeft = left
+                    relative.remove(.leading)
+                }
+                left += leading
+                scrollLeft = left
+                edges.remove(.leading)
+            }
+        }
+        let outer = Rect(top: outerTop, left: outerLeft, bottom: outerBottom, right: outerRight)
+        return SafeArea(presentation: outer, safe: Rect(top: upper, left: left, bottom: lower, right: right), absoluteSystemBars: edges, scrollable: Rect(top: scrollTop, left: scrollLeft, bottom: scrollBottom, right: scrollRight), presentationLayout: presentationLayout, rootRelativeEdges: relative, topAnchor: topAnchor, bottomAnchor: bottomAnchor)
     }
 
     /// The safe area of content that `safeAreaInset` or `safeAreaPadding` insets by the given amounts within the given bounds.
@@ -135,6 +208,8 @@ struct SafeArea: Equatable, CustomStringConvertible {
         var systemBarEdges = absoluteSystemBarEdges
         // Inset edges are set from the given bounds, which need not follow the presentation root
         var rootRelativeEdges = self.rootRelativeEdges
+        var topAnchor = self.topAnchor
+        var bottomAnchor = self.bottomAnchor
         var (safeLeft, safeTop, safeRight, safeBottom) = safeBoundsPx
         var (scrollLeft, scrollTop, scrollRight, scrollBottom) = scrollableBoundsPx
         let tolerance = Float(0.1)
@@ -144,12 +219,14 @@ struct SafeArea: Equatable, CustomStringConvertible {
             safeTop = max(safeTop, bounds.top) + top
             systemBarEdges.remove(.top)
             rootRelativeEdges.remove(.top)
+            topAnchor = nil
         }
         if bottom > Float(0.0) {
             scrollBottom = bounds.bottom < safeBottom - tolerance ? bounds.bottom : max(max(bounds.bottom, scrollBottom), systemBarEdges.contains(.bottom) ? presentationBoundsPx.bottom : safeBottom)
             safeBottom = min(safeBottom, bounds.bottom) - bottom
             systemBarEdges.remove(.bottom)
             rootRelativeEdges.remove(.bottom)
+            bottomAnchor = nil
         }
         // Horizontal edges are physical here; `absoluteSystemBarEdges` uses leading for left, as `insetting` does
         if left > Float(0.0) {
@@ -164,7 +241,7 @@ struct SafeArea: Equatable, CustomStringConvertible {
             systemBarEdges.remove(.trailing)
             rootRelativeEdges.remove(.trailing)
         }
-        return SafeArea(presentation: presentationBoundsPx, safe: Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight), absoluteSystemBars: systemBarEdges, scrollable: Rect(top: scrollTop, left: scrollLeft, bottom: scrollBottom, right: scrollRight), presentationLayout: presentationLayout, rootRelativeEdges: rootRelativeEdges)
+        return SafeArea(presentation: presentationBoundsPx, safe: Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight), absoluteSystemBars: systemBarEdges, scrollable: Rect(top: scrollTop, left: scrollLeft, bottom: scrollBottom, right: scrollRight), presentationLayout: presentationLayout, rootRelativeEdges: rootRelativeEdges, topAnchor: topAnchor, bottomAnchor: bottomAnchor)
     }
 
     var description: String {
