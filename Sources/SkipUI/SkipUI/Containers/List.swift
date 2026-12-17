@@ -228,6 +228,7 @@ public final class List : View, Renderable {
                     let scrollBottomPadding = ignoresSafeAreaEdges.contains(.bottom) ? 0.0 : Double(bottomExpansion.value)
                     EnvironmentValues.shared.setValues {
                         $0.clearScrollContainerValues()
+                        $0.set_isVerticalScrollContent(true)
                         // The edge effects belong to the list, not to scroll containers in its rows
                         $0.set_scrollEdgeEffects(nil)
                         if scrollTopPadding > 0.0 || scrollBottomPadding > 0.0 {

@@ -67,10 +67,10 @@ public struct ViewThatFits : View, Renderable {
                     var idealWidth = 0
                     var idealHeight = 0
                     if axes.contains(.horizontal) {
-                        idealWidth = measurables[i].maxIntrinsicWidth(Constraints.Infinity)
+                        idealWidth = idealSizeForFit(measurables[i], horizontal: true)
                     }
                     if axes.contains(.vertical) {
-                        idealHeight = measurables[i].maxIntrinsicHeight(Constraints.Infinity)
+                        idealHeight = idealSizeForFit(measurables[i], horizontal: false)
                     }
                     if fits(measuredWidth: idealWidth, measuredHeight: idealHeight) {
                         chosenIndex = i
