@@ -22,6 +22,10 @@ final class AndroidViewScopeIdentityTests: SkipUITestCase {
         composeRule.setContent { ScopeIdentityParent(scenario: scenario).Compose() }
         composeRule.onNodeWithTag("add-0").performClick()
         composeRule.onNodeWithTag("count-0").assertTextEquals("1")
+        if scenario == .retained {
+            // A skipped evaluation must not discard the loop's identity.
+            composeRule.onNodeWithTag("same").performClick()
+        }
         composeRule.onNodeWithTag("toggle").performClick()
         composeRule.onNodeWithTag("count-0").assertTextEquals("\(expected)")
     }
@@ -55,6 +59,14 @@ final class AndroidViewScopeIdentityTests: SkipUITestCase {
 
     func testBindingReorder() throws { checkCounter(.binding) }
     func testRangeInsertion() throws { checkCounter(.range) }
+    func testRetainedForEachReorder() throws { checkCounter(.retained) }
+
+    func testOverrideRefreshesNestedScope() throws {
+        composeRule.setContent { NestedOverrideParent().Compose() }
+        composeRule.onNodeWithTag("title").assertTextEquals("A")
+        composeRule.onNodeWithTag("toggle").performClick()
+        composeRule.onNodeWithTag("title").assertTextEquals("B")
+    }
 
     private func checkRestore(scoped: Bool) {
         let tester = StateRestorationTester(composeRule)
@@ -71,12 +83,41 @@ final class AndroidViewScopeIdentityTests: SkipUITestCase {
         composeRule.onNodeWithTag("count-1").assertTextEquals("1")
     }
 
+    private func checkOverride(_ placement: ScopePlacement) {
+        composeRule.setContent { ScopeOverrideParent(placement: placement).Compose() }
+        let button = placement == .automatic ? "auto-child-button" : "add-0"
+        let label = placement == .automatic ? "auto-child-count" : "count-0"
+        let expected = placement == .automatic ? "count 1" : "1"
+        if placement == .section {
+            composeRule.onNodeWithTag("add-1").performClick()
+        }
+        composeRule.onNodeWithTag(button).performClick()
+        composeRule.onNodeWithTag(label).assertTextEquals(expected)
+        composeRule.onNodeWithTag("same").performClick()
+        composeRule.onNodeWithTag(label).assertTextEquals(expected)
+        composeRule.onNodeWithTag("bump").performClick()
+        composeRule.onNodeWithTag(label).assertTextEquals(expected)
+        if placement == .section {
+            composeRule.onNodeWithTag("count-1").assertTextEquals("1")
+        }
+    }
+
     func testRestoreAfterScopedInsertion() throws {
         checkRestore(scoped: true)
     }
 
     func testRestoreAfterUnscopedInsertion() throws {
         checkRestore(scoped: false)
+    }
+
+    func testDirectScopeKeepsStateAcrossOverride() throws { checkOverride(.direct) }
+    func testNestedScopeKeepsStateAcrossOverride() throws { checkOverride(.nested) }
+    func testSectionHeaderAndFooterKeepStateAcrossOverride() throws { checkOverride(.section) }
+
+    func testGeneratedScopeKeepsStateAcrossOverride() throws {
+        try requireGeneratedScopes()
+        XCTAssertTrue((AutoStatefulChild() as Any) is AndroidAutoScope)
+        checkOverride(.automatic)
     }
 }
 
@@ -99,8 +140,41 @@ struct ScopeInsertionParent: View {
     }
 }
 
+enum ScopePlacement {
+    case direct, nested, section, automatic
+}
+
+// SKIP @noviewscope
+struct ScopeOverrideParent: View {
+    let placement: ScopePlacement
+    @State var version = 0
+    @State var other = 0
+
+    var body: some View {
+        VStack {
+            Text("other \(other)")
+            Button("Same") { other += 1 }.accessibilityIdentifier("same")
+            Button("Bump") { version += 1 }.accessibilityIdentifier("bump")
+            switch placement {
+            case .direct:
+                ScopeIdentityCounter(index: 0).androidViewScope().androidEquatable(recomposeOverride: version)
+            case .nested:
+                VStack { ScopeIdentityCounter(index: 0).androidViewScope() }.androidEquatable(recomposeOverride: version)
+            case .section:
+                Section { Text("Body") } header: {
+                    ScopeIdentityCounter(index: 0).androidViewScope()
+                } footer: {
+                    ScopeIdentityCounter(index: 1).androidViewScope()
+                }.androidEquatable(recomposeOverride: version)
+            case .automatic:
+                AutoStatefulChild().androidEquatable(recomposeOverride: version)
+            }
+        }
+    }
+}
+
 enum ScopeScenario {
-    case stacks, animated, branches, idChange, reorder, binding, range
+    case stacks, animated, branches, idChange, reorder, binding, range, retained
 }
 
 // SKIP @noviewscope
@@ -122,6 +196,7 @@ struct ScopeIdentityCounter: View, Equatable {
 struct ScopeIdentityParent: View {
     let scenario: ScopeScenario
     @State var items = [0, 1]
+    @State var tick = 0
     @State var flag = false
 
     var body: some View {
@@ -174,7 +249,46 @@ struct ScopeIdentityParent: View {
                 ForEach(flag ? -1..<2 : 0..<2, id: \.self) { index in
                     ScopeIdentityCounter(index: index).androidViewScope()
                 }
+            case .retained:
+                Button("Same \(tick)") { tick += 1 }.accessibilityIdentifier("same")
+                ForEach(items, id: \.self) { index in
+                    ScopeIdentityCounter(index: index).androidViewScope()
+                }.androidEquatable(recomposeOverride: items)
             }
+        }
+    }
+}
+
+final class NestedOverrideModel {
+    var title = "A"
+}
+
+// Exercise the generated protocol even with a released transpiler.
+// SKIP @noviewscope
+struct NestedOverrideTitle: View, AndroidAutoScope {
+    let model: NestedOverrideModel
+
+    func androidAutoScopeInputsEqual(_ other: Any) -> Bool {
+        return (other as? NestedOverrideTitle)?.model === model
+    }
+
+    var body: some View {
+        VStack { Text(model.title).accessibilityIdentifier("title") }
+    }
+}
+
+struct NestedOverrideParent: View {
+    let model = NestedOverrideModel()
+    @State var version = 0
+
+    var body: some View {
+        VStack {
+            Button("Change") {
+                model.title = "B"
+                version += 1
+            }.accessibilityIdentifier("toggle")
+            VStack { NestedOverrideTitle(model: model) }
+                .androidEquatable(recomposeOverride: version)
         }
     }
 }

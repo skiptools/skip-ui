@@ -3,6 +3,7 @@
 import Foundation
 #if SKIP
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.remember
 import androidx.compose.ui.layout.onPlaced
 #endif
@@ -82,8 +83,13 @@ public final class ForEach : View, Renderable, LazyItemFactory {
         guard !EvaluateOptions(options).isKeepForEach else {
             return listOf(self)
         }
-        let identityNamespace = remember { ForEachIdentityNamespace() }
-        let isLazy = EvaluateOptions(options).lazyItemLevel != nil
+        let evaluateOptions = EvaluateOptions(options)
+        // Retained content can skip this entire call between refreshes, forgetting a
+        // remembered namespace. Its builder location still identifies the loop.
+        let identityNamespace: Any = evaluateOptions.isRetainedContent
+            ? currentCompositeKeyHashCode
+            : remember { ForEachIdentityNamespace() }
+        let isLazy = evaluateOptions.lazyItemLevel != nil
 
         // ForEach views might contain nested lazy item factories such as Sections or other ForEach instances. They also
         // might contain more than one view per iteration, which isn't supported by Compose lazy processing. We execute
@@ -259,7 +265,7 @@ public final class ForEach : View, Renderable, LazyItemFactory {
     private func taggedRenderable(
         for renderable: Renderable,
         defaultTag: Any?,
-        identityNamespace: ForEachIdentityNamespace? = nil
+        identityNamespace: Any? = nil
     ) -> Renderable {
         guard let defaultTag else {
             return renderable
@@ -295,10 +301,10 @@ final class ForEachIdentityNamespace {
 }
 
 final class ForEachIdentityModifier: RenderModifier {
-    let namespace: ForEachIdentityNamespace
+    let namespace: Any
     let identity: Any
 
-    init(namespace: ForEachIdentityNamespace, identity: Any) {
+    init(namespace: Any, identity: Any) {
         self.namespace = namespace
         self.identity = identity
         super.init(action: { renderable, context in
