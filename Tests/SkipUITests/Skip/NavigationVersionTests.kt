@@ -36,6 +36,7 @@ class NavigationVersionTests {
                             bar = EnvironmentValues.shared._floatingTopBar
                             Box(it.modifier.fillMaxSize())
                         }.navigationTitle("Version")
+                            .toolbarMinimizationBehavior(ToolbarMinimizationBehavior.onScrollDown, ToolbarPlacement.navigationBar)
                             .Compose(ctx)
                     }
                 }
@@ -47,6 +48,7 @@ class NavigationVersionTests {
         val height = rule.onNodeWithTag("skip_ui_automation_tab_bar", useUnmergedTree = true).fetchSemanticsNode().size.height
         assertEquals(expected, renderedVersion)
         assertEquals(expected >= 2, bar != null)
+        assertEquals(expected >= 3, bar?.minimizer != null)
         assertEquals(with(rule.density) { (if (expected >= 3) 64 else 80).dp.roundToPx() }, height)
     }
 }
