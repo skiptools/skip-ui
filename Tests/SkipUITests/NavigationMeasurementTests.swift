@@ -16,6 +16,8 @@ final class NavigationMeasurementTests: SkipUITestCase {
 
     func testInlineBarTracksCustomHeight() throws { checkBar(large: false, nested: false) }
     func testLargeBarTracksCustomHeight() throws { checkBar(large: true, nested: false) }
+    func testInlineBarInTabTracksCustomHeight() throws { checkBar(large: false, nested: true) }
+    func testLargeBarInTabTracksCustomHeight() throws { checkBar(large: true, nested: true) }
 
     // SKIP INSERT: @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
     private func checkBar(large: Bool, nested: Bool) {
