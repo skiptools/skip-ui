@@ -54,12 +54,16 @@ final class FloatingBar {
 
 /// Remembers a floating bar against `edge` that shows unless `isHidden`, animating between the two with `animation`.
 @Composable func rememberFloatingBar(edge: VerticalEdge, isHidden: Bool, animation: Animation?, label: String) -> FloatingBar {
+    // The returned state stays the same as its target changes, so that layouts reading it keep observing it
+    let fraction = animateFloatAsState(targetValue: isHidden ? Float(0.0) : Float(1.0), animationSpec: floatingBarSlideSpec(animation), label: label)
+    return remember { FloatingBar(edge: edge, fraction: fraction) }
+}
+
+/// The spec a floating bar slides with for `animation`.
+func floatingBarSlideSpec(_ animation: Animation?) -> FiniteAnimationSpec<Float> {
     let spec = animation?.asAnimationSpec()
     // A slide runs one way and ends, so a non-finite spec, such as one that repeats forever, snaps instead
-    let finiteSpec: FiniteAnimationSpec<Float> = spec is FiniteAnimationSpec ? spec as! FiniteAnimationSpec<Float> : snap()
-    // The returned state stays the same as its target changes, so that layouts reading it keep observing it
-    let fraction = animateFloatAsState(targetValue: isHidden ? Float(0.0) : Float(1.0), animationSpec: finiteSpec, label: label)
-    return remember { FloatingBar(edge: edge, fraction: fraction) }
+    return spec is FiniteAnimationSpec ? spec as! FiniteAnimationSpec<Float> : snap()
 }
 
 extension Modifier {
