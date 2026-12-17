@@ -352,7 +352,6 @@ public struct NavigationStack : View, Renderable {
         // a background of their own then drop their default one, so that the effects show through
         let scrollEdgeEffectBars = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self) }
         let scrollEdgeEffectBarsCollector = PreferenceCollector<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self, state: scrollEdgeEffectBars)
-        let scrollEdgeEffectBarBounds = remember { ScrollEdgeEffectBarBounds() }
         let topBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.top) && topBarPreferences?.background == nil && topBarPreferences?.backgroundVisibility != Visibility.visible
         let bottomBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.bottom) && bottomBarPreferences?.background == nil && bottomBarPreferences?.backgroundVisibility != Visibility.visible
 
@@ -391,7 +390,6 @@ public struct NavigationStack : View, Renderable {
         let barSpace = remember { mutableStateOf(Float(0.0)) }
         let behavior = version >= 3 ? topBarPreferences?.minimization : nil
         let minimize = behavior == ToolbarMinimizationBehavior.onScrollDown || behavior == ToolbarMinimizationBehavior.onScrollUp
-        let scroll = topBarPreferences?.scrollableState ?? bottomBarPreferences?.scrollableState
         let restoreAtEdge = topBarPreferences?.restoration == ToolbarMinimizationRestoration.atScrollEdge
         let reverseTitle: ReverseTitle?
         if showsTopBar && !isInlineTitleDisplayMode && behavior == ToolbarMinimizationBehavior.onScrollUp {
@@ -402,11 +400,10 @@ public struct NavigationStack : View, Renderable {
         }
         let minimizer: ToolbarMinimization?
         if showsTopBar && minimize {
-            minimizer = remember(behavior, restoreAtEdge, scroll, reverseTitle) {
-                ToolbarMinimization(down: behavior == ToolbarMinimizationBehavior.onScrollDown, atEdge: restoreAtEdge, scroll: scroll, reverseTitle: reverseTitle) { barSpace.value }
+            minimizer = remember(behavior, restoreAtEdge, reverseTitle) {
+                ToolbarMinimization(down: behavior == ToolbarMinimizationBehavior.onScrollDown, atEdge: restoreAtEdge, reverseTitle: reverseTitle) { barSpace.value }
             }
-            minimizer.RestoreOnShow(hidden: isTopBarFloatingHidden)
-            minimizer.RestoreAtTop()
+            minimizer.ObserveScroll(hidden: isTopBarFloatingHidden)
             modifier = modifier.nestedScroll(minimizer)
         } else {
             minimizer = nil
@@ -417,6 +414,7 @@ public struct NavigationStack : View, Renderable {
         modifier = modifier.then(context.modifier)
         let adjusts = topBarPreferences?.adjustment != ToolbarMinimizationSafeAreaAdjustment.disabled
         let floatingTopBar = rememberFloatingBar(isHidden: isTopBarFloatingHidden, animation: Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation, label: "NavigationTopBarSlide", spacePx: barSpace, minimizer: minimizer, adjusts: adjusts)
+        let scrollEdgeEffectBarBounds = remember(floatingTopBar) { ScrollEdgeEffectBarBounds(bar: floatingTopBar) }
         let controlsHidden = minimizer?.hidden?.value == true
         let barHidden = isTopBarFloatingHidden || (controlsHidden && reverseTitle?.expanded?.value != true)
         let topBar: @Composable (Modifier) -> Void = { measurement in

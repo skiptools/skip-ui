@@ -2,6 +2,7 @@
 package skip.ui
 
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -31,7 +32,10 @@ class ToolbarBoundaryTests {
     private val hide = mutableStateOf(false)
 
     private fun install(behavior: ToolbarMinimizationBehavior?, status: Int = 0, banner: Int = 0, config: (View) -> View = { it }) {
+        rule.runOnUiThread { rule.activity.enableEdgeToEdge() }
+        lateinit var owner: android.view.View
         rule.setContent {
+            owner = androidx.compose.ui.platform.LocalView.current
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 PresentationRoot(context = ComposeContext()) { ctx ->
                     Column(Modifier.fillMaxSize()) {
@@ -62,9 +66,10 @@ class ToolbarBoundaryTests {
         rule.waitForIdle()
         if (status > 0) {
             rule.runOnIdle {
+                // Dispatch directly to Compose so the decor cannot consume or replace the test inset.
                 val mask = androidx.core.view.WindowInsetsCompat.Type.statusBars()
                 val insets = androidx.core.view.WindowInsetsCompat.Builder().setInsets(mask, androidx.core.graphics.Insets.of(0, status, 0, 0)).setVisible(mask, true).build()
-                androidx.core.view.ViewCompat.dispatchApplyWindowInsets(rule.activity.window.decorView, insets)
+                androidx.core.view.ViewCompat.dispatchApplyWindowInsets(owner, insets)
             }
             rule.waitForIdle()
         }
@@ -80,6 +85,66 @@ class ToolbarBoundaryTests {
     private fun drag(step: Float, count: Int) {
         rule.onAllNodesWithTag("reverse").onFirst().performTouchInput { down(center); repeat(count) { moveBy(Offset(0f, step)) }; advanceEventTime(200); up() }
         rule.waitForIdle()
+    }
+
+    @Test fun nestedHeadersStayAboveRowsAndPushOffBelowLocalInset() {
+        fun section(tag: String, count: Int) = Section(header = ComposeView { ctx ->
+            Box(ctx.modifier.fillMaxWidth().height(24.dp).testTag(tag).background(androidx.compose.ui.graphics.Color.Green))
+        }) {
+            ComposeBuilder { row ->
+                repeat(count) { Color.red.frame(height = 48.0).listRowBackground(Color.red).Compose(row) }
+                ComposeResult.ok
+            }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                PresentationRoot(context = ComposeContext()) { ctx ->
+                    NavigationStack {
+                        ComposeView { c ->
+                            bar = EnvironmentValues.shared._floatingTopBar
+                            Column(c.modifier.fillMaxSize()) {
+                                Spacer(Modifier.height(80.dp))
+                                List {
+                                    Section(isExpanded = Binding.constant(true), header = { Text(verbatim = "Group") }, content = {
+                                        ComposeBuilder { group ->
+                                            section("first", 3).Compose(group)
+                                            section("second", 60).Compose(group)
+                                            ComposeResult.ok
+                                        }
+                                    })
+                                }.listStyle(ListStyle.plain).safeAreaInset(edge = VerticalEdge.top, spacing = 0.0) {
+                                    ComposeView { filter -> Box(filter.modifier.fillMaxWidth().height(80.dp).testTag("filter")) }
+                                }.Compose(c.content())
+                            }
+                        }.navigationTitle("Title")
+                            .navigationBarTitleDisplayMode(NavigationBarItem.TitleDisplayMode.inline_)
+                            .toolbarMinimizationBehavior(ToolbarMinimizationBehavior.onScrollDown, ToolbarPlacement.navigationBar)
+                    }.Compose(ctx)
+                }
+            }
+        }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val list = rule.onNode(hasScrollToIndexAction())
+        // Keep the enclosing header in the viewport while the first row
+        // moves under the nested header. Compose still draws the parent last.
+        list.performScrollToIndex(1)
+        list.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, 34f) }
+        rule.waitForIdle()
+        for (fraction in listOf(1f, 0f)) {
+            rule.runOnIdle { bar!!.minimizer!!.visible.floatValue = fraction }
+            val top = bounds("filter").bottom
+            val first = bounds("first")
+            assertEquals(top + 8f, first.top, 1f)
+            assertEquals(android.graphics.Color.GREEN, pixels(first.center.y.toInt()).single())
+        }
+        // Move the next section halfway into the pinned header's 40 px slot.
+        val edge = bounds("filter").bottom
+        val distance = bounds("second").top - 8f - edge - 20f
+        list.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, distance) }
+        rule.waitForIdle()
+        assertEquals(edge + 28f, bounds("second").top, 1f)
+        // The outgoing header may be clipped at the top of the viewport.
+        assertEquals(bounds("second").top - 16f, bounds("first").bottom, 1f)
     }
 
     @Test fun statusStripMatchesCollapsedBar() {
@@ -126,7 +191,12 @@ class ToolbarBoundaryTests {
         val header = checkNotNull(bar)
         assertEquals(if (minimize == null) 1f else 0f, header.controlFraction, .01f)
         val height = header.heightPx.value + (header.minimizer?.reverseTitle?.removed(header) ?: 0f)
-        assertTrue(height > 0)
+        // Even a hidden bar leaves the device's status inset intact.
+        val status = rule.runOnIdle {
+            val insets = androidx.core.view.ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
+            insets?.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())?.top?.toFloat() ?: 0f
+        }
+        assertTrue(height > status)
         assertEquals(1, mounts)
         for (hidden in listOf(true, false)) {
             rule.mainClock.autoAdvance = false
@@ -143,7 +213,7 @@ class ToolbarBoundaryTests {
             }
             rule.mainClock.autoAdvance = true
             rule.waitForIdle()
-            assertEquals(if (hidden) 0f else height, bodyTop, .5f)
+            assertEquals(if (hidden) status else height, bodyTop, .5f)
             if (hidden) assertEquals(height, bar!!.displacement(underlay = false), .5f)
             else assertEquals(1f, bar!!.controlFraction, .01f)
         }
@@ -154,13 +224,14 @@ class ToolbarBoundaryTests {
 
     private fun banner(behavior: ToolbarMinimizationBehavior) {
         install(behavior, banner = 100)
+        val bannerTop = rule.onNodeWithTag("banner").fetchSemanticsNode().positionInRoot.y
         val edit = rule.onNodeWithTag("edit", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         drag(-20f, 15)
         if (behavior == ToolbarMinimizationBehavior.onScrollUp) drag(10f, 45)
         assertEquals(0f, bar!!.visibleFraction, .01f)
-        assertEquals(listOf(android.graphics.Color.BLUE), pixels(10, 50, 90).distinct())
+        assertEquals(listOf(android.graphics.Color.BLUE), pixels(bannerTop.toInt() + 10, bannerTop.toInt() + 50, bannerTop.toInt() + 90).distinct())
         val shift = bar!!.displacement(underlay = false)
-        for (y in listOf(edit.center.y - shift, 50f, 90f)) {
+        for (y in listOf(edit.center.y - shift, bannerTop + 50f, bannerTop + 90f)) {
             rule.onAllNodes(isRoot()).onFirst().performTouchInput { click(Offset(edit.center.x, y)) }
             rule.waitForIdle()
         }

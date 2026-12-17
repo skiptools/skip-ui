@@ -115,7 +115,7 @@ public final class Table<ObjectType, ID> : View, Renderable where ObjectType: Id
 
         let key: (Int) -> String = { composeBundleString(for: data[$0].id) }
         let isCompact = EnvironmentValues.shared.horizontalSizeClass == .compact
-        LazyColumn(state: listState, modifier: modifier) {
+        LazyColumn(state: listState, modifier: modifier.observingToolbarScroll(listState)) {
             if headerSafeAreaHeight.value > 0 {
                 item {
                     RenderHeaderFooter(safeAreaHeight: headerSafeAreaHeight)

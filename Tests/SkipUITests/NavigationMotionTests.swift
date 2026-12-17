@@ -4,6 +4,8 @@ import XCTest
 
 #if SKIP
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -38,25 +40,29 @@ final class NavigationMotionTests: SkipUITestCase {
         let probe = NavigationMotionProbe()
         var height = 0
         composeRule.setContent {
-            PresentationRoot(context: ComposeContext()) { context in
-                NavigationStack {
-                    Group {
-                        if ignore {
-                            MotionContent(list: list).ignoresSafeArea(.container, edges: .top)
-                        } else if padding > 0 {
-                            MotionContent(list: list).safeAreaPadding(.top, padding)
-                        } else {
-                            MotionContent(list: list)
+            // Sample content movement without Android's stretch effect at the edge.
+            // SKIP INSERT: val overscroll = LocalOverscrollFactory provides null
+            CompositionLocalProvider(overscroll) {
+                PresentationRoot(context: ComposeContext()) { context in
+                    NavigationStack {
+                        Group {
+                            if ignore {
+                                MotionContent(list: list).ignoresSafeArea(.container, edges: .top)
+                            } else if padding > 0 {
+                                MotionContent(list: list).safeAreaPadding(.top, padding)
+                            } else {
+                                MotionContent(list: list)
+                            }
                         }
-                    }
-                    .accessibilityIdentifier("motion")
-                    .navigationTitle("Title")
-                    .navigationBarTitleDisplayMode(large ? .large : .inline)
-                    .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
-                    .toolbarMinimizationSafeAreaAdjustment(adjustment, for: .navigationBar)
-                }.material3TopAppBar { options in
-                    options.copy(modifier: options.modifier.onGloballyPositioned { height = $0.size.height })
-                }.composeModifier { $0.nestedScroll(probe) }.Compose(context: context)
+                        .accessibilityIdentifier("motion")
+                        .navigationTitle("Title")
+                        .navigationBarTitleDisplayMode(large ? .large : .inline)
+                        .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
+                        .toolbarMinimizationSafeAreaAdjustment(adjustment, for: .navigationBar)
+                    }.material3TopAppBar { options in
+                        options.copy(modifier: options.modifier.onGloballyPositioned { height = $0.size.height })
+                    }.composeModifier { $0.nestedScroll(probe) }.Compose(context: context)
+                }
             }
         }
         composeRule.waitForIdle()

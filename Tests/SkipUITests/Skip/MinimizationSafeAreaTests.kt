@@ -3,6 +3,7 @@
 package skip.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -129,7 +130,7 @@ class MinimizationSafeAreaTests {
         // The synthetic sheet bounds are in window coordinates, so start the root at (0, 0).
         rule.runOnUiThread { rule.activity.enableEdgeToEdge() }
         val progress = mutableFloatStateOf(1f)
-        val minimizer = ToolbarMinimization(true, false, null) { 64f }
+        val minimizer = ToolbarMinimization(true, false) { 64f }
         val floating = FloatingBar(progress, mutableStateOf(64f), minimizer, true)
         val window = Rect(0f, 40f, 300f, 440f)
         val system = window.copy(top = 64f, bottom = 420f)
@@ -258,8 +259,12 @@ class MinimizationSafeAreaTests {
 
     private fun reverseScroll(reserve: Boolean, status: Int = 0, short: Boolean = false, scroll: Boolean = false) {
         var mounts = 0
+        lateinit var owner: android.view.View
         rule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+            owner = androidx.compose.ui.platform.LocalView.current
+            // Holding the pointer past the edge keeps Android's stretch effect
+            // drawing while the test waits for idle between motion samples.
+            CompositionLocalProvider(LocalDensity provides Density(1f), LocalOverscrollFactory provides null) {
                 PresentationRoot(context = ComposeContext()) { ctx ->
                     NavigationStack {
                         ComposeView { c ->
@@ -293,8 +298,9 @@ class MinimizationSafeAreaTests {
         rule.waitForIdle()
         if (status > 0) {
             rule.runOnIdle {
+                // Dispatch directly to Compose so the decor cannot consume or replace the test inset.
                 val mask = WindowInsetsCompat.Type.statusBars()
-                ViewCompat.dispatchApplyWindowInsets(rule.activity.window.decorView,
+                ViewCompat.dispatchApplyWindowInsets(owner,
                     WindowInsetsCompat.Builder().setInsets(mask, Insets.of(0, status, 0, 0)).setVisible(mask, true).build())
             }
             rule.waitForIdle()
@@ -330,10 +336,12 @@ class MinimizationSafeAreaTests {
         drag(-20f, if (short) 6 else 10)
         val inline = frames.getValue("body").top
         assertTrue(inline in 1f..(height - 1f))
+        // The device can supply its own status bar when we don't inject one.
+        val reclaimed = if (reserve) 0f else bar!!.spacePx.value
+        if (status > 0) assertEquals(inline - status, reclaimed, 1f)
         drag(10f, if (short) 14 else 25)
         rule.onAllNodesWithText("Messages").onFirst().assertIsDisplayed()
         rule.onNodeWithText("Edit").assertDoesNotExist()
-        val reclaimed = if (reserve) 0f else inline - status
         assertEquals(height - reclaimed, frames.getValue("body").top, 1f)
         assertEquals(first - reclaimed, rule.onNodeWithText("Row 0", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y, 1f)
         drag(-10f, 20)
