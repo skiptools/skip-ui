@@ -68,6 +68,11 @@ final class FloatingBar {
         return underlay ? moved : moved + removed
     }
 
+    /// Only content that extends beneath this bar needs to compensate for its slide.
+    func slideForExpansion(_ expandedTopPx: Float) -> Int {
+        return expandedTopPx < safeTopPx.value - Float(0.5) ? slidePx : 0
+    }
+
     /// How much of its space the bar has given back to its content as it slides away, in pixels.
     // Round once so the parent padding and the inverse ISAL offset cancel even at half pixels.
     var slidePx: Int {
@@ -89,6 +94,12 @@ final class FloatingBar {
 }
 
 extension Modifier {
+    @Composable func observingToolbarScroll(_ state: androidx.compose.foundation.gestures.ScrollableState) -> Modifier {
+        // Scroll containers can extend beneath the bar, where _floatingTopBar is cleared.
+        let minimizer = EnvironmentValues.shared._scrollEdgeEffectBarBounds?.bar.minimizer
+        return minimizer?.observe(modifier: self, state: state) ?? self
+    }
+
     /// Slides a floating bar at the top of the screen up and away as it hides.
     func slidingAway(_ bar: FloatingBar, underlay: Bool = false) -> Modifier {
         return graphicsLayer {
