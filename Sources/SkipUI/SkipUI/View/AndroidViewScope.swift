@@ -28,7 +28,8 @@ struct AndroidViewScope: View, Renderable {
     }
 }
 
-/// Compare fresh view instances using the view's equality.
+/// Give Compose a stable key that compares fresh view instances using the transpiler's input
+/// comparison for automatic scopes or the view's own equality for explicit scopes.
 @Stable struct AndroidViewScopeKey: Equatable {
     let view: any View
 
@@ -38,9 +39,10 @@ struct AndroidViewScope: View, Renderable {
         self.view = view
     }
 
+    // Automatic scopes can compare equal even when the views have different identity hashes.
     // SKIP INSERT: override fun hashCode(): Int = view.javaClass.hashCode()
     static func == (lhs: AndroidViewScopeKey, rhs: AndroidViewScopeKey) -> Bool {
-        return type(of: lhs.view) == type(of: rhs.view) && lhs.view == rhs.view
+        return type(of: lhs.view) == type(of: rhs.view) && androidViewInputsEqual(lhs.view, rhs.view)
     }
 }
 
@@ -82,6 +84,56 @@ final class AndroidViewScopeRenderable: Renderable {
         }
     }
     return AndroidViewScopeRenderable(view: view, render: render)
+}
+
+/// A view that the transpiler has determined can be evaluated in its own `AndroidViewScope` wherever it appears.
+///
+/// The transpiler adopts this protocol on views whose body produces a single view that no container inspects, when
+/// automatic view scopes are enabled, and generates `androidAutoScopeInputsEqual(_:)` from the view's inputs.
+///
+/// - Note: Experimental.
+public protocol AndroidAutoScope {
+    /// Whether this view's scope can skip evaluating this view in place of the given view, which it last evaluated.
+    ///
+    /// The transpiler generates this from the properties the view's parent supplies, or from the view's own `==`. The
+    /// default implementation returns false, so that the scope evaluates the view whenever its parent does.
+    func androidAutoScopeInputsEqual(_ other: Any) -> Bool
+}
+
+extension AndroidAutoScope {
+    public func androidAutoScopeInputsEqual(_ other: Any) -> Bool {
+        return false
+    }
+}
+
+/// Whether a view scope can skip evaluating the given view in place of the given previous view.
+///
+/// Uses `AndroidAutoScope.androidAutoScopeInputsEqual(_:)` for views that the transpiler scopes automatically, and `==`
+/// for other views.
+func androidViewInputsEqual(_ view: Any?, _ previous: Any?) -> Bool {
+    if let autoScope = view as? AndroidAutoScope, let previous {
+        return autoScope.androidAutoScopeInputsEqual(previous)
+    }
+    return view == previous
+}
+
+/// Whether evaluating the given view with the given options should return a scope placeholder rather than evaluating the
+/// view's body.
+///
+/// A top-level function rather than a protocol member, so that adopting `AndroidAutoScope` adds no members that could
+/// clash with the view's own.
+///
+/// - Note: Called by transpiled code before syncing the view's state, which happens when the scope evaluates it.
+public func isAndroidAutoScoped(_ view: Any, options: Int) -> Bool {
+    guard view is AndroidAutoScope else {
+        return false
+    }
+    // View.Evaluate returns a Renderable itself rather than a scope placeholder
+    guard !(view is Renderable) else {
+        return false
+    }
+    let evaluateOptions = EvaluateOptions(options)
+    return !evaluateOptions.isEagerUserViews && !evaluateOptions.isScopeBody
 }
 #endif
 

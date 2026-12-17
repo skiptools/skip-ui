@@ -67,10 +67,14 @@ extension View {
     @Composable public func Evaluate(context: ComposeContext, options: Int) -> kotlin.collections.List<Renderable> {
         if let renderable = self as? Renderable {
             return listOf(self)
+        } else if isAndroidAutoScoped(self, options: options) {
+            return listOf(rememberAndroidViewScope(self, options: options))
         } else {
             RecompositionLog.body(self)
+            var bodyOptions = EvaluateOptions(options)
+            bodyOptions.isScopeBody = false
             StateTracking.pushBody()
-            let renderables = body.Evaluate(context: context, options: options)
+            let renderables = body.Evaluate(context: context, options: bodyOptions.value)
             StateTracking.popBody()
             return renderables
         }
