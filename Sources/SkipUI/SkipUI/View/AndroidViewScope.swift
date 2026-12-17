@@ -122,6 +122,8 @@ extension View where Self: Equatable {
     /// Apply container metadata outside the scope, e.g.
     /// `Content().androidViewScope().tabItem { ... }`. Rows inside a `ForEach` keep the `ForEach`'s identity.
     /// An explicit `.id()` evaluates its content eagerly so state survives animated layout changes.
+    /// `.searchable` and `NavigationSplitView` columns look for a `NavigationStack`, so they evaluate a scoped view
+    /// directly, without its scope.
     ///
     /// Compare with `androidEquatable()`, which reuses the view's evaluated content while the view is equal but
     /// doesn't re-evaluate it when state read inside its body changes.
