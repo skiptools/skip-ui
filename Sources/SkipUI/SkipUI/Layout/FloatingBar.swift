@@ -32,35 +32,50 @@ final class FloatingBar {
     /// The bar's height in pixels, including any system bar it covers: how far it slides to leave the screen.
     let heightPx: MutableState<Float> = mutableStateOf(Float(0.0))
     /// The space the bar takes from its content beyond what the content would have without it, in pixels.
-    let spacePx: MutableState<Float> = mutableStateOf(Float(0.0))
+    let spacePx: MutableState<Float>
     /// The top of the safe area the bar gives its content, in root pixels. Only layouts against this edge follow the slide.
     let safeTopPx: MutableState<Float> = mutableStateOf(Float(0.0))
 
-    init(fraction: State<Float>) {
+    let minimizer: ToolbarMinimization?
+    let adjusts: Bool
+
+    init(fraction: State<Float>, spacePx: MutableState<Float>, minimizer: ToolbarMinimization?, adjusts: Bool) {
+        self.spacePx = spacePx
+        self.minimizer = minimizer
+        self.adjusts = adjusts
         self.fraction = fraction
     }
 
+    var controlFraction: Float {
+        return minimizer?.visible?.value ?? Float(1.0)
+    }
+
+    var visibleFraction: Float {
+        return fraction.value * controlFraction
+    }
+
     /// How much of its space the bar has given back to its content as it slides away, in pixels.
+    // Round once so the parent padding and the inverse ISAL offset cancel even at half pixels.
     var slidePx: Int {
-        return (spacePx.value * (Float(1.0) - fraction.value)).roundToInt()
+        return (spacePx.value * (Float(1.0) - (adjusts ? visibleFraction : fraction.value))).roundToInt()
     }
 }
 
 /// Remembers a floating bar that shows unless `isHidden`, animating between the two with `animation`.
-@Composable func rememberFloatingBar(isHidden: Bool, animation: Animation?, label: String) -> FloatingBar {
+@Composable func rememberFloatingBar(isHidden: Bool, animation: Animation?, label: String, spacePx: MutableState<Float>, minimizer: ToolbarMinimization?, adjusts: Bool) -> FloatingBar {
     let spec = animation?.asAnimationSpec()
     // A slide runs one way and ends, so a non-finite spec, such as one that repeats forever, snaps instead
     let finiteSpec: FiniteAnimationSpec<Float> = spec is FiniteAnimationSpec ? spec as! FiniteAnimationSpec<Float> : snap()
     // The returned state stays the same as its target changes, so that layouts reading it keep observing it
     let fraction = animateFloatAsState(targetValue: isHidden ? Float(0.0) : Float(1.0), animationSpec: finiteSpec, label: label)
-    return remember { FloatingBar(fraction: fraction) }
+    return remember(minimizer, adjusts) { FloatingBar(fraction: fraction, spacePx: spacePx, minimizer: minimizer, adjusts: adjusts) }
 }
 
 extension Modifier {
     /// Slides a floating bar at the top of the screen up and away as it hides.
     func slidingAway(_ bar: FloatingBar) -> Modifier {
         return graphicsLayer {
-            translationY = -bar.heightPx.value * (Float(1.0) - bar.fraction.value)
+            translationY = -bar.heightPx.value * (Float(1.0) - bar.visibleFraction)
         }
     }
 
