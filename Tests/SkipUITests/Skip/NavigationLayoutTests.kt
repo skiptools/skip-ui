@@ -123,4 +123,24 @@ class NavigationLayoutTests {
         for (w in 201..215) rule.runOnIdle { size.intValue = w }
         rule.runOnIdle { assertEquals(initial, passes) }
     }
+
+    @Test fun scrollObserverClampsAndNeverConsumes() {
+        for (down in listOf(false, true)) for (edge in listOf(false, true)) {
+            val state = ToolbarMinimization(down, edge, null) { 80f }
+            fun drag(y: Float, available: Float = 0f) {
+                assertEquals(Offset.Zero, state.onPostScroll(Offset(1f, y), Offset(0f, available), NestedScrollSource.UserInput))
+            }
+            val sign = if (down) -1f else 1f
+            drag(0f)
+            assertEquals(1f, state.visible.floatValue)
+            drag(20f * sign)
+            assertEquals(.75f, state.visible.floatValue)
+            drag(200f * sign)
+            assertTrue(state.hidden.value)
+            drag(-40f * sign)
+            assertEquals(if (down && edge) 0f else .5f, state.visible.floatValue)
+            drag(-120f * sign, -sign)
+            assertEquals(1f, state.visible.floatValue)
+        }
+    }
 }
