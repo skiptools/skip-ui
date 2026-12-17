@@ -242,10 +242,10 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     let expandedTopPx = safeArea.safeBoundsPx.top - Float(expansionTop)
     EnvironmentValues.shared.setValues {
         $0.set_safeArea(contentSafeArea)
-        // Adding a new provider invalidates the entire subtree. Only clear a bar we inherited.
+        // Keep the provider stable as adjacency changes. Only content that expands
+        // into the top inset stops moving with the inherited bar.
         if floatingTopBar != nil {
-            // Our content no longer moves with the bar
-            $0.set_floatingTopBar(nil)
+            $0.set_floatingTopBar(expansionTop > 0 ? nil : floatingTopBar)
         }
         return ComposeResult.ok
     } in: {
@@ -290,8 +290,8 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
             // negative value, crashing Constraints.copy. Preserve Infinity and never go below
             // the min constraints
             var floatingTopBarSlide = 0
-            if expansionTop > 0, let floatingTopBar, expandedTopPx < floatingTopBar.safeTopPx.value - Float(0.5) {
-                floatingTopBarSlide = min(expansionTop, floatingTopBar.slidePx)
+            if expansionTop > 0, let floatingTopBar {
+                floatingTopBarSlide = min(expansionTop, floatingTopBar.slideForExpansion(expandedTopPx))
             }
             let expansionTop = expansionTop - floatingTopBarSlide
             let updatedConstraints = constraints.copy(maxWidth: constraint(constraints.maxWidth, adding: expansionLeft + expansionRight, atLeast: constraints.minWidth), maxHeight: constraint(constraints.maxHeight, adding: expansionTop + expansionBottom, atLeast: constraints.minHeight))
