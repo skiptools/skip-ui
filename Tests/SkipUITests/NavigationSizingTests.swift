@@ -6,6 +6,7 @@ import XCTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 
 final class NavigationSizingTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createComposeRule()
@@ -127,8 +128,8 @@ final class NavigationSizingTests: SkipUITestCase {
     func testTabsInVStack() { checkFit(tabs: true) { candidate in VStack { Text("Header"); candidate } } }
     func testStackInHStack() { checkFit(tabs: false) { candidate in HStack { Text("Side"); candidate } } }
     func testTabsInHStack() { checkFit(tabs: true) { candidate in HStack { Text("Side"); candidate } } }
-    func testStackScrollCandidate() { checkFit(tabs: false) { candidate in ScrollView { HStack { candidate } } } }
-    func testTabsScrollCandidate() { checkFit(tabs: true) { candidate in ScrollView { HStack { candidate } } } }
+    func testStackScrollCandidate() { checkFit(tabs: false, scrollCandidate: true) { candidate in ScrollView { HStack { candidate } } } }
+    func testTabsScrollCandidate() { checkFit(tabs: true, scrollCandidate: true) { candidate in ScrollView { HStack { candidate } } } }
     func testStackWidthFrameInScroll() { checkFit(tabs: false, inScroll: true) { $0.frame(width: 180) } }
     func testTabsWidthFrameInScroll() { checkFit(tabs: true, inScroll: true) { $0.frame(width: 180) } }
     func testStackHStackInScroll() { checkFit(tabs: false, inScroll: true) { candidate in HStack { Text("Side"); candidate } } }
@@ -138,7 +139,7 @@ final class NavigationSizingTests: SkipUITestCase {
     func testStackTooTall() { checkFit(tabs: false, fallback: true) { $0.frame(height: 261) } }
     func testTabsTooTall() { checkFit(tabs: true, fallback: true) { $0.frame(height: 261) } }
 
-    private func checkFit(tabs: Bool, axes: Axis.Set = [.horizontal, .vertical], inScroll: Bool = false, fallback: Bool = false, wrap: @escaping (any View) -> any View = { $0 }) {
+    private func checkFit(tabs: Bool, axes: Axis.Set = [.horizontal, .vertical], inScroll: Bool = false, scrollCandidate: Bool = false, fallback: Bool = false, wrap: @escaping (any View) -> any View = { $0 }) {
         composeRule.setContent {
             let candidate: any View = tabs
                 ? TabView { Text("First").tabItem { Text("Tab") } }
@@ -153,7 +154,12 @@ final class NavigationSizingTests: SkipUITestCase {
                 choice.layoutImplementationVersion(3).Compose()
             }
         }
-        composeRule.onNodeWithText(fallback ? "Fallback" : "First").assertIsDisplayed()
+        let selected = composeRule.onNodeWithText(fallback ? "Fallback" : "First")
+        // A window-sized container can center its text below the 260-point viewport.
+        if scrollCandidate {
+            selected.performScrollTo()
+        }
+        selected.assertIsDisplayed()
     }
 
     func testStackIntrinsicQuery() throws {
