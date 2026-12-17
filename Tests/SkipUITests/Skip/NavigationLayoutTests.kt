@@ -26,6 +26,37 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 class NavigationLayoutTests {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun changingBarInsetsRemeasuresListWithoutRecomposingRows() {
+        val expansion = mutableStateOf(EdgeInsets())
+        val base = PaddingValues(start = 7.dp, top = 3.dp, end = 11.dp, bottom = 5.dp)
+        val padding = ListScrollPadding(base, expansion)
+        val state = LazyListState()
+        var firstRowCompositions = 0
+        rule.setContent {
+            LazyColumn(Modifier.size(200.dp, 300.dp), state = state, contentPadding = padding) {
+                items(30) { index ->
+                    if (index == 0) SideEffect { firstRowCompositions++ }
+                    Box(Modifier.size(40.dp))
+                }
+            }
+        }
+        rule.waitForIdle()
+        val initial = firstRowCompositions
+        assertTrue(initial > 0)
+        for (extra in listOf(112, 93, 64, 112, 0)) {
+            rule.runOnIdle { expansion.value = EdgeInsets(top = extra.toDouble(), bottom = extra / 2.0) }
+            rule.runOnIdle {
+                with(rule.density) {
+                    assertEquals((3 + extra).dp.roundToPx(), state.layoutInfo.beforeContentPadding)
+                    assertEquals((5 + extra / 2.0).dp.roundToPx(), state.layoutInfo.afterContentPadding)
+                }
+                assertEquals(initial, firstRowCompositions)
+            }
+        }
+        assertEquals(11.dp, padding.calculateLeftPadding(LayoutDirection.Rtl))
+        assertEquals(7.dp, padding.calculateRightPadding(LayoutDirection.Rtl))
+    }
+
     // Exercise the same composition through resizes, tab-to-rail changes, IME overlap and RTL.
     @Test fun measuredBarsAndBodyAgreeOnEveryPass() {
         data class Case(val top: Int, val bottom: Int, val rail: Boolean, val rtl: Boolean, val ime: Int)
