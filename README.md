@@ -466,6 +466,21 @@ public struct Material3NavigationBarOptions {
 }
 
 extension View {
+    public func material3ProgressIndicator(_ options: @Composable (Material3ProgressIndicatorOptions) -> Material3ProgressIndicatorOptions) -> some View
+}
+
+public struct Material3ProgressIndicatorOptions {
+    public var wavy: Bool
+    public var modifier: androidx.compose.ui.Modifier
+    public var color: androidx.compose.ui.graphics.Color
+    public var gapSize: androidx.compose.ui.unit.Dp
+    public var amplitude: (Float) -> Float // determinate wavy indicators
+    public var indeterminateAmplitude: Float // indeterminate wavy indicators
+    public var wavelength: androidx.compose.ui.unit.Dp
+    public var waveSpeed: androidx.compose.ui.unit.Dp? // nil moves one wavelength per second
+}
+
+extension View {
     public func material3SegmentedButton(_ options: @Composable (Material3SegmentedButtonOptions) -> Material3SegmentedButtonOptions) -> some View
 }
 
@@ -569,6 +584,39 @@ struct MyContentModifier : ContentModifier {
     ...
 }
 ```
+
+### Material 3 wavy progress indicators
+
+Material 3 Expressive provides wavy progress indicators for both [linear](https://developer.android.com/reference/kotlin/androidx/compose/material3/LinearWavyProgressIndicator.composable) and [circular](https://developer.android.com/reference/kotlin/androidx/compose/material3/CircularWavyProgressIndicator.composable) styles. You can enable waves at the root of your app and still use `.progressViewStyle` to choose the shape of each `ProgressView`.
+
+In both Skip Lite and Skip Fuse, apply `.material3ProgressIndicator` to a progress view or a container.
+
+```swift
+ProgressView(value: 0.4)
+    #if os(Android)
+    .material3ProgressIndicator { $0.copy(wavy: true) }
+    #endif
+```
+
+The closure receives the [Material 3 wave defaults](https://developer.android.com/reference/kotlin/androidx/compose/material3/WavyProgressIndicatorDefaults) for the indicator being rendered. Use `copy` to change any of these settings.
+
+* **Amplitude** controls wave height from `0` (flat) to `1` (full height). For determinate indicators, `amplitude` takes a closure that receives the progress fraction from `0` to `1`. By default the wave is flat at 10% or less and 95% or more, and full height in between. For indeterminate indicators, `indeterminateAmplitude` takes a constant `Float` and defaults to `1`.
+* **Wavelength** (`wavelength`) is the distance between successive peaks. The defaults are 40dp for determinate linear indicators, 20dp for indeterminate linear indicators, and 15dp for circular indicators. Compose fits a whole number of waves around a circle, with a minimum of five. At SkipUI’s default circular size of 20dp, increasing the default wavelength won’t spread the peaks any farther apart.
+* **Wave speed** (`waveSpeed`) is measured in dp per second. The default, `nil`, moves the wave by one wavelength per second, even if you change `wavelength`.
+* **Gap size** (`gapSize`) is the space between the active indicator and its track. It defaults to 4dp and applies to both standard and wavy indicators.
+
+Skip Fuse accepts `Float` values in dp for `gapSize` and `wavelength`, and in dp per second for `waveSpeed`. Skip Lite uses Compose’s `Dp` type for all three. For example, use `$0.copy(wavy: true, gapSize: 8)` in Fuse and `$0.copy(wavy: true, gapSize: 8.dp)` in Lite. For the Compose-specific `modifier` and `color` options, use the Lite API directly or through a `ContentModifier` in Fuse. In either mode, you can use `.tint` to change the indicator color.
+
+This example doubles the wavelength and keeps the wave at half height for both determinate and indeterminate linear indicators.
+
+```swift
+.material3ProgressIndicator { options in
+    options.copy(wavy: true, amplitude: { _ in Float(0.5) },
+                 indeterminateAmplitude: Float(0.5), wavelength: options.wavelength * 2)
+}
+```
+
+To slow the wave to one wavelength every four seconds, use `$0.copy(wavy: true, waveSpeed: $0.wavelength / 4)`.
 
 ### Material Effects
 
