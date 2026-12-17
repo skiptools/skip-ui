@@ -99,6 +99,7 @@ public struct ScrollView : View, Renderable {
         var effectiveScrollAxes: Axis.Set = []
         if wantsVerticalScroll {
             // Fill the height so a drag below short content still reaches the scroll node, which `pullRefresh` listens to.
+            scrollModifier = scrollModifier.observingToolbarScroll(scrollState)
             if lazyScrollLayout == nil {
                 scrollModifier = scrollModifier.fillMaxHeight().verticalScroll(scrollState, enabled: !isScrollDisabled)
             }

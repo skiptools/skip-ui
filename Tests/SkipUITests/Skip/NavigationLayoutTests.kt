@@ -126,7 +126,7 @@ class NavigationLayoutTests {
 
     @Test fun scrollObserverClampsAndNeverConsumes() {
         for (down in listOf(false, true)) for (edge in listOf(false, true)) {
-            val state = ToolbarMinimization(down, edge, null) { 80f }
+            val state = ToolbarMinimization(down, edge) { 80f }
             fun drag(y: Float, available: Float = 0f) {
                 assertEquals(Offset.Zero, state.onPostScroll(Offset(1f, y), Offset(0f, available), NestedScrollSource.UserInput))
             }
