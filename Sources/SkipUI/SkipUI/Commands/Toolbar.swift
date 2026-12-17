@@ -259,6 +259,28 @@ public enum ToolbarPlacement: Int, Equatable {
     case tabBar = 3 // For bridging
 }
 
+public enum ToolbarMinimizationBehavior: Int, Hashable {
+    case automatic, onScrollDown, onScrollUp, never
+}
+
+public enum ToolbarMinimizationRestoration: Int, Hashable {
+    case automatic, atScrollEdge
+}
+
+public enum ToolbarMinimizationSafeAreaAdjustment: Int, Hashable {
+    case automatic, enabled, disabled
+}
+
+#if SKIP
+func toolbarMinimization(_ view: any View, _ preferences: ToolbarBarPreferences, for bars: [ToolbarPlacement]) -> any View {
+    // SwiftUI currently supports minimization only on the navigation bar.
+    guard bars.isEmpty || bars.contains(ToolbarPlacement.automatic) || bars.contains(ToolbarPlacement.navigationBar) else {
+        return view
+    }
+    return view.preference(key: ToolbarPreferenceKey.self, value: ToolbarPreferences(navigationBar: preferences))
+}
+#endif
+
 public enum ToolbarRole {
     case automatic
     case navigationStack
@@ -330,6 +352,60 @@ extension View {
 
     public func toolbar(_ visibility: Visibility, for bars: ToolbarPlacement...) -> any View {
         return _toolbarVisibility(visibility, for: bars)
+    }
+
+    public func toolbarMinimizationBehavior(_ behavior: ToolbarMinimizationBehavior, for bars: ToolbarPlacement...) -> any View {
+        #if SKIP
+        return toolbarMinimization(self, ToolbarBarPreferences(minimization: behavior), for: bars)
+        #else
+        return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func toolbarMinimizationBehavior(bridgedValue: Int, bridgedPlacements: [Int]) -> any View {
+        #if SKIP
+        let value = ToolbarMinimizationBehavior(rawValue: bridgedValue) ?? .automatic
+        return toolbarMinimization(self, ToolbarBarPreferences(minimization: value), for: bridgedPlacements.compactMap { ToolbarPlacement(rawValue: $0) })
+        #else
+        return self
+        #endif
+    }
+
+    public func toolbarMinimizationRestoration(_ restoration: ToolbarMinimizationRestoration, for bars: ToolbarPlacement...) -> any View {
+        #if SKIP
+        return toolbarMinimization(self, ToolbarBarPreferences(restoration: restoration), for: bars)
+        #else
+        return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func toolbarMinimizationRestoration(bridgedValue: Int, bridgedPlacements: [Int]) -> any View {
+        #if SKIP
+        let value = ToolbarMinimizationRestoration(rawValue: bridgedValue) ?? .automatic
+        return toolbarMinimization(self, ToolbarBarPreferences(restoration: value), for: bridgedPlacements.compactMap { ToolbarPlacement(rawValue: $0) })
+        #else
+        return self
+        #endif
+    }
+
+    public func toolbarMinimizationSafeAreaAdjustment(_ adjustment: ToolbarMinimizationSafeAreaAdjustment, for bars: ToolbarPlacement...) -> any View {
+        #if SKIP
+        return toolbarMinimization(self, ToolbarBarPreferences(adjustment: adjustment), for: bars)
+        #else
+        return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func toolbarMinimizationSafeAreaAdjustment(bridgedValue: Int, bridgedPlacements: [Int]) -> any View {
+        #if SKIP
+        let value = ToolbarMinimizationSafeAreaAdjustment(rawValue: bridgedValue) ?? .automatic
+        return toolbarMinimization(self, ToolbarBarPreferences(adjustment: value), for: bridgedPlacements.compactMap { ToolbarPlacement(rawValue: $0) })
+        #else
+        return self
+        #endif
     }
 
     public func toolbarVisibility(_ visibility: Visibility) -> any View {
@@ -570,6 +646,9 @@ struct ToolbarPreferences: Equatable {
 }
 
 struct ToolbarBarPreferences: Equatable {
+    let minimization: ToolbarMinimizationBehavior?
+    let restoration: ToolbarMinimizationRestoration?
+    let adjustment: ToolbarMinimizationSafeAreaAdjustment?
     let visibility: Visibility?
     let background: ShapeStyle?
     let backgroundVisibility: Visibility?
@@ -578,7 +657,10 @@ struct ToolbarBarPreferences: Equatable {
     let scrollableState: ScrollableState?
     let visibilityAnimation: Animation?
 
-    init(visibility: Visibility? = nil, background: ShapeStyle? = nil, backgroundVisibility: Visibility? = nil, colorScheme: ColorScheme? = nil, isSystemBackground: Bool? = nil, scrollableState: ScrollableState? = nil, visibilityAnimation: Animation? = nil) {
+    init(minimization: ToolbarMinimizationBehavior? = nil, restoration: ToolbarMinimizationRestoration? = nil, adjustment: ToolbarMinimizationSafeAreaAdjustment? = nil, visibility: Visibility? = nil, background: ShapeStyle? = nil, backgroundVisibility: Visibility? = nil, colorScheme: ColorScheme? = nil, isSystemBackground: Bool? = nil, scrollableState: ScrollableState? = nil, visibilityAnimation: Animation? = nil) {
+        self.minimization = minimization
+        self.restoration = restoration
+        self.adjustment = adjustment
         self.visibility = visibility
         self.background = background
         self.backgroundVisibility = backgroundVisibility
@@ -589,12 +671,12 @@ struct ToolbarBarPreferences: Equatable {
     }
 
     func reduce(_ next: ToolbarBarPreferences) -> ToolbarBarPreferences {
-        return ToolbarBarPreferences(visibility: next.visibility ?? visibility, background: next.background ?? background, backgroundVisibility: next.backgroundVisibility ?? backgroundVisibility, colorScheme: next.colorScheme ?? colorScheme, isSystemBackground: next.isSystemBackground ?? isSystemBackground, scrollableState: next.scrollableState ?? scrollableState, visibilityAnimation: next.visibilityAnimation ?? visibilityAnimation)
+        return ToolbarBarPreferences(minimization: next.minimization ?? minimization, restoration: next.restoration ?? restoration, adjustment: next.adjustment ?? adjustment, visibility: next.visibility ?? visibility, background: next.background ?? background, backgroundVisibility: next.backgroundVisibility ?? backgroundVisibility, colorScheme: next.colorScheme ?? colorScheme, isSystemBackground: next.isSystemBackground ?? isSystemBackground, scrollableState: next.scrollableState ?? scrollableState, visibilityAnimation: next.visibilityAnimation ?? visibilityAnimation)
     }
 
     public static func ==(lhs: ToolbarBarPreferences, rhs: ToolbarBarPreferences) -> Bool {
         // Don't compare on background because it will never compare equal
-        return lhs.visibility == rhs.visibility && lhs.backgroundVisibility == rhs.backgroundVisibility && (lhs.background != nil) == (rhs.background != nil) && lhs.colorScheme == rhs.colorScheme && lhs.isSystemBackground == rhs.isSystemBackground && lhs.scrollableState == rhs.scrollableState && lhs.visibilityAnimation == rhs.visibilityAnimation
+        return lhs.minimization == rhs.minimization && lhs.restoration == rhs.restoration && lhs.adjustment == rhs.adjustment && lhs.visibility == rhs.visibility && lhs.backgroundVisibility == rhs.backgroundVisibility && (lhs.background != nil) == (rhs.background != nil) && lhs.colorScheme == rhs.colorScheme && lhs.isSystemBackground == rhs.isSystemBackground && lhs.scrollableState == rhs.scrollableState && lhs.visibilityAnimation == rhs.visibilityAnimation
     }
 }
 
