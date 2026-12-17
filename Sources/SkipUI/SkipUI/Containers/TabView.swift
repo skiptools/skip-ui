@@ -347,7 +347,6 @@ public struct TabView : View, Renderable {
                                     // off the screen, but gives back only the space above the system navigation bar, which
                                     // content still avoids, as on iOS
                                     let heightPx = Float(size.height)
-                                    bottomBarHeightPx.value = heightPx
                                     floatingTabBar.heightPx.value = heightPx
                                     floatingTabBar.spacePx.value = max(Float(0.0), heightPx - systemBottomPx)
                                 }
@@ -355,11 +354,12 @@ public struct TabView : View, Renderable {
                             .onGloballyPositionedInWindow { bounds in
                                 let lt = layoutTypeState.value
                                 if lt == NavigationSuiteType.NavigationBar {
-                                    // A floating bar's position is recorded by the box holding it, as its own bounds move
-                                    // as it slides
-                                    if !floatsTabBar {
+                                    // A floating bar's bounds move as it slides, so it records them only while fully shown.
+                                    // While it is hidden, its content keeps the space it had
+                                    if !floatsTabBar || floatingTabBar.fraction.value >= Float(1.0) {
                                         bottomBarTopPx.value = bounds.top
                                         bottomBarHeightPx.value = bounds.bottom - bounds.top
+                                        floatingTabBar.safeEdgePx.value = bounds.top
                                     }
                                     tabNavLeadingEndPx.value = Float(0.0)
                                 } else if lt == NavigationSuiteType.NavigationRail {
@@ -557,14 +557,8 @@ public struct TabView : View, Renderable {
                             return
                         }
                         if floatsTabBar {
-                            // The outer box records where the bar sits, while the bar inside it slides
-                            Box(modifier: Modifier.fillMaxWidth().onGloballyPositionedInWindow { bounds in
-                                bottomBarTopPx.value = bounds.top
-                                floatingTabBar.safeEdgePx.value = bounds.top
-                            }) {
-                                Box(modifier: Modifier.fillMaxWidth().slidingAway(floatingTabBar).hiddenBarSemantics(isHidden: isTabBarFloatingHidden)) {
-                                    tabBar(reducedTabBarPreferences, isTabBarFloatingHidden)
-                                }
+                            Box(modifier: Modifier.fillMaxWidth().slidingAway(floatingTabBar).hiddenBarSemantics(isHidden: isTabBarFloatingHidden)) {
+                                tabBar(reducedTabBarPreferences, isTabBarFloatingHidden)
                             }
                         } else {
                             tabBar(reducedTabBarPreferences, false)
