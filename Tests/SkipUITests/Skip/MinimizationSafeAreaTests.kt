@@ -249,4 +249,96 @@ class MinimizationSafeAreaTests {
         }
     }
 
+    @Test fun reverseScrollRestoresLargeTitleWithoutInlineControls() = reverseScroll(false)
+    @Test fun reverseScrollCanRetainControlSpace() = reverseScroll(true)
+
+    @Test fun reverseScrollBelowStatusBar() = reverseScroll(false, status = 24)
+    @Test fun reverseScrollSettlesFromPartlyHidden() = reverseScroll(false, short = true)
+    @Test fun reverseScrollView() = reverseScroll(false, scroll = true)
+
+    private fun reverseScroll(reserve: Boolean, status: Int = 0, short: Boolean = false, scroll: Boolean = false) {
+        var mounts = 0
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                PresentationRoot(context = ComposeContext()) { ctx ->
+                    NavigationStack {
+                        ComposeView { c ->
+                            bar = EnvironmentValues.shared._floatingTopBar
+                            Box(c.modifier.fillMaxSize()) {
+                                marker("body").Compose(c.content())
+                                val rows = if (scroll) ScrollView {
+                                    VStack(spacing = 0.0) { ComposeBuilder { d ->
+                                        for (i in 0..59) Text(verbatim = "Row $i").frame(height = 48.0).Compose(d)
+                                        ComposeResult.ok
+                                    } }
+                                } else List(indexRange = 0..59, indexedContent = { i ->
+                                    Text(verbatim = "Row $i").frame(height = 48.0)
+                                }).listStyle(ListStyle.plain)
+                                rows.accessibilityIdentifier("reverse").Compose(c.content())
+                            }
+                        }.navigationTitle("Messages")
+                            .navigationBarTitleDisplayMode(NavigationBarItem.TitleDisplayMode.large)
+                            .toolbar { ToolbarItem(ToolbarItemPlacement.topBarTrailing) {
+                                ComposeView { d ->
+                                    remember { ++mounts }
+                                    Text(verbatim = "Edit").Compose(d)
+                                }
+                            } }
+                            .toolbarMinimizationBehavior(ToolbarMinimizationBehavior.onScrollUp, ToolbarPlacement.navigationBar)
+                            .toolbarMinimizationSafeAreaAdjustment(if (reserve) ToolbarMinimizationSafeAreaAdjustment.disabled else ToolbarMinimizationSafeAreaAdjustment.automatic, ToolbarPlacement.navigationBar)
+                    }.Compose(ctx)
+                }
+            }
+        }
+        rule.waitForIdle()
+        if (status > 0) {
+            rule.runOnIdle {
+                val mask = WindowInsetsCompat.Type.statusBars()
+                ViewCompat.dispatchApplyWindowInsets(rule.activity.window.decorView,
+                    WindowInsetsCompat.Builder().setInsets(mask, Insets.of(0, status, 0, 0)).setVisible(mask, true).build())
+            }
+            rule.waitForIdle()
+        }
+        val initialMounts = mounts
+        val target = rule.onAllNodesWithTag("reverse").onFirst()
+        val height = frames.getValue("body").top
+        val first = rule.onNodeWithText("Row 0", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+        rule.onNodeWithText("Edit").assertIsDisplayed()
+        fun row() = rule.onNodeWithText("Row 3", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+        fun drag(step: Float, count: Int) {
+            target.performTouchInput { down(center) }
+            var previous = row()
+            fun checkStep(limit: Float) {
+                val current = row()
+                assertTrue("row moved from $previous to $current", kotlin.math.abs(current - previous) <= limit + 1f)
+                previous = current
+            }
+            repeat(count) {
+                target.performTouchInput { moveBy(Offset(0f, step)) }
+                rule.waitForIdle()
+                checkStep(kotlin.math.abs(step))
+            }
+            rule.mainClock.autoAdvance = false
+            target.performTouchInput { advanceEventTime(200); up() }
+            repeat(20) {
+                rule.mainClock.advanceTimeByFrame()
+                checkStep(20f)
+            }
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+        }
+        drag(-20f, if (short) 6 else 10)
+        val inline = frames.getValue("body").top
+        assertTrue(inline in 1f..(height - 1f))
+        drag(10f, if (short) 14 else 25)
+        rule.onAllNodesWithText("Messages").onFirst().assertIsDisplayed()
+        rule.onNodeWithText("Edit").assertDoesNotExist()
+        val reclaimed = if (reserve) 0f else inline - status
+        assertEquals(height - reclaimed, frames.getValue("body").top, 1f)
+        assertEquals(first - reclaimed, rule.onNodeWithText("Row 0", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y, 1f)
+        drag(-10f, 20)
+        rule.onNodeWithText("Edit").assertIsDisplayed()
+        assertTrue(initialMounts > 0)
+        assertEquals(initialMounts, mounts)
+    }
 }

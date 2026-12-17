@@ -393,10 +393,17 @@ public struct NavigationStack : View, Renderable {
         let minimize = behavior == ToolbarMinimizationBehavior.onScrollDown || behavior == ToolbarMinimizationBehavior.onScrollUp
         let scroll = topBarPreferences?.scrollableState ?? bottomBarPreferences?.scrollableState
         let restoreAtEdge = topBarPreferences?.restoration == ToolbarMinimizationRestoration.atScrollEdge
+        let reverseTitle: ReverseTitle?
+        if showsTopBar && !isInlineTitleDisplayMode && behavior == ToolbarMinimizationBehavior.onScrollUp {
+            let state = scrollBehavior.state
+            reverseTitle = remember(state) { ReverseTitle(state: state) }
+        } else {
+            reverseTitle = nil
+        }
         let minimizer: ToolbarMinimization?
         if showsTopBar && minimize {
-            minimizer = remember(behavior, restoreAtEdge, scroll) {
-                ToolbarMinimization(down: behavior == ToolbarMinimizationBehavior.onScrollDown, atEdge: restoreAtEdge, scroll: scroll) { barSpace.value }
+            minimizer = remember(behavior, restoreAtEdge, scroll, reverseTitle) {
+                ToolbarMinimization(down: behavior == ToolbarMinimizationBehavior.onScrollDown, atEdge: restoreAtEdge, scroll: scroll, reverseTitle: reverseTitle) { barSpace.value }
             }
             minimizer.RestoreOnShow(hidden: isTopBarFloatingHidden)
             minimizer.RestoreAtTop()
@@ -411,6 +418,7 @@ public struct NavigationStack : View, Renderable {
         let adjusts = topBarPreferences?.adjustment != ToolbarMinimizationSafeAreaAdjustment.disabled
         let floatingTopBar = rememberFloatingBar(isHidden: isTopBarFloatingHidden, animation: Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation, label: "NavigationTopBarSlide", spacePx: barSpace, minimizer: minimizer, adjusts: adjusts)
         let controlsHidden = minimizer?.hidden?.value == true
+        let barHidden = isTopBarFloatingHidden || (controlsHidden && reverseTitle?.expanded?.value != true)
         let topBar: @Composable (Modifier) -> Void = { measurement in
             let animation: Animation = Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation ?? Animation.linear(duration: 0)
             let animationSpec: AnimationSpec<Any> = animation.asAnimationSpec()
@@ -418,7 +426,7 @@ public struct NavigationStack : View, Renderable {
             let topBarEnter = moveEdgeTop.asEnterTransition(spec: animationSpec)
             let topBarExit = moveEdgeTop.asExitTransition(spec: animationSpec)
             // A floating bar hidden at runtime stays visible here and slides away instead, without resizing the content
-            AnimatedVisibility(visible: showsTopBar, modifier: Modifier.fillMaxWidth().slidingAway(floatingTopBar).hiddenBarSemantics(isHidden: isTopBarFloatingHidden || controlsHidden), enter: topBarEnter, exit: topBarExit, label: "NavigationTopBar") {
+            AnimatedVisibility(visible: showsTopBar, modifier: Modifier.fillMaxWidth().slidingAway(floatingTopBar).hiddenBarSemantics(isHidden: barHidden), enter: topBarEnter, exit: topBarExit, label: "NavigationTopBar") {
                 // Derived, so that the bar recomposes when content starts or stops scrolling beneath it, not on every
                 // scrolled pixel. Keyed on the remembered state, because the default scroll behaviors are new on each composition
                 let topBarState = scrollBehavior.state
@@ -683,9 +691,11 @@ public struct NavigationStack : View, Renderable {
 
             // Keep bars local to the entry so a push or pop animates the correct set of preferences.
             NavigationLayout(modifier: modifier.background(Color.background.colorImpl()).fillMaxSize(), keyboard: windowKeyboardInsets(), top: {
+                let status = hasAbsoluteTopSystemBar ? windowSafeDrawingInsets().getTop(density) : 0
                 // A translated toolbar must neither paint over nor take taps from a sibling.
                 let boundary = hasAbsoluteTopSystemBar ? Modifier : Modifier.clipToBounds()
-                Box(modifier: boundary.onGloballyPositioned { scrollEdgeEffectBarBounds.topBarBottomPx.value = $0.boundsInRoot().bottom }) {
+                let header = boundary.then(reverseTitle?.modifier(statusPx: status, bar: floatingTopBar) ?? Modifier)
+                Box(modifier: header.onGloballyPositioned { scrollEdgeEffectBarBounds.topBarBottomPx.value = $0.boundsInRoot().bottom }) {
                     topBar(Modifier)
                 }
             }, navigation: {
@@ -742,7 +752,7 @@ public struct NavigationStack : View, Renderable {
                                 .zIndex(Float(1.0))
                                 .align(androidx.compose.ui.Alignment.TopCenter)
                                 .clipToBounds()
-                                .slidingAway(floatingTopBar)
+                                .slidingAway(floatingTopBar, underlay: true)
                                 .fillMaxWidth()
                                 .height(with(density) { topHeight.toDp() })
                                 .background(topBarUnderlayColor)
