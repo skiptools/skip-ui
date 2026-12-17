@@ -53,6 +53,9 @@ class NavigationFrameTests {
     @Test fun bridgedTitlelessHint() = first("bridgedTitlelessHint")
     @Test fun hinted() = first("hinted")
     @Test fun nested() = first("nested")
+    @Test fun tab() = first("tab")
+    @Test fun tabInsideStack() = first("tabInside")
+    @Test fun inlineTabInsideStack() = first("inlineTabInside")
 
     private fun first(kind: String) {
         val trace = Trace()
@@ -68,6 +71,10 @@ class NavigationFrameTests {
                         val view = when(kind) {
                             "untitled", "titlelessHint", "bridgedTitlelessHint" -> trace.marker
                             "hidden" -> titled.toolbarVisibility(Visibility.hidden, ToolbarPlacement.navigationBar)
+                            "tabInside", "inlineTabInside" -> TabView {
+                                val selected = if (kind == "tabInside") trace.marker.navigationTitle("Test") else titled
+                                selected.tabItem { Text(verbatim = "Tab") }
+                            }
                             "nested" -> ComposeView { titled.Compose(it) }
                             else -> titled
                         }
@@ -78,6 +85,7 @@ class NavigationFrameTests {
                     "titlelessHint" -> stack.navigationStackLayoutHints().layoutImplementationVersion(3).Compose(context)
                     "bridgedTitlelessHint" -> stack.navigationStackLayoutHints(Text(verbatim = ""), bridgedExpectedTitleDisplayMode = null).layoutImplementationVersion(3).Compose(context)
                     "hinted" -> stack.navigationStackLayoutHints(Text(verbatim = "Test"), ToolbarTitleDisplayMode.inline_).layoutImplementationVersion(3).Compose(context)
+                    "tab" -> TabView { ComposeBuilder { stack.tabItem { Text(verbatim = "Tab") }.Compose(it) } }.layoutImplementationVersion(3).Compose(context)
                     else -> stack.layoutImplementationVersion(3).Compose(context)
                 }
             }
@@ -97,6 +105,54 @@ class NavigationFrameTests {
             } else {
                 assertTrue(trace.placements.last() > 0)
             }
+        }
+    }
+
+    @Test fun revisitTab() {
+        val selected = mutableIntStateOf(0)
+        val trace = Trace()
+        val mode = mutableStateOf(NavigationBarItem.TitleDisplayMode.inline_)
+        rule.setContent {
+            PresentationRoot(context = ComposeContext()) { context ->
+                TabView(selection = Binding({ selected.intValue }, { selected.intValue = it })) {
+                    ComposeBuilder { ctx ->
+                        NavigationStack {
+                            ComposeBuilder { inner ->
+                                ComposeView {
+                                    trace.marker.navigationTitle("Title").navigationBarTitleDisplayMode(mode.value).Compose(it)
+                                }.Compose(inner)
+                            }
+                        }.tabItem { Text(verbatim = "One") }.tag(0).Compose(ctx)
+                        Text(verbatim = "Other").tabItem { Text(verbatim = "Two") }.tag(1).Compose(ctx)
+                    }
+                }.layoutImplementationVersion(3).Compose(context)
+            }
+        }
+        var original = 0
+        rule.runOnIdle {
+            original = trace.placements.last()
+            assertEquals(listOf(original), trace.placements.distinct())
+            selected.intValue = 1
+        }
+        rule.runOnIdle {
+            println("restore = fresh ${trace.placements}")
+            trace.placements.clear()
+            selected.intValue = 0
+        }
+        rule.runOnIdle {
+            println("restore = warm ${trace.placements}")
+            assertEquals(listOf(original), trace.placements.distinct())
+            selected.intValue = 1
+        }
+        rule.runOnIdle {
+            trace.placements.clear()
+            mode.value = NavigationBarItem.TitleDisplayMode.large
+            selected.intValue = 0
+        }
+        rule.runOnIdle {
+            println("restore = changed ${trace.placements}")
+            assertEquals(1, trace.placements.distinct().size)
+            assertTrue(trace.placements.first() > original)
         }
     }
 

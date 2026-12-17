@@ -33,6 +33,55 @@ class NavigationRegressionTests {
         }
     }
 
+    @Test fun subcomposedTabLabelAndIcon() {
+        show {
+            TabView {
+                Text(verbatim = "Page").tabItem {
+                    Label(title = {
+                        Text(verbatim = "Explore").background {
+                            EllipticalGradient(colors = skip.lib.arrayOf(Color.red, Color.blue))
+                        }
+                    }, icon = { Image(systemName = "house") })
+                }
+            }.material3NavigationBar { options ->
+                options.copy(itemIcon = {
+                    BoxWithConstraints {
+                        Box(Modifier.size(minOf(20.dp, maxWidth)).testTag("custom"))
+                    }
+                })
+            }
+        }
+        rule.onNodeWithText("Explore").assertIsDisplayed()
+        rule.onNodeWithTag("custom", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun labeledTabDoesNotExposeSymbolName() {
+        show { TabView { Text(verbatim = "Page").tabItem { Label(title = "Explore", systemImage = "house") } } }
+        val tab = rule.onNode(hasText("Explore").and(hasClickAction())).fetchSemanticsNode()
+        assertFalse("house" in tab.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() })
+    }
+
+    @Test fun initiallyHiddenTabBar() = hiddenTab(false)
+    @Test fun initiallyHiddenTabBarFromStack() = hiddenTab(true)
+
+    private fun hiddenTab(nested: Boolean) {
+        val heights = mutableListOf<Int>()
+        rule.mainClock.autoAdvance = false
+        show {
+            TabView {
+                val page = ComposeView { c ->
+                    Box(c.modifier.fillMaxSize().onGloballyPositioned { heights.add(it.size.height) })
+                }.toolbarVisibility(Visibility.hidden, ToolbarPlacement.tabBar)
+                val entry = if (nested) NavigationStack { page } else page
+                entry.tabItem { Text(verbatim = "Main") }
+            }
+        }
+        repeat(8) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithTag("skip_ui_automation_tab_bar", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(listOf(heights.last()), heights.distinct())
+    }
+
     @Test fun conditionalBottomItemReleasesSpace() {
         val visible = mutableStateOf(false)
         var height = 0
@@ -144,5 +193,43 @@ class NavigationRegressionTests {
         }
         rule.waitForIdle()
         assertEquals(ColorScheme.dark, scheme)
+    }
+
+    @Test fun tabInsideScrollViewReportsItsOwnBar() {
+        var bottom = 0.0
+        show {
+            ScrollView {
+                TabView {
+                    GeometryReader { proxy ->
+                        bottom = proxy.safeAreaInsets.bottom
+                        Color.red
+                    }.tabItem { Text(verbatim = "Main") }
+                }.frame(height = 300.0)
+            }
+        }
+        val bar = rule.onNodeWithTag("skip_ui_automation_tab_bar", useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue(bottom > 0)
+        assertEquals(bar.size.height.toDouble(), bottom, 0.5)
+    }
+
+    @Test fun lateTabPreparesItsOwnHiddenBar() {
+        val reveal = mutableStateOf(false)
+        val heights = mutableSetOf<Int>()
+        show {
+            NavigationStack {
+                ComposeBuilder { ctx ->
+                    if (reveal.value) TabView {
+                        ComposeView { c ->
+                            Box(c.modifier.fillMaxSize().onGloballyPositioned { heights.add(it.size.height) })
+                        }.toolbarVisibility(Visibility.hidden, ToolbarPlacement.tabBar)
+                            .tabItem { Text(verbatim = "One") }
+                    }.Compose(ctx)
+                    ComposeResult.ok
+                }
+            }
+        }
+        rule.runOnIdle { reveal.value = true }
+        rule.waitForIdle()
+        assertEquals(1, heights.size)
     }
 }

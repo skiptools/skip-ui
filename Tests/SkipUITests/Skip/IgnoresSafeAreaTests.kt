@@ -115,6 +115,139 @@ class IgnoresSafeAreaTests {
             }
     }
 
+    // #604. A tab pushed below a banner no longer owns the status bar. Exercise
+    // the transition in both directions to catch remembered adjacency.
+    @Test fun bannerAboveTabbedStack() {
+        org.junit.Assume.assumeTrue(android.os.Build.FINGERPRINT.contains("robolectric"))
+        val banner = mutableIntStateOf(60)
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                PresentationRoot(context = ComposeContext()) { ctx ->
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxWidth().height(banner.intValue.dp)
+                            .onGloballyPositioned { frames["banner"] = it.boundsInRoot() })
+                        TabView {
+                            NavigationStack {
+                                marker("content").navigationTitle("One")
+                                    .navigationBarTitleDisplayMode(NavigationBarItem.TitleDisplayMode.inline_)
+                            }.composeModifier { it.logLayoutModifier("ISAL.stack") }.tabItem { Text(verbatim = "One") }
+                        }.composeModifier { it.logLayoutModifier("ISAL.tabs") }.layoutImplementationVersion(3).Compose(ctx)
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        for (height in (56 downTo 4 step 4) + (8..60 step 4)) {
+            banner.intValue = height
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            rule.mainClock.advanceTimeByFrame()
+            rule.runOnIdle {
+                assertEquals(height + 64f, frames.getValue("content").top, .5f)
+                assertEquals(64.0, insets.getValue("content").first, .5)
+            }
+        }
+        rule.mainClock.autoAdvance = true
+        for (status in listOf(24, 48, 0, 32)) {
+            rule.runOnIdle {
+                val mask = WindowInsetsCompat.Type.statusBars()
+                val insets = WindowInsetsCompat.Builder().setInsets(mask, Insets.of(0,status,0,0))
+                    .setVisible(mask, status > 0).build()
+                ViewCompat.dispatchApplyWindowInsets(rule.activity.window.decorView, insets)
+            }
+            for (height in listOf(60, 1, 0, 40)) {
+                rule.runOnIdle { banner.intValue = height }
+                rule.runOnIdle {
+                    val expected = status + height + 64f
+                    assertEquals("status=$status banner=$height", expected, frames.getValue("content").top, .5f)
+                    assertEquals(if (height > 0) 64f else expected, insets.getValue("content").first.toFloat(), .5f)
+                    if (height > 0) assertEquals(status.toFloat(), frames.getValue("banner").top, .5f)
+                }
+            }
+        }
+    }
+
+    @Test fun bannerBelowTabsMovesSafeEdgeAndPreservesListAdjacency() {
+        val banner = mutableIntStateOf(60)
+        val recorder = BottomAdjacencyRecorder()
+        var area: SafeArea? = null
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                PresentationRoot(context = ComposeContext()) { ctx ->
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f)) {
+                            TabView {
+                                NavigationStack {
+                                    ComposeView { c ->
+                                        area = EnvironmentValues.shared._safeArea
+                                        Box(c.modifier.fillMaxSize()) {
+                                            marker("body").Compose(c.content())
+                                            marker("full").ignoresSafeArea(edges = bottom).Compose(c.content())
+                                            BottomAdjacencyRecordingList(recorder).Compose(c.content())
+                                        }
+                                    }.navigationTitle("One")
+                                }.tabItem { Text(verbatim = "Tab") }
+                            }.layoutImplementationVersion(3).Compose(ctx)
+                        }
+                        Box(Modifier.fillMaxWidth().height(banner.intValue.dp))
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val initialInset = insets.getValue("body").second
+        val initialHeight = frames.getValue("full").bottom + 60
+        rule.mainClock.autoAdvance = false
+        for (height in (56 downTo 0 step 4) + (4..60 step 4)) {
+            banner.intValue = height
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            rule.mainClock.advanceTimeByFrame()
+            rule.runOnIdle {
+                assertEquals("banner $height", true, recorder.isAdjacent)
+                assertEquals(initialInset, insets.getValue("body").second, .5)
+                assertEquals(initialHeight - height, frames.getValue("full").bottom, .5f)
+            }
+        }
+        rule.mainClock.autoAdvance = true
+        for (height in listOf(60, 0, 35)) {
+            rule.runOnIdle { banner.intValue = height }
+            rule.runOnIdle {
+                val body = frames.getValue("body")
+                val full = frames.getValue("full")
+                assertEquals(body.bottom, area!!.safeBoundsPx.bottom, .5f)
+                assertEquals(area!!.presentationBoundsPx.bottom, full.bottom, .5f)
+                assertEquals(full.bottom - body.bottom, insets.getValue("body").second.toFloat(), .5f)
+                assertEquals(true, recorder.isAdjacent)
+                assertEquals(height == 0, area!!.rootRelativeEdges.contains(bottom))
+            }
+        }
+    }
+
+    @Test fun keyboardAboveBottomBannerKeepsListAdjacent() {
+        val recorder = BottomAdjacencyRecorder()
+        rule.setContent {
+            PresentationRoot(context = ComposeContext()) { ctx ->
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) {
+                        TabView {
+                            NavigationStack { BottomAdjacencyRecordingList(recorder).navigationTitle("T") }
+                                .tabItem { Text(verbatim = "Tab") }
+                        }.layoutImplementationVersion(3).Compose(ctx)
+                    }
+                    Box(Modifier.fillMaxWidth().height(30.dp))
+                }
+            }
+        }
+        for (height in listOf(0, 40, 80, 160, 80, 40, 0)) {
+            rule.runOnIdle {
+                val mask = WindowInsetsCompat.Type.ime()
+                ViewCompat.dispatchApplyWindowInsets(rule.activity.window.decorView,
+                    WindowInsetsCompat.Builder().setInsets(mask, Insets.of(0, 0, 0, height)).setVisible(mask, height > 0).build())
+            }
+            rule.runOnIdle { assertEquals("IME $height", true, recorder.isAdjacent) }
+        }
+    }
+
     private fun overdraw(background: Boolean) {
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
