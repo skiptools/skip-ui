@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
@@ -60,7 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.SwipeToDismissBoxDefaults
-import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -189,6 +190,8 @@ public final class List : View, Renderable {
         ComposeContainer(scrollAxes: .vertical, modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
             IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges.union(scrollEdgeEffectBars), checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), scrollInto: [.top, .bottom], modifier: modifier, logTag: "List") { safeAreaExpansion, safeAreaEdges in
                 let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                // A state, so that only the list's bottom bar preferences read it
+                let isBottomAdjacent = rememberUpdatedState(safeAreaEdges.contains(Edge.Set.bottom))
                 contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 var containerModifier: Modifier
                 let refreshing = remember { mutableStateOf(false) }
@@ -232,7 +235,7 @@ public final class List : View, Renderable {
                         }
                         return ComposeResult.ok
                     } in: {
-                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, safeAreaEdges: safeAreaEdges, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectBars: barsBeneath), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange)
+                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, isBottomAdjacent: isBottomAdjacent, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectBars: barsBeneath), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange)
                     }
                     if let refreshState {
                         PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: with(density) { (barsBeneath.contains(Edge.Set.top) ? safeAreaExpansion.top : 0).toDp() }))
@@ -304,10 +307,7 @@ public final class List : View, Renderable {
         // - It is unlikely that anyone will use a grouped-style list that is not top-bar adjacent, so the top
         //   bar should always have the grouped-style system color
         PreferenceValues.shared.contribute(context: context, key: ToolbarPreferenceKey.self, value: ToolbarPreferences(isSystemBackground: isSystemBackground, scrollableState: listState, for: [ToolbarPlacement.navigationBar]))
-        if arguments.safeAreaEdges.contains(Edge.Set.bottom) {
-            PreferenceValues.shared.contribute(context: context, key: ToolbarPreferenceKey.self, value: ToolbarPreferences(isSystemBackground: isSystemBackground, scrollableState: listState, for: [ToolbarPlacement.bottomBar]))
-            PreferenceValues.shared.contribute(context: context, key: TabBarPreferenceKey.self, value: ToolbarBarPreferences(isSystemBackground: isSystemBackground, scrollableState: listState))
-        }
+        ContributeBottomBarPreferences(isBottomAdjacent: arguments.isBottomAdjacent, isSystemBackground: isSystemBackground, listState: listState, context: context)
 
         // Immediate updates must bypass animateItem: even snap() can retain the previous
         // placement offset until its animation coroutine runs on the next frame.
@@ -461,9 +461,14 @@ public final class List : View, Renderable {
                 indexedItems: { range, identifier, offset, onDelete, onMove, level, factory in
                     let count = range.endExclusive - range.start
                     let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
-                    let key: ((Int) -> String)? = identifier == nil ? nil : { composeBundleString(for: identifier!(range.start + itemCollector.value.remapIndex($0, from: offset))) }
+                    // Editing and swipe actions need a row key. Without an id, key rows by their position in the list,
+                    // as Compose would by default.
+                    let key: (Int) -> String = {
+                        let index = itemCollector.value.remapIndex($0, from: offset)
+                        return identifier == nil ? "range-position:\(startItemIndex + offset + index)" : composeBundleString(for: identifier!(range.start + index))
+                    }
                     items(count: count, key: key) { index in
-                        let keyValue = key?(index) // Key closure already remaps index
+                        let keyValue = key(index) // Key closure already remaps index
                         let index = itemCollector.value.remapIndex(index, from: offset)
                         let textInputFocused = remember { mutableStateOf(false) }
                         let suppressTextInputAnimation = remember { mutableStateOf(false) }
@@ -474,7 +479,7 @@ public final class List : View, Renderable {
                         Self.RenderItemAnimation(
                             cornerRadius: styling.cornerRadius,
                             forceUnanimatedItems: forceUnanimatedItems,
-                            isDragging: keyValue != nil && reorderableState.draggingItemKey == keyValue,
+                            isDragging: reorderableState.draggingItemKey == keyValue,
                             isFirstInSection: styling.hasInsetRows && itemCollector.value.isFirstInSection(startItemIndex + offset + index),
                             isLastInSection: styling.hasInsetRows && itemCollector.value.isLastInSection(startItemIndex + offset + index),
                             suppressAnimation: suppressTextInputAnimation,
@@ -702,6 +707,17 @@ public final class List : View, Renderable {
         }
     }
 
+    /// Contribute bottom bar preferences while we're adjacent to the bottom of the safe area.
+    ///
+    /// Adjacency can flip and flip back as the safe area changes, e.g. for each frame of the keyboard animating in. Read it
+    /// only here, so that this does not recompose the list and re-evaluate its content.
+    @Composable private func ContributeBottomBarPreferences(isBottomAdjacent: androidx.compose.runtime.State<Bool>, isSystemBackground: Bool, listState: LazyListState, context: ComposeContext) {
+        if isBottomAdjacent.value {
+            PreferenceValues.shared.contribute(context: context, key: ToolbarPreferenceKey.self, value: ToolbarPreferences(isSystemBackground: isSystemBackground, scrollableState: listState, for: [ToolbarPlacement.bottomBar]))
+            PreferenceValues.shared.contribute(context: context, key: TabBarPreferenceKey.self, value: ToolbarBarPreferences(isSystemBackground: isSystemBackground, scrollableState: listState))
+        }
+    }
+
     /// Isolates placement-state changes from the construction of a row's content.
     ///
     /// - Parameters:
@@ -917,12 +933,8 @@ public final class List : View, Renderable {
         }
     }
 
-    @Composable private func RenderEditableItem(content: Renderable, level: Int, context: ComposeContext, modifier: Modifier, decorationModifier: Modifier, styling: ListStyling, objectsBinding: Binding<RandomAccessCollection<Any>>? = nil, key: String?, index: Int, editActions: EditActions = [], onDelete: ((IndexSet) -> Void)?, onMove: ((IndexSet, Int) -> Void)?, reorderableState: ReorderableLazyListState, activeSwipeKey: MutableState<String?>) {
+    @Composable private func RenderEditableItem(content: Renderable, level: Int, context: ComposeContext, modifier: Modifier, decorationModifier: Modifier, styling: ListStyling, objectsBinding: Binding<RandomAccessCollection<Any>>? = nil, key: String, index: Int, editActions: EditActions = [], onDelete: ((IndexSet) -> Void)?, onMove: ((IndexSet, Int) -> Void)?, reorderableState: ReorderableLazyListState, activeSwipeKey: MutableState<String?>) {
         guard !content.isSwiftUIEmptyView else {
-            return
-        }
-        guard let key else {
-            RenderItem(content: content, level: level, context: context, modifier: modifier.then(decorationModifier), styling: styling)
             return
         }
         let editActionsModifier = EditActionsModifier.combined(for: content)
@@ -969,16 +981,16 @@ public final class List : View, Renderable {
                     withAnimation { (objectsBinding.wrappedValue as? RangeReplaceableCollection<Any>)?.remove(at: index) }
                 }
             })
-            let coroutineScope = rememberCoroutineScope()
-            let positionalThreshold = with(LocalDensity.current) { 164.dp.toPx() }
-            let dismissState = rememberSwipeToDismissBoxState(confirmValueChange: {
-                if $0 == SwipeToDismissBoxValue.EndToStart {
-                    coroutineScope.launch {
-                        rememberedOnDelete.value()
-                    }
+            let positionalThreshold = SwipeToDismissBoxDefaults.positionalThreshold
+            /* Delete once the swipe settles dismissed, then reset the row: a row keyed by position stays composed to
+               show the next item. Not saveable, so restoring a dismissed row can't delete it again. */
+            let dismissState = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, positionalThreshold) }
+            LaunchedEffect(dismissState.settledValue) {
+                if dismissState.settledValue == SwipeToDismissBoxValue.EndToStart {
+                    rememberedOnDelete.value()
+                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
                 }
-                return false
-            }, positionalThreshold = SwipeToDismissBoxDefaults.positionalThreshold)
+            }
 
             itemContent = {
                 SwipeToDismissBox(state: dismissState, enableDismissFromEndToStart: true, enableDismissFromStartToEnd: false, modifier: $0, backgroundContent: {
@@ -1718,7 +1730,8 @@ struct ListSectionExpansion {
 @Stable struct ListArguments: Equatable {
     let headerSafeAreaHeight: Dp
     let footerSafeAreaHeight: Dp
-    let safeAreaEdges: Edge.Set
+    /// Whether the list is adjacent to the bottom of the safe area.
+    let isBottomAdjacent: androidx.compose.runtime.State<Bool>
     let scrollEdgeEffects: ScrollEdgeEffects?
     let scrollEdgeEffectBars: Edge.Set
 }

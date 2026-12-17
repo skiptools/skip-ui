@@ -58,14 +58,14 @@ public final class EnvironmentValues {
     /// Retrieve an environment value by its `EnvironmentKey`.
     public func get(key: AnyHashable) -> Any {
         let compositionLocal = valueCompositionLocal(key: key)
-        return compositionLocal.current as! Value
+        return ReadEnvironmentValue(compositionLocal) as! Value
      }
 
     // SKIP DECLARE: @Composable fun <ObjectType> environmentObject(type: KClass<ObjectType>): ObjectType? where ObjectType: Any
     /// Retrieve an environment object by type.
     public func environmentObject<ObjectType>(type: ObjectType.Type) -> ObjectType? {
         let compositionLocal = objectCompositionLocal(type: type)
-        let value = compositionLocal.current
+        let value = ReadEnvironmentValue(compositionLocal)
         return value == Unit ? nil : value as! ObjectType
     }
 
@@ -128,7 +128,7 @@ public final class EnvironmentValues {
             return builtinValue
         }
         let compositionLocal = bridgedCompositionLocal(key: key)
-        let value = ReadBridgedEnvironmentValue(compositionLocal)
+        let value = ReadEnvironmentValue(compositionLocal)
         return value == Unit ? nil : value as! EnvironmentSupport
     }
 
@@ -241,14 +241,15 @@ final class EnvironmentObjectModifier: ModifierProtocol {
     }
 
     /// - Seealso: `EnvironmentValues.setValuesWithReturn`
-    // SKIP INSERT: @OptIn(InternalComposeApi::class)
     @Composable override func Evaluate(content: View, context: ComposeContext, options: Int) -> kotlin.collections.List<Renderable>? {
         let compositionLocal = EnvironmentValues.shared.objectCompositionLocal(type: type)
         let value = value ?? Unit
-        // SKIP INSERT: val provided = compositionLocal provides value
-        currentComposer.startProviders(listOf(provided).toTypedArray())
-        let renderables = ModifiedContent.Evaluate(content: content, context: context, options: options)
-        currentComposer.endProviders()
+        // Track the provider like any returning environment value, so a reader in this scope doesn't subscribe to an
+        // object that the body may allocate anew on each evaluation
+        // SKIP INSERT: val provided = kotlin.arrayOf(compositionLocal provides value)
+        let renderables = WithReturningEnvironmentValues(provided, content: {
+            return ModifiedContent.Evaluate(content: content, context: context, options: options)
+        })
         if renderables.size == 1 && renderables[0] === content {
             return nil
         }
@@ -269,30 +270,13 @@ final class EnvironmentObjectModifier: ModifierProtocol {
 extension EnvironmentValues {
     @Composable private func builtinValue(key: AnyHashable, defaultValue: () -> Any?) -> Any? {
         let compositionLocal = compositionLocal(key: key, defaultValue: defaultValue)
-        let current = compositionLocal.current
+        let current = ReadEnvironmentValue(compositionLocal)
         return current == Unit ? nil : current
     }
 
     private func setBuiltinValue(key: AnyHashable, value: Any?, defaultValue: () -> Any?) {
         let compositionLocal = compositionLocal(key: key, defaultValue: defaultValue)
         lastSetValues[compositionLocal] = value ?? Unit
-    }
-
-    /// Returning evaluation provides a fresh stacked value on every pass. A nested modifier in the same restart
-    /// scope must not subscribe to that value, or each evaluation schedules another one.
-    @Composable private func stackedBuiltinValue(key: AnyHashable) -> Any? {
-        let current = ReadBridgedEnvironmentValue(compositionLocal(key: key, defaultValue: { nil }))
-        return current == Unit ? nil : current
-    }
-
-    /// The button style that a `ButtonStyleModifier` stacks its style on.
-    @Composable func _buttonStyleToStackOn() -> StackedButtonStyle? {
-        return stackedBuiltinValue(key: "_buttonStyle") as! StackedButtonStyle?
-    }
-
-    /// The toggle style that a `ToggleStyleModifier` stacks its style on.
-    @Composable func _toggleStyleToStackOn() -> StackedToggleStyle? {
-        return stackedBuiltinValue(key: "_toggleStyle") as! StackedToggleStyle?
     }
 
     // MARK: - Builtin EnvironmentValues bridging
@@ -501,7 +485,7 @@ extension EnvironmentValues {
     }
 
     public var layoutDirection: LayoutDirection {
-        get { LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl ? LayoutDirection.rightToLeft : LayoutDirection.leftToRight }
+        get { ReadEnvironmentValue(LocalLayoutDirection) == androidx.compose.ui.unit.LayoutDirection.Rtl ? LayoutDirection.rightToLeft : LayoutDirection.leftToRight }
         set { lastSetValues[LocalLayoutDirection as! ProvidableCompositionLocal<Any>] = newValue == LayoutDirection.rightToLeft ? androidx.compose.ui.unit.LayoutDirection.Rtl : androidx.compose.ui.unit.LayoutDirection.Ltr }
     }
 
@@ -511,11 +495,11 @@ extension EnvironmentValues {
     }
     
     public var locale: Locale {
-        get { Locale(LocalConfiguration.current.locales[0]) }
+        get { Locale(ReadEnvironmentValue(LocalConfiguration).locales[0]) }
         set {
             let action: @Composable () -> Void = {
-                // Requires a @Composable context to copy LocalConfiguration.current
-                let configuration = Configuration(LocalConfiguration.current)
+                // Requires a @Composable context to copy the current configuration
+                let configuration = Configuration(ReadEnvironmentValue(LocalConfiguration))
                 configuration.setLocale(newValue.kotlin())
                 lastSetValues[LocalConfiguration as! ProvidableCompositionLocal<Any>] = configuration
             }
@@ -609,7 +593,7 @@ extension EnvironmentValues {
 
     public var legibilityWeight: LegibilityWeight? {
         if Build.VERSION.SDK_INT >= Build.VERSION_CODES.S {
-            let adjustment = LocalConfiguration.current.fontWeightAdjustment
+            let adjustment = ReadEnvironmentValue(LocalConfiguration).fontWeightAdjustment
             if adjustment == Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED {
                 return nil
             }
@@ -887,6 +871,11 @@ extension EnvironmentValues {
     var _material3Button: (@Composable (Material3ButtonOptions) -> Material3ButtonOptions)? {
         get { builtinValue(key: "_material3Button", defaultValue: { nil }) as! (@Composable (Material3ButtonOptions) -> Material3ButtonOptions)? }
         set { setBuiltinValue(key: "_material3Button", value: newValue, defaultValue: { nil }) }
+    }
+
+    var _material3ProgressIndicator: (@Composable (Material3ProgressIndicatorOptions) -> Material3ProgressIndicatorOptions)? {
+        get { builtinValue(key: "_material3ProgressIndicator", defaultValue: { nil }) as! (@Composable (Material3ProgressIndicatorOptions) -> Material3ProgressIndicatorOptions)? }
+        set { setBuiltinValue(key: "_material3ProgressIndicator", value: newValue, defaultValue: { nil }) }
     }
 
     var _material3ColorScheme: (@Composable (androidx.compose.material3.ColorScheme, Bool) -> androidx.compose.material3.ColorScheme)? {

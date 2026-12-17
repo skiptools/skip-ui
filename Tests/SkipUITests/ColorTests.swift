@@ -13,6 +13,73 @@ final class ColorTests: XCSnapshotTestCase {
         XCTAssertEqual("F", try render(compact: 1, view: Color.white.frame(width: 1.0, height: 1.0)).pixmap)
     }
 
+    private func assertEqualColors(_ lhs: Color, _ rhs: Color) {
+        XCTAssertEqual(lhs, rhs)
+        XCTAssertEqual(lhs.hashValue, rhs.hashValue)
+    }
+
+    func testColorComponentEquality() {
+        let rgb = Color(red: 1.0, green: 0.5, blue: 0.0)
+        assertEqualColors(rgb, Color(red: 1.0, green: 0.5, blue: 0.0))
+        XCTAssertNotEqual(rgb, Color(red: 1.0, green: 0.6, blue: 0.0))
+        XCTAssertNotEqual(rgb, Color(red: 1.0, green: 0.5, blue: 0.0, opacity: 0.5))
+        assertEqualColors(Color(white: 0.5, opacity: 0.2), Color(white: 0.5, opacity: 0.2))
+
+        let hsb = Color(hue: 0.3, saturation: 0.4, brightness: 0.5)
+        assertEqualColors(hsb, Color(hue: 0.3, saturation: 0.4, brightness: 0.5))
+        XCTAssertNotEqual(hsb, Color(hue: 0.3, saturation: 0.4, brightness: 0.6))
+        XCTAssertNotEqual(hsb, Color(red: 0.3, green: 0.4, blue: 0.5))
+        assertEqualColors(Color(white: 0.5), Color(red: 0.5, green: 0.5, blue: 0.5))
+        XCTAssertNotEqual(Color(white: 0.5), Color(white: 0.501))
+        assertEqualColors(Color.white, Color(white: 1.0))
+        assertEqualColors(Color.black, Color(white: 0.0))
+        assertEqualColors(Color.clear, Color(white: 0.0, opacity: 0.0))
+        #if SKIP
+        assertEqualColors(rgb, Color(red: 1.2, green: 0.5, blue: -0.1))
+        #endif
+    }
+
+    func testHSBAndRGBEquality() {
+        let red = Color(red: 1.0, green: 0.0, blue: 0.0)
+        assertEqualColors(Color(hue: 0.0, saturation: 1.0, brightness: 1.0), red)
+        assertEqualColors(Color(hue: 1.0, saturation: 1.0, brightness: 1.0), red)
+        assertEqualColors(Color(hue: 0.1, saturation: 1.0, brightness: 1.0), Color(red: 1.0, green: 0.6, blue: 0.0))
+        assertEqualColors(Color(hue: 0.5, saturation: 0.5, brightness: 0.75, opacity: 0.4),
+                          Color(red: 0.375, green: 0.75, blue: 0.75, opacity: 0.4))
+        assertEqualColors(Color(hue: 0.77, saturation: 0.0, brightness: 0.5), Color(white: 0.5))
+        assertEqualColors(Color(hue: 0.7, saturation: 1.0, brightness: 0.0), Color.black)
+        XCTAssertNotEqual(Color(hue: 0.0, saturation: 0.0, brightness: 0.501), Color(white: 0.5))
+    }
+
+    func testColorOpacityEquality() {
+        assertEqualColors(Color.white.opacity(0.8), Color.white.opacity(0.8))
+        assertEqualColors(Color(white: 0.5).opacity(0.8), Color(white: 0.5).opacity(0.8))
+        XCTAssertNotEqual(Color.white.opacity(0.8), Color.white.opacity(0.7))
+        XCTAssertNotEqual(Color.white.opacity(0.8), Color.black.opacity(0.8))
+    }
+
+    #if SKIP
+    func testAssetColorEquality() {
+        let asset = Color("HexColor", bundle: .module)
+        assertEqualColors(asset, Color("HexColor", bundle: .module))
+        assertEqualColors(Color("HexColor"), Color("HexColor", bundle: .main))
+        XCTAssertNotEqual(asset, Color("HexColor", bundle: .main))
+        XCTAssertNotEqual(asset, Color("IntColor", bundle: .module))
+    }
+
+    func testDynamicColorEquality() {
+        let custom = Color(colorImpl: { androidx.compose.ui.graphics.Color.White })
+        let other = Color(colorImpl: { androidx.compose.ui.graphics.Color.White })
+        assertEqualColors(custom, Color(colorImpl: custom.colorImpl))
+        XCTAssertNotEqual(custom, other)
+        XCTAssertNotEqual(custom.opacity(0.5), other.opacity(0.5))
+        assertEqualColors(Color.accentColor, Color.accentColor)
+        assertEqualColors(Color.primary.opacity(0.5), Color.primary.opacity(0.5))
+        XCTAssertNotEqual(Color.primary, Color.secondary)
+        assertEqualColors(custom.opacity(1.0), custom)
+    }
+    #endif
+
     // Issue #146 follow-up: all three .colorset Input Methods must render the same color (#04F188).
     // Skipped on Robolectric — Bundle.module colorset decoding falls back to gray there (pre-existing runner limitation).
 

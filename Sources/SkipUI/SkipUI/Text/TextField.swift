@@ -332,6 +332,8 @@ public struct TextField : View, Renderable {
                 })
             }
             $0.set_foregroundStyle(Color(colorImpl: { Color.primary.colorImpl().copy(alpha: ContentAlpha.disabled) }))
+            // The field's own minLines already reserves the lines; the prompt mustn't reserve them again.
+            $0.set_lineLimitReservesSpace(nil)
             return ComposeResult.ok
         } in: {
             prompt.Compose(context: context)
