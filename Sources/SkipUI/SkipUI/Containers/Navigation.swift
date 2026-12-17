@@ -388,11 +388,29 @@ public struct NavigationStack : View, Renderable {
         let showsTopBar = showTopBar || isTopBarFloatingHidden || reservesInitialRootTopBar
         let hasAbsoluteTopSystemBar = version >= 3 ? arguments.ignoresSafeAreaEdges.contains(.top) : arguments.safeArea?.absoluteSystemBarEdges.contains(.top) == true
         let isSystemBackground = topBarPreferences?.isSystemBackground == true
+        let barSpace = remember { mutableStateOf(Float(0.0)) }
+        let behavior = version >= 3 ? topBarPreferences?.minimization : nil
+        let minimize = behavior == ToolbarMinimizationBehavior.onScrollDown || behavior == ToolbarMinimizationBehavior.onScrollUp
+        let scroll = topBarPreferences?.scrollableState ?? bottomBarPreferences?.scrollableState
+        let restoreAtEdge = topBarPreferences?.restoration == ToolbarMinimizationRestoration.atScrollEdge
+        let minimizer: ToolbarMinimization?
+        if showsTopBar && minimize {
+            minimizer = remember(behavior, restoreAtEdge, scroll) {
+                ToolbarMinimization(down: behavior == ToolbarMinimizationBehavior.onScrollDown, atEdge: restoreAtEdge, scroll: scroll) { barSpace.value }
+            }
+            minimizer.RestoreOnShow(hidden: isTopBarFloatingHidden)
+            minimizer.RestoreAtTop()
+            modifier = modifier.nestedScroll(minimizer)
+        } else {
+            minimizer = nil
+        }
         if showsTopBar {
             modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
         }
         modifier = modifier.then(context.modifier)
-        let floatingTopBar = rememberFloatingBar(isHidden: isTopBarFloatingHidden, animation: Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation, label: "NavigationTopBarSlide")
+        let adjusts = topBarPreferences?.adjustment != ToolbarMinimizationSafeAreaAdjustment.disabled
+        let floatingTopBar = rememberFloatingBar(isHidden: isTopBarFloatingHidden, animation: Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation, label: "NavigationTopBarSlide", spacePx: barSpace, minimizer: minimizer, adjusts: adjusts)
+        let controlsHidden = minimizer?.hidden?.value == true
         let topBar: @Composable (Modifier) -> Void = { measurement in
             let animation: Animation = Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation ?? Animation.linear(duration: 0)
             let animationSpec: AnimationSpec<Any> = animation.asAnimationSpec()
@@ -400,7 +418,7 @@ public struct NavigationStack : View, Renderable {
             let topBarEnter = moveEdgeTop.asEnterTransition(spec: animationSpec)
             let topBarExit = moveEdgeTop.asExitTransition(spec: animationSpec)
             // A floating bar hidden at runtime stays visible here and slides away instead, without resizing the content
-            AnimatedVisibility(visible: showsTopBar, modifier: Modifier.fillMaxWidth().slidingAway(floatingTopBar).hiddenBarSemantics(isHidden: isTopBarFloatingHidden), enter: topBarEnter, exit: topBarExit, label: "NavigationTopBar") {
+            AnimatedVisibility(visible: showsTopBar, modifier: Modifier.fillMaxWidth().slidingAway(floatingTopBar).hiddenBarSemantics(isHidden: isTopBarFloatingHidden || controlsHidden), enter: topBarEnter, exit: topBarExit, label: "NavigationTopBar") {
                 // Derived, so that the bar recomposes when content starts or stops scrolling beneath it, not on every
                 // scrolled pixel. Keyed on the remembered state, because the default scroll behaviors are new on each composition
                 let topBarState = scrollBehavior.state
@@ -482,7 +500,7 @@ public struct NavigationStack : View, Renderable {
                             let hasBackButton = (!arguments.isRoot || navigator.value.hasSplitViewColumnBack) && arguments.toolbarPreferences.backButtonHidden != true
                             if hasBackButton || topLeadingItems.size > 0 {
                                 let toolbarItemContext = context.content(modifier: Modifier.padding(start: 12.dp, end: 12.dp))
-                                Row(verticalAlignment: androidx.compose.ui.Alignment.CenterVertically) {
+                                Row(modifier: Modifier.hiddenBarSemantics(isHidden: controlsHidden), verticalAlignment: androidx.compose.ui.Alignment.CenterVertically) {
                                     if hasBackButton {
                                         let isRTL = EnvironmentValues.shared.layoutDirection == LayoutDirection.rightToLeft
                                         let backIcon: @Composable () -> Void = {
@@ -513,7 +531,7 @@ public struct NavigationStack : View, Renderable {
                         }
                         let topBarActions: @Composable () -> Void = {
                             let toolbarItemContext = context.content(modifier: Modifier.padding(start: 12.dp, end: 12.dp))
-                            Row(verticalAlignment: androidx.compose.ui.Alignment.CenterVertically) {
+                            Row(modifier: Modifier.hiddenBarSemantics(isHidden: controlsHidden), verticalAlignment: androidx.compose.ui.Alignment.CenterVertically) {
                                 for renderable in topTrailingItems {
                                     renderable.Render(context: toolbarItemContext)
                                 }
@@ -696,7 +714,7 @@ public struct NavigationStack : View, Renderable {
                         container: arguments.bounds,
                         top: topHeight > 0 ? topPaddingPx : Float(0.0),
                         bottom: Float(bottomHeight),
-                        floatingTop: topBarPreferences?.visibility != nil,
+                        floatingTop: topBarPreferences?.visibility != nil || minimize,
                         floatingBottom: true
                     )
                     let contentSafeTopPx = contentSafeArea?.safeBoundsPx.top ?? Float(0.0)
