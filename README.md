@@ -2595,6 +2595,10 @@ Support levels:
     </tr>
     <tr>
       <td>✅</td>
+      <td><code>.toolbarMinimizationBehavior</code>, <code>.toolbarMinimizationRestoration</code>, <code>.toolbarMinimizationSafeAreaAdjustment</code> (navigation bar only, see <a href="#navigation">Navigation</a>)</td>
+    </tr>
+    <tr>
+      <td>✅</td>
       <td><code>.toolbarTitleDisplayMode</code></td>
     </tr>
     <tr>
@@ -3405,7 +3409,7 @@ SkipUI fully supports SwiftUI's various layout mechanisms, including `HStack`, `
 - Expanding elements such as `Spacer` or `.frame(maxWidth: .infinity)` within nested `HStacks` or `VStacks` may measure differently. Try un-nesting stacks to get more SwiftUI-like layout.
 - Views with `.frame(maxWidth:)` or `.frame(maxHeight:)` set to explicit values larger than the parent's actual size may expand beyond the parent container's bounds on Android. To work around this, use a `GeometryReader` to compute the parent's size and set an explicit `.frame(width:)` or `.frame(height:)` instead of `maxWidth` or `maxHeight`. See [Issue #339](https://github.com/skiptools/skip-ui/issues/339).
 
-On Android, layout version 3 measures navigation and tab bars before placing content. It enables the short tab bar, adaptive wide rail and floating bottom toolbar. Version 3 is the default. To restore the previous layout for a view hierarchy, apply the modifier outside its navigation and tab containers.
+On Android, layout version 3 measures navigation and tab bars before placing content. It enables the short tab bar, adaptive wide rail, floating bottom toolbar and navigation bar minimization. Version 3 is the default. To restore the previous layout for a view hierarchy, apply the modifier outside its navigation and tab containers.
 
 ```swift
 SomeRootView()
@@ -3525,6 +3529,10 @@ Collapsed sections hide their rows and footer. Changes animate only inside `with
 SwiftUI has three primary forms of navigation: `TabView`, `NavigationStack`, and modal presentations. SkipUI has implemented all three, albeit with the restrictions explained below.
 
 On Android, `TabView` uses a Material 3 short navigation bar. At window widths of 600 dp and above, the bar places icons beside their labels. With `.tabViewStyle(.sidebarAdaptable)`, the adaptive layout can replace the bar with a wide navigation rail, expanded at 840 dp and above. A `ToolbarItem` with `.bottomBar` placement appears in a horizontal floating toolbar above the tab bar.
+
+Apply `.toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)` to scrolling content inside a `NavigationStack` to slide the bar away while scrolling down. Use `.onScrollUp` for the opposite direction. On Android, `.automatic` and `.never` keep the bar visible. Large titles can still collapse. Reversing direction restores the bar unless you specify `.toolbarMinimizationRestoration(.atScrollEdge, for: .navigationBar)` with `.onScrollDown`. In that case the bar returns at the top. To reserve the bar's space throughout the gesture, use `.toolbarMinimizationSafeAreaAdjustment(.disabled, for: .navigationBar)`.
+
+During minimization, non-scrolling content moves with the bar and scrolling content keeps its position relative to the gesture. A `GeometryReader` at the top safe edge reports the changing top inset unless adjustment is disabled. A view that ignores that edge extends beneath the bar throughout the gesture. Ordinary top padding separates the view from the edge, while `safeAreaPadding` adds to the inset.
 
 In layout version 3, `ViewThatFits` treats an unframed `NavigationStack` or `TabView` as having zero ideal size, as SwiftUI does. An explicit frame on the container still counts when choosing a candidate. Inside a scroll view, the window size supplies a finite viewport on unbounded axes.
 
