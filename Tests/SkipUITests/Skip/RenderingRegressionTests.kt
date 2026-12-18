@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
@@ -315,6 +316,46 @@ class RenderingRegressionTests {
         assertNestedRowsRetainState { content -> VStack(content = content) }
     }
 
+    /** A flexible container re-running as its content expands must not invalidate unchanged readers of its flexible blocks. */
+    @Test fun flexibleContainerExpansionDoesNotInvalidateFlexibleReaders() {
+        val expandWidth = mutableStateOf(false)
+        val expandHeight = mutableStateOf(false)
+        var containerPasses = 0
+        var readerPasses = 0
+        val onReaderCompose: () -> Unit = { readerPasses++ }
+        rule.setContent {
+            Box(Modifier.size(200.dp)) {
+                ComposeFlexibleContainer { modifier ->
+                    SideEffect { containerPasses++ }
+                    Box(modifier.testTag("flexible-container")) {
+                        ReadFlexibleBlocks(onReaderCompose)
+                        ExpandFlexibly(expandWidth, expandHeight)
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag("flexible-container").assertWidthIsEqualTo(10.dp)
+        var initialContainerPasses = 0
+        rule.runOnIdle {
+            assertEquals(1, readerPasses)
+            initialContainerPasses = containerPasses
+            expandWidth.value = true
+        }
+        rule.onNodeWithTag("flexible-container").assertWidthIsEqualTo(200.dp)
+        rule.onNodeWithTag("flexible-container").assertHeightIsEqualTo(10.dp)
+        rule.runOnIdle {
+            assertTrue("The container must re-run to expand", containerPasses > initialContainerPasses)
+            assertEquals("Width expansion must not invalidate a non-expanding reader", 1, readerPasses)
+            initialContainerPasses = containerPasses
+            expandHeight.value = true
+        }
+        rule.onNodeWithTag("flexible-container").assertHeightIsEqualTo(200.dp)
+        rule.runOnIdle {
+            assertTrue("The container must re-run to expand", containerPasses > initialContainerPasses)
+            assertEquals("Height expansion must not invalidate a non-expanding reader", 1, readerPasses)
+        }
+    }
+
     /** Scrolling a lazy stack must compose newly visible rows only, not recompose rows that stay visible. */
     @Test fun lazyVStackScrollDoesNotRecomposeVisibleRows() {
         val compositions = mutableMapOf<Int, Int>()
@@ -390,6 +431,22 @@ private fun ReadBridgedEnvironment(key: String, onValue: (Any?) -> Unit) {
 @Composable
 private fun CountUnrelatedComposition(onCompose: () -> Unit) {
     SideEffect(onCompose)
+}
+
+/** A skippable view whose layout reads its container's flexible blocks without expanding. */
+@Composable
+private fun ReadFlexibleBlocks(onCompose: () -> Unit) {
+    Box(Modifier.size(10.dp).flexibleWidth().flexibleHeight())
+    SideEffect(onCompose)
+}
+
+/** Expands along each axis on request, which re-runs the enclosing flexible container. */
+@Composable
+private fun ExpandFlexibly(width: State<Boolean>, height: State<Boolean>) {
+    var modifier: Modifier = Modifier
+    if (width.value) modifier = modifier.flexibleWidth(max = Float.flexibleFill)
+    if (height.value) modifier = modifier.flexibleHeight(max = Float.flexibleFill)
+    Box(modifier)
 }
 
 /** Read an inherited key from a returning provider in a distinct, independently restartable scope. */
