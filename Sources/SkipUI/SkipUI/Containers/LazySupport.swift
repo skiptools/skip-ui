@@ -352,8 +352,12 @@ public final class LazyItemCollector {
     }
 
     /// Return the list index for the given item ID, or nil.
-    func index(for id: Any) -> Int? {
+    ///
+    /// - Parameter landsOnHeader: Whether a section's first item returns its header's index instead.
+    func index(for id: Any, landsOnHeader: Bool = false) -> Int? {
         var index = startItemIndex
+        // The header of the current section while no item has followed it
+        var headerIndex: Int? = nil
         for element in self.content {
             let content: Content = element
             switch content {
@@ -366,28 +370,35 @@ public final class LazyItemCollector {
                         itemID = i
                     }
                     if itemID == id {
-                        return index
+                        return headerIndex ?? index
                     }
                     index += 1
+                    headerIndex = nil
                 }
             case .objectItems(let objects, let idMap, _):
                 for object in objects {
                     let itemID = idMap(object)
                     if itemID == id {
-                        return index
+                        return headerIndex ?? index
                     }
                     index += 1
+                    headerIndex = nil
                 }
             case .objectBindingItems(let binding, let idMap, _):
                 for object in binding.wrappedValue {
                     let itemID = idMap(object)
                     if itemID == id {
-                        return index
+                        return headerIndex ?? index
                     }
                     index += 1
+                    headerIndex = nil
                 }
-            case .sectionHeader(let count): index += count
-            case .sectionFooter(let count): index += count
+            case .sectionHeader(let count):
+                headerIndex = landsOnHeader ? index : nil
+                index += count
+            case .sectionFooter(let count):
+                headerIndex = nil
+                index += count
             }
         }
         return nil

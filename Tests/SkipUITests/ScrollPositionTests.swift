@@ -129,6 +129,29 @@ extension ScrollPositionTests {
         XCTAssertEqual(Double(rowTop), Double(insetBottom), accuracy: 1.0)
         composeRule.onNodeWithText("Top: 30").assertExists()
     }
+
+    // As on iOS, a plain List scrolls a section's first row to the top below its sticky header, not beneath it
+    func testScrollViewReaderScrollsFirstRowBelowStickyHeader() throws {
+        composeRule.setContent { StickyHeaderFixture().Compose() }
+        let rest = stickyHeaderLayout(section: 0)
+
+        composeRule.onNodeWithText("Go 300").performClick()
+        composeRule.waitForIdle()
+        assertStickyHeaderLayout(section: 3, equals: rest)
+    }
+
+    func testScrollViewReaderScrollsFirstRowBelowItsPinnedHeader() throws {
+        composeRule.setContent { StickyHeaderFixture().Compose() }
+        let rest = stickyHeaderLayout(section: 0)
+
+        composeRule.onNodeWithText("Go 305").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("row-300").assertIsNotDisplayed()
+
+        composeRule.onNodeWithText("Go 300").performClick()
+        composeRule.waitForIdle()
+        assertStickyHeaderLayout(section: 3, equals: rest)
+    }
 }
 
 private extension ScrollPositionTests {
@@ -153,6 +176,20 @@ private extension ScrollPositionTests {
         composeRule.onNodeWithText("Top").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("row-0").assertIsDisplayed()
+    }
+
+    /// The section's header top below the list's top, and its first row's top below the header's bottom.
+    func stickyHeaderLayout(section: Int) -> (header: Double, row: Double) {
+        let listTop = composeRule.onAllNodesWithTag("scroller").onFirst().getUnclippedBoundsInRoot().top.value
+        let header = composeRule.onNodeWithTag("header-\(section)").getUnclippedBoundsInRoot()
+        let rowTop = composeRule.onNodeWithTag("row-\(section * 100)").getUnclippedBoundsInRoot().top.value
+        return (header: Double(header.top.value - listTop), row: Double(rowTop - header.bottom.value))
+    }
+
+    func assertStickyHeaderLayout(section: Int, equals expected: (header: Double, row: Double)) {
+        let layout = stickyHeaderLayout(section: section)
+        XCTAssertEqual(layout.header, expected.header, accuracy: 1.0)
+        XCTAssertEqual(layout.row, expected.row, accuracy: 1.0)
     }
 
     func assertPositionIDScrolls(_ container: ScrollPositionFixture.Container) {
@@ -268,6 +305,38 @@ struct ScrollPositionFixture: View {
         }
     }
 }
+
+/// A plain `List` of five sections, each a header and ten 60pt rows with IDs `section * 100 + row`, with buttons that
+/// scroll a reader to a row at the top.
+struct StickyHeaderFixture: View {
+    var body: some View {
+        ScrollViewReader { proxy in
+            VStack(spacing: 0.0) {
+                HStack {
+                    Button("Go 300") { proxy.scrollTo(300, anchor: .top) }
+                    Button("Go 305") { proxy.scrollTo(305, anchor: .top) }
+                }
+                List {
+                    ForEach(0..<5, id: \.self) { section in
+                        Section {
+                            ForEach((section * 100)..<(section * 100 + 10), id: \.self) { id in
+                                Text("Row \(id)")
+                                    .frame(height: 60.0)
+                                    .accessibilityIdentifier("row-\(id)")
+                            }
+                        } header: {
+                            Text("Header \(section)").accessibilityIdentifier("header-\(section)")
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .accessibilityIdentifier("scroller")
+                .frame(height: 300.0)
+            }
+        }
+    }
+}
+
 /// A `ScrollView` with a position binding: either one tall view with no IDs that starts at the top edge, or fifty rows with
 /// a position anchored at the bottom.
 struct UserPositionFixture: View {
