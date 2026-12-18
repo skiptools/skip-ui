@@ -2305,7 +2305,8 @@ public struct NavigationSplitView : View, Renderable {
 
     /// Render a column inside a navigation stack: its own, or an implicit one that sends its links to the next column.
     @Composable private func RenderColumn(_ builder: ComposeBuilder, columnContext: NavigationSplitViewColumnContext, context: ComposeContext) {
-        let renderables = builder.Evaluate(context: context, options: 0)
+        // We check whether the column is a NavigationStack, so don't hide it in a scope
+        let renderables = builder.Evaluate(context: context, options: EvaluateOptions(isEagerUserViews: true).value)
         let hasOwnStack = renderables.size == 1 && renderables[0].strip() is NavigationStack
         // SKIP INSERT: val providedColumn = LocalNavigationSplitViewColumn provides (if (hasOwnStack) NavigationSplitViewColumnContext(back = columnContext.back, forward = null) else columnContext)
         CompositionLocalProvider(providedColumn) {

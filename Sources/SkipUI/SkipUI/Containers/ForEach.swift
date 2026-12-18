@@ -3,7 +3,9 @@
 import Foundation
 #if SKIP
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onPlaced
 #endif
 
@@ -82,48 +84,55 @@ public final class ForEach : View, Renderable, LazyItemFactory {
         guard !EvaluateOptions(options).isKeepForEach else {
             return listOf(self)
         }
-        let identityNamespace = remember { ForEachIdentityNamespace() }
-        let isLazy = EvaluateOptions(options).lazyItemLevel != nil
+        let evaluateOptions = EvaluateOptions(options)
+        // Retained content can skip this entire call between refreshes, forgetting a
+        // remembered namespace. Its builder location still identifies the loop.
+        let identityNamespace: Any = evaluateOptions.isRetainedContent
+            ? currentCompositeKeyHashCode
+            : remember { ForEachIdentityNamespace() }
+        let isLazy = evaluateOptions.lazyItemLevel != nil
 
         // ForEach views might contain nested lazy item factories such as Sections or other ForEach instances. They also
         // might contain more than one view per iteration, which isn't supported by Compose lazy processing. We execute
         // our content closure for the first item in the ForEach and examine its content to see if it should be unrolled
         // If it should, we perform the full ForEach to append all items. If not, we append ourselves instead so that we
         // can take advantage of Compose's ability to specify ranges of items
+        // Key evaluation as well as rendering. A view scope remembers its movable content
+        // here, so it must follow the element when an unrolled ForEach changes order.
         var isFirst = true
         var collected: kotlin.collections.MutableList<Renderable> = mutableListOf()
         if let indexRange {
             for index in indexRange() {
-                var renderables = indexedContent!(index).Evaluate(context: context, options: options)
+                let itemKey: Any? = identifier == nil ? index : identifier!(index)
+                var renderables = androidx.compose.runtime.key(itemKey) {
+                    indexedContent!(index).Evaluate(context: context, options: options)
+                }
                 if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
                     collected.add(self)
                     break
                 } else {
                     isFirst = false
                 }
-                let defaultTag: Any?
-                if let identifier {
-                    defaultTag = identifier(index)
-                } else {
-                    defaultTag = index
-                }
                 renderables = renderables.map {
-                    taggedRenderable(for: $0, defaultTag: defaultTag, identityNamespace: identityNamespace)
+                    taggedRenderable(for: $0, defaultTag: itemKey, identityNamespace: identityNamespace)
                 }
                 collected.addAll(renderables)
             }
         } else if let objects {
             for object in objects {
-                var renderables = objectContent!(object).Evaluate(context: context, options: options)
+                let itemKey = identifier?(object)
+                var renderables = androidx.compose.runtime.key(itemKey) {
+                    objectContent!(object).Evaluate(context: context, options: options)
+                }
                 if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
                     collected.add(self)
                     break
                 } else {
                     isFirst = false
                 }
-                if let identifier {
+                if let itemKey {
                     renderables = renderables.map {
-                        taggedRenderable(for: $0, defaultTag: identifier(object), identityNamespace: identityNamespace)
+                        taggedRenderable(for: $0, defaultTag: itemKey, identityNamespace: identityNamespace)
                     }
                 }
                 collected.addAll(renderables)
@@ -131,16 +140,19 @@ public final class ForEach : View, Renderable, LazyItemFactory {
         } else if let objectsBinding {
             let objects = objectsBinding.wrappedValue
             for i in 0..<objects.count {
-                var renderables = objectsBindingContent!(objectsBinding, i).Evaluate(context: context, options: options)
+                let itemKey = identifier?(objects[i])
+                var renderables = androidx.compose.runtime.key(itemKey) {
+                    objectsBindingContent!(objectsBinding, i).Evaluate(context: context, options: options)
+                }
                 if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
                     collected.add(self)
                     break
                 } else {
                     isFirst = false
                 }
-                if let identifier {
+                if let itemKey {
                     renderables = renderables.map {
-                        taggedRenderable(for: $0, defaultTag: identifier(objects[i]), identityNamespace: identityNamespace)
+                        taggedRenderable(for: $0, defaultTag: itemKey, identityNamespace: identityNamespace)
                     }
                 }
                 collected.addAll(renderables)
@@ -254,7 +266,7 @@ public final class ForEach : View, Renderable, LazyItemFactory {
     private func taggedRenderable(
         for renderable: Renderable,
         defaultTag: Any?,
-        identityNamespace: ForEachIdentityNamespace? = nil
+        identityNamespace: Any? = nil
     ) -> Renderable {
         guard let defaultTag else {
             return renderable
@@ -290,10 +302,10 @@ final class ForEachIdentityNamespace {
 }
 
 final class ForEachIdentityModifier: RenderModifier {
-    let namespace: ForEachIdentityNamespace
+    let namespace: Any
     let identity: Any
 
-    init(namespace: ForEachIdentityNamespace, identity: Any) {
+    init(namespace: Any, identity: Any) {
         self.namespace = namespace
         self.identity = identity
         super.init(action: { renderable, context in
@@ -301,7 +313,12 @@ final class ForEachIdentityModifier: RenderModifier {
             // As on iOS, an element is a target of the enclosing ScrollView's programmatic scrolling. Unrolled nested
             // loops register the innermost element only
             if let registerScrollTarget = EnvironmentValues.shared._registerScrollTarget, ForEachIdentityModifier.key(for: renderable) == nil {
-                context.modifier = context.modifier.onPlaced { registerScrollTarget(identity, $0) }
+                // onPlaced compares callbacks by reference. Remember by value so a fresh but equal
+                // bridged ID doesn't change the row's ComposeContext on every parent update.
+                let target = remember(identity, registerScrollTarget) {
+                    Modifier.onPlaced { registerScrollTarget(identity, $0) }
+                }
+                context.modifier = context.modifier.then(target)
             }
             androidx.compose.runtime.key(identity) {
                 renderable.Render(context: context)

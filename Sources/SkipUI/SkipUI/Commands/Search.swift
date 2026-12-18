@@ -226,7 +226,10 @@ final class SearchableModifier: ModifierProtocol {
             $0.set_isSearching(isSearching)
             return ComposeResult.ok
         } in: {
-            return ModifiedContent.Evaluate(content: content, context: context, options: options)
+            // SearchableStateModifier checks whether its content is a NavigationStack, so don't hide it in a scope
+            var contentOptions = EvaluateOptions(options)
+            contentOptions.isEagerUserViews = true
+            return ModifiedContent.Evaluate(content: content, context: context, options: contentOptions.value)
         }
         var ret: kotlin.collections.MutableList<Renderable> = mutableListOf()
         for i in 0..<renderables.size {

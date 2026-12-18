@@ -20,11 +20,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -82,6 +84,21 @@ final class NavigationSplitViewTests: SkipUITestCase {
         click("Sidebar Row")
         composeRule.onNodeWithText("Pushed 7").assertIsDisplayed()
         composeRule.onNodeWithText("Placeholder").assertDoesNotExist()
+    }
+
+    func testScopedDetailWithOwnStackGoesBackToSidebar() throws {
+        // The column checks whether its content is a NavigationStack, so it must see through a scoped view
+        let column = mutableStateOf(NavigationSplitViewColumn.detail)
+        let binding = Binding(get: { column.value }, set: { column.value = $0 })
+        install(widthDp: 400, heightDp: 800, ScopedDetailSplitView(preferredCompactColumn: binding))
+        composeRule.onNodeWithText("Placeholder").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("Back").assertCountEquals(1)
+        // One top bar: the back button and title share it, rather than an implicit outer stack adding a second bar
+        let backBounds = composeRule.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+        let titleBounds = composeRule.onNodeWithText("Detail Title").fetchSemanticsNode().boundsInRoot
+        XCTAssertTrue(titleBounds.top < backBounds.bottom && backBounds.top < titleBounds.bottom, "back \(backBounds) title \(titleBounds)")
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithText("Sidebar Row").assertIsDisplayed()
     }
 
     func testThreeColumnsDrillDownWhenCompact() throws {
@@ -349,6 +366,30 @@ private struct StackedSplitView: View {
             NavigationStack {
                 Text("Placeholder")
             }
+        }
+    }
+}
+
+private struct ScopedDetailSplitView: View {
+    let preferredCompactColumn: Binding<NavigationSplitViewColumn>
+
+    var body: some View {
+        NavigationSplitView(preferredCompactColumn: preferredCompactColumn) {
+            List {
+                Text("Sidebar Row")
+            }
+        } detail: {
+            ScopedDetailStack().androidViewScope()
+        }
+    }
+}
+
+private struct ScopedDetailStack: View, Equatable {
+    var body: some View {
+        NavigationStack {
+            Text("Placeholder")
+                .navigationTitle("Detail Title")
+                .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

@@ -11,6 +11,12 @@ public struct Binding<Value> {
     }
 
     #if SKIP
+    /// Whether both bindings use the same accessors, e.g. both are the projected value of the same `State`.
+    public func isIdentical(to other: Binding<Value>) -> Bool {
+        // SKIP REPLACE: return get === other.get && set === other.set
+        return false
+    }
+
     /// Create a binding by traversing from an existing binding.
     public static func fromBinding<ObjectType, Value>(_ binding: Binding<ObjectType>, get: @escaping (ObjectType) -> Value, set: @escaping (ObjectType, Value) -> Void) -> Binding<Value> {
         return Binding(get: { get(binding.wrappedValue) }, set: { value in set(binding.wrappedValue, value) })
