@@ -375,7 +375,7 @@ In addition to the `.material3ColorScheme` modifier detailed above, Skip include
 > [!NOTE]
 > You can find details on Material 3 component API in [this Android API documentation](https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary).
 
-Here is an example of changing the selected indicator color on your Android tab bar, which is implemented by the Material 3 `NavigationBar` component:
+Here is an example of changing the selected indicator color on your Android tab bar, which is implemented by the Material 3 `ShortNavigationBar` component:
 
 Skip Fuse:
 
@@ -3377,14 +3377,16 @@ SkipUI fully supports SwiftUI's various layout mechanisms, including `HStack`, `
 - Expanding elements such as `Spacer` or `.frame(maxWidth: .infinity)` within nested `HStacks` or `VStacks` may measure differently. Try un-nesting stacks to get more SwiftUI-like layout.
 - Views with `.frame(maxWidth:)` or `.frame(maxHeight:)` set to explicit values larger than the parent's actual size may expand beyond the parent container's bounds on Android. To work around this, use a `GeometryReader` to compute the parent's size and set an explicit `.frame(width:)` or `.frame(height:)` instead of `maxWidth` or `maxHeight`. See [Issue #339](https://github.com/skiptools/skip-ui/issues/339).
 
-Note: if your app was developed under an earlier version of Skip and it relies on nuances of older layout behavior, you can apply the Android-only `.layoutImplementationVersion()` modifier. Set this modifier on a `View` hierarchy to simulate the previous behavior:
+On Android, layout version 3 measures navigation and tab bars before placing content. It enables the short tab bar, adaptive wide rail and floating bottom toolbar. Version 3 is the default. To restore the previous layout for a view hierarchy, apply the modifier outside its navigation and tab containers.
 
 ```swift
 SomeRootView()
     #if os(Android)
-    .layoutImplementationVersion(0)
+    .layoutImplementationVersion(2)
     #endif
 ```
+
+Versions 0 and 1 retain the older column-based navigation layout. Version 0 also retains the original stack and spacer behavior.
 
 ### Lists
 
@@ -3494,7 +3496,11 @@ Collapsed sections hide their rows and footer. Changes animate only inside `with
 
 SwiftUI has three primary forms of navigation: `TabView`, `NavigationStack`, and modal presentations. SkipUI has implemented all three, albeit with the restrictions explained below.
 
-SkipUI's `TabView` does yet not support SwiftUI's overflow tab behavior. Adding too many tabs will just result in too many tabs rather than SwiftUI's automatic "More" tab. Similarly, `TabSections` and other features meant for top or sidebar tab placements are ignored. Otherwise, `TabView` acts as you would expect.
+On Android, `TabView` uses a Material 3 short navigation bar. At window widths of 600 dp and above, the bar places icons beside their labels. With `.tabViewStyle(.sidebarAdaptable)`, the adaptive layout can replace the bar with a wide navigation rail, expanded at 840 dp and above. A `ToolbarItem` with `.bottomBar` placement appears in a horizontal floating toolbar above the tab bar.
+
+In layout version 3, `ViewThatFits` treats an unframed `NavigationStack` or `TabView` as having zero ideal size, as SwiftUI does. An explicit frame on the container still counts when choosing a candidate. Inside a scroll view, the window size supplies a finite viewport on unbounded axes.
+
+SkipUI's `TabView` does not yet support SwiftUI's overflow tab behavior. Adding too many tabs will just result in too many tabs rather than SwiftUI's automatic "More" tab. Similarly, `TabSections` and other features meant for top or sidebar tab placements are ignored. Otherwise, `TabView` acts as you would expect.
 
 `NavigationSplitView` shows its columns side by side when the horizontal size class is regular, and collapses them into a single stack otherwise, following window changes such as folding or resizing. As on iOS, you can override this with `.environment(\.horizontalSizeClass, ...)`. Three-column split views show all three columns at widths of 1200dp and above, and two below that. When collapsed, the columns drill down like a stack, and back returns to the previous column. Each column can own a `NavigationStack`, whose state survives collapsing and expanding. In a column without its own stack, `NavigationLink`s show their destination in the next column.
 
@@ -3532,11 +3538,9 @@ Compose imposes an additional restriction as well: we must be able to stringify 
 
 #### Prevent layout shifting with hints
 
-Android Compose's `TopAppBar` APIs ask the client to choose a size and pass it a `title` parameter before the navigation bar composes. In SwiftUI, you specify the display mode and title using modifiers on your rendered content,  `navigationBarTitleDisplayMode` and the `navigationTitle`. Under the hood, these modifiers set SwiftUI [preferences](https://developer.apple.com/documentation/swiftui/preferences) that modify the behavior of the `NavigationStack`.
+On Android, `NavigationStack` collects the initial title, display mode and toolbar preferences before measuring the bars and placing the content. This works for modifiers on the root view and on children that compose immediately. You usually don't need layout hints.
 
-If your content composes slowly, this can cause a "layout shift," where the `NavigationStack` tries to guess the height of your navigation bar, then later discovers the actual height, shifting your content up/down as the user views it.
-
-To prevent layout shifting, you can use the `navigationStackLayoutHints` modifier, like this:
+A child that first appears after layout, such as the content of a `GeometryReader`, can still change the bar height after the first frame. Where possible, put `.navigationTitle` and `.navigationBarTitleDisplayMode` on the reader itself. Otherwise, supply the expected title and mode on the stack with `navigationStackLayoutHints`.
 
 ```swift
 struct MyView: View {
@@ -3556,7 +3560,7 @@ struct MyView: View {
 }
 ```
 
-These hints tell `NavigationStack` to render the correct navigation bar content on the first try, eliminating layout shifts.
+The hints supply fallback values until the content provides its own title and display mode. They cannot predict later changes to toolbar visibility or custom toolbar items.
 
 If your navigation destinations have different expectations, you can set them with `navigationDestinationLayoutHints`, like this:
 
