@@ -38,10 +38,10 @@ public struct LazyHStack : View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        // Let any parent scroll view know about our builtin scrolling. If there is a parent scroll
-        // view that didn't already know, abort and wait for recompose to avoid fatal nested scroll error
         PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
-        guard !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
+        let parentScrollInsets = EnvironmentValues.shared._horizontalLazyScrollInsets
+        // An enclosing ScrollView can bound its content in the first measure pass.
+        guard parentScrollInsets != nil || !EnvironmentValues.shared._scrollAxes.contains(.horizontal) else {
             return
         }
 
@@ -69,13 +69,23 @@ public struct LazyHStack : View, Renderable {
             EnvironmentValues.shared.setValues {
                 $0.set_scrollTargetBehavior(nil)
                 $0.clearScrollContainerValues()
+                $0.set_horizontalLazyScrollInsets(nil)
                 if isScrollEnabled {
                     $0.set_scrollEdgeEffects(nil)
                 }
                 return ComposeResult.ok
             } in: {
                 // Combine contentPadding with contentMargins additively
-                var contentPadding = EnvironmentValues.shared._contentPadding.asPaddingValues()
+                var contentInsets = EnvironmentValues.shared._contentPadding
+                if let parentScrollInsets {
+                    contentInsets = EdgeInsets(
+                        top: contentInsets.top + parentScrollInsets.top,
+                        leading: contentInsets.leading + parentScrollInsets.leading,
+                        bottom: contentInsets.bottom + parentScrollInsets.bottom,
+                        trailing: contentInsets.trailing + parentScrollInsets.trailing
+                    )
+                }
+                var contentPadding = contentInsets.asPaddingValues()
                 if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
                     contentPadding = contentPadding.adding(contentMargins)
                 }

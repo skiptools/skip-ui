@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.launch
@@ -54,19 +55,43 @@ public struct ScrollView : View, Renderable {
     #if SKIP
     // SKIP INSERT: @OptIn(ExperimentalMaterialApi::class)
     @Composable override func Render(context: ComposeContext) {
+        // Inspect direct children without evaluating custom view bodies.
+        let options = EvaluateOptions(isKeepNonModified: true).value
+        let contentViews = content.Evaluate(context: context, options: options)
+
         // Some components in Compose have their own scrolling built in
         let builtinScrollAxisSet = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self) }
         let builtinScrollAxisSetCollector = PreferenceCollector<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self, state: builtinScrollAxisSet)
 
+        var builtinScrollAxes = builtinScrollAxisSet.value.reduced
+        for view in contentViews {
+            switch view.strip() {
+            case is LazyHStack, is LazyHGrid:
+                builtinScrollAxes.formUnion(Axis.Set.horizontal)
+            case is LazyVStack, is LazyVGrid:
+                builtinScrollAxes.formUnion(Axis.Set.vertical)
+            default:
+                break
+            }
+        }
+
         let scrollState = rememberScrollState()
         let coroutineScope = rememberCoroutineScope()
         let isScrollDisabled = EnvironmentValues.shared._scrollDisabled
-        let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.vertical)
-        let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.horizontal)
+        let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxes.contains(Axis.Set.vertical)
+        let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxes.contains(Axis.Set.horizontal)
         let scrollsContent = wantsVerticalScroll || wantsHorizontalScroll
+        let horizontalLazyLayout: HorizontalLazyScrollLayout?
+        if axes == Axis.Set.horizontal && !EnvironmentValues.shared._scrollAxes.contains(.horizontal) {
+            horizontalLazyLayout = HorizontalLazyScrollLayout(windowWidth: LocalWindowInfo.current.containerSize.width) {
+                !wantsHorizontalScroll || builtinScrollAxisSet.value.reduced.contains(Axis.Set.horizontal)
+            }
+        } else {
+            horizontalLazyLayout = nil
+        }
         let density = LocalDensity.current.density
         let driver = remember(scrollState, wantsVerticalScroll) { ScrollViewDriver(state: scrollState, isVertical: wantsVerticalScroll, density: density) }
-        var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll, horizontal: wantsHorizontalScroll).onSizeChanged { driver.viewportSize.value = $0 }
+        var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll, horizontal: wantsHorizontalScroll && horizontalLazyLayout == nil).onSizeChanged { driver.viewportSize.value = $0 }
         let scrollEdgeEffects = wantsVerticalScroll ? EnvironmentValues.shared._scrollEdgeEffects : nil
         let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
         var effectiveScrollAxes: Axis.Set = []
@@ -83,8 +108,12 @@ public struct ScrollView : View, Renderable {
                 })
             }
         }
-        if wantsHorizontalScroll {
+        if let horizontalLazyLayout {
+            scrollModifier = horizontalLazyLayout.apply(modifier: scrollModifier, state: scrollState, scrolls: wantsHorizontalScroll, enabled: !isScrollDisabled)
+        } else if wantsHorizontalScroll {
             scrollModifier = scrollModifier.horizontalScroll(scrollState, enabled: !isScrollDisabled)
+        }
+        if wantsHorizontalScroll {
             effectiveScrollAxes.insert(Axis.Set.horizontal)
         }
         if scrollsContent {
@@ -155,9 +184,10 @@ public struct ScrollView : View, Renderable {
                     // (when a lazy container is the child, it manages its own scroll and will apply margins itself)
                     var finalScrollModifier = scrollModifier
                     if isManagingScroll {
-                        finalScrollModifier = finalScrollModifier.padding(start: expansionInsets.leading.dp, top: expansionInsets.top.dp, end: expansionInsets.trailing.dp, bottom: expansionInsets.bottom.dp)
+                        let safeAreaPadding = expansionInsets.asPaddingValues()
+                        finalScrollModifier = finalScrollModifier.padding(horizontalLazyLayout?.parentPadding(safeAreaPadding) ?? safeAreaPadding)
                         if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                            finalScrollModifier = finalScrollModifier.padding(contentMargins)
+                            finalScrollModifier = finalScrollModifier.padding(horizontalLazyLayout?.parentPadding(contentMargins) ?? contentMargins)
                         }
                     }
                     // Draw the edge effects in the regions of any bars we extend beneath
@@ -173,6 +203,7 @@ public struct ScrollView : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_scrollViewAxes(axes)
+                            $0.set_horizontalLazyScrollInsets(wantsHorizontalScroll && horizontalLazyLayout != nil ? expansionInsets : nil)
                             if scrollsContent {
                                 $0.clearScrollContainerValues()
                                 // The edge effects belong to this ScrollView, not to scroll containers inside it
