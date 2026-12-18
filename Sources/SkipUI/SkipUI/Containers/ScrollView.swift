@@ -72,7 +72,7 @@ public struct ScrollView : View, Renderable {
         var effectiveScrollAxes: Axis.Set = []
         if wantsVerticalScroll {
             // Fill the height so a drag below short content still reaches the scroll node, which `pullRefresh` listens to.
-            scrollModifier = scrollModifier.fillMaxHeight().verticalScroll(scrollState, enabled: !isScrollDisabled)
+            scrollModifier = scrollModifier.observingToolbarScroll(scrollState).fillMaxHeight().verticalScroll(scrollState, enabled: !isScrollDisabled)
             effectiveScrollAxes.insert(Axis.Set.vertical)
             if !axes.contains(.horizontal) && !isScrollDisabled {
                 // Integrate with our scroll-to-top navigation bar taps
