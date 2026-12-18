@@ -154,7 +154,7 @@ public final class Menu : View, Renderable {
         return toggleMenu
     }
 
-    @Composable static func RenderDropdownMenuItems(for renderables: kotlin.collections.List<Renderable>, selection: Hashable? = nil, context: ComposeContext, replaceMenu: (Menu?) -> Void) {
+    @Composable static func RenderDropdownMenuItems(for renderables: kotlin.collections.List<Renderable>, selection: (() -> Hashable?)? = nil, context: ComposeContext, replaceMenu: (Menu?) -> Void) {
         for renderable in renderables {
             var stripped = renderable.strip()
             if let shareLink = stripped as? ShareLink {
@@ -172,8 +172,8 @@ public final class Menu : View, Renderable {
             let isItemEnabled = !isDisabled(renderable)
             if let button = stripped as? Button {
                 let isSelected: Bool?
-                if let tagModifier = TagModifier.on(content: renderable, role: .tag) {
-                    isSelected = tagModifier.value == selection
+                if let selection, let tagModifier = TagModifier.on(content: renderable, role: .tag) {
+                    isSelected = tagModifier.value == selection()
                 } else {
                     isSelected = nil
                 }
@@ -193,7 +193,7 @@ public final class Menu : View, Renderable {
                     DropdownMenuItem(text: { header.Compose(context: context) }, onClick: {}, modifier: itemModifier, enabled: false)
                 }
                 let sectionRenderables = section.content.Evaluate(context: context, options: 0)
-                RenderDropdownMenuItems(for: sectionRenderables, context: context, replaceMenu: replaceMenu)
+                RenderDropdownMenuItems(for: sectionRenderables, selection: selection, context: context, replaceMenu: replaceMenu)
                 Divider().Compose(context: context)
             } else if let menu = stripped as? Menu {
                 if let button = menu.label.Evaluate(context: context, options: 0).firstOrNull()?.strip() as? Button {
