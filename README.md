@@ -2731,6 +2731,20 @@ Skip integrates its support for the UserNotifications framework into SkipUI.
 
 SKIP assume that the icon is called `ic_notification` and it's available inside the drawable resources. Otherwise it will fall back to use the app icon (eg. @mipmap/ic_launcher). Note that in this case it will most likely be displayed as solid white dot instead of the usual app icon.
 
+Each interruption level posts to its own Android notification channel, and a notification whose `sound` is `nil` posts to a silent channel of the same level. The passive level has one channel, which makes no sound. Android lists the channels by name in the app's notification settings. SkipUI names them in English. To name or translate a channel, add a string resource named after its ID with the dots replaced by underscores:
+
+| Interruption level | Channel ID | Default name | String resource |
+|---|---|---|---|
+| `.passive` | `skip.ui.notifications.passive` | Passive | `skip_ui_notifications_passive` |
+| `.active` | `tools.skip.firebase.messaging` | the app's name | `tools_skip_firebase_messaging` |
+| `.active`, no sound | `skip.ui.notifications.active.silent` | Silent | `skip_ui_notifications_active_silent` |
+| `.timeSensitive` | `skip.ui.notifications.timeSensitive` | Time Sensitive | `skip_ui_notifications_timeSensitive` |
+| `.timeSensitive`, no sound | `skip.ui.notifications.timeSensitive.silent` | Time Sensitive, Silent | `skip_ui_notifications_timeSensitive_silent` |
+| `.critical` | `skip.ui.notifications.critical` | Critical | `skip_ui_notifications_critical` |
+| `.critical`, no sound | `skip.ui.notifications.critical.silent` | Critical, Silent | `skip_ui_notifications_critical_silent` |
+
+The name is set again each time a notification posts to the channel, so it follows the device's language. Android keeps a channel's importance and sound as they were when the channel was created.
+
 The following table summarizes SkipUI's UserNotifications support on Android. Anything not listed here is likely not supported. Note that in your iOS-only code - i.e. code within `#if !SKIP` blocks - you can use any UserNotifications API you want.
 
 Support levels:
@@ -2775,7 +2789,7 @@ Support levels:
           <details>
               <summary><code>UNNotificationContent</code></summary>
               <ul>
-                  <li>Only `title`, `body`, `userInfo`, and `public.image`-type attachments are used</li>
+                  <li>Only `title`, `body`, `userInfo`, `interruptionLevel`, whether `sound` is `nil`, and `public.image`-type attachments are used</li>
               </ul>
           </details>      
        </td>
@@ -2805,7 +2819,7 @@ Support levels:
           <details>
               <summary><code>UNNotificationSound</code></summary>
               <ul>
-                  <li>Ignored on Android</li>
+                  <li>Every sound plays the channel's sound; a `nil` sound posts the notification silently</li>
               </ul>
           </details>      
        </td>
@@ -2816,7 +2830,7 @@ Support levels:
           <details>
               <summary><code>UNNotificationTrigger</code></summary>
               <ul>
-                  <li>Only `nextTriggerDate` is evaluated but not the `repeat` value</li>
+                  <li>`UNTimeIntervalNotificationTrigger` and `UNCalendarNotificationTrigger` fire and repeat; a calendar trigger keeps its wall-clock time when the device's time zone or clock changes</li>
               </ul>
           </details>      
        </td>

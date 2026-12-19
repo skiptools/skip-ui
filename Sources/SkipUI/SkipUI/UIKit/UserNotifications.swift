@@ -419,7 +419,7 @@ public final class UNUserNotificationCenter {
         requestRecords(context).edit().remove(identifier).apply()
     }
 
-    /// Called by NotificationWorker once it has posted a request's notification: enqueues the request's next
+    /// Called by NotificationWorker once it has run a request's occurrence: enqueues the request's next
     /// occurrence when it repeats, and otherwise drops its saved data. A request removed or replaced while this
     /// occurrence ran gets no next occurrence.
     static func scheduleNextOccurrence(of data: Data, context: Context) {
@@ -470,9 +470,9 @@ public final class UNUserNotificationCenter {
         return UNCalendarNotificationTrigger.dateComponents(values: components, timeZoneIdentifier: data.getString(timeZoneKey))
     }
 
-    /// Enqueues every queued calendar request again for its next occurrence in `timeZone`: on iOS a calendar
-    /// trigger stays at its components' wall-clock time when the device's zone or clock changes, while queued
-    /// work keeps the instant it was enqueued for.
+    /// Enqueues each queued calendar request that is still ahead for its next occurrence in `timeZone`: on iOS a
+    /// calendar trigger stays at its components' wall-clock time when the device's zone or clock changes, while
+    /// queued work runs after the delay it was enqueued with, counted in elapsed time.
     static func rearmCalendarRequests(in timeZone: TimeZone, context: Context) async {
         // SKIP NOWARN
         let queued = await queuedNotificationIdentifiers(WorkManager.getInstance(context))
@@ -480,14 +480,28 @@ public final class UNUserNotificationCenter {
         defer { requestLock.unlock() }
         let now = Date()
         for identifier in queued {
-            guard let data = savedRequestData(identifier: identifier, context: context), data.getString(triggerKey) == calendarTrigger, let generation = data.getString(generationKey) else {
+            guard let data = savedRequestData(identifier: identifier, context: context), let generation = data.getString(generationKey) else {
                 continue
             }
-            guard let next = UNCalendarNotificationTrigger.nextDate(matching: calendarComponents(from: data), after: now, in: timeZone) else {
+            guard let next = rearmedDate(of: data, at: now, in: timeZone) else {
                 continue
             }
             enqueue(identifier: identifier, data: data, generation: generation, date: next, context: context)
         }
+    }
+
+    /// The date a queued calendar request's work is enqueued for again when the zone or clock changes at `now`:
+    /// its next occurrence in `timeZone`. After a clock change that is often the date the work already has, and
+    /// the work still needs its delay counted from the new clock. A request that is already due keeps its work,
+    /// which posts the occurrence the system is holding back, as it does in Doze.
+    static func rearmedDate(of data: Data, at now: Date, in timeZone: TimeZone) -> Date? {
+        guard data.getString(triggerKey) == calendarTrigger else {
+            return nil
+        }
+        guard data.getLong(fireDateKey, Int64(0)) > now.currentTimeMillis else {
+            return nil
+        }
+        return UNCalendarNotificationTrigger.nextDate(matching: calendarComponents(from: data), after: now, in: timeZone)
     }
 
     /// Cancels the work of the requests with `identifiers`, whatever their saved dates: work can still be
@@ -1254,8 +1268,12 @@ public final class UNTimeIntervalNotificationTrigger: UNNotificationTrigger {
         guard let fireDate else {
             return now.addingTimeInterval(self.timeInterval)
         }
-        guard repeats && timeInterval > 0.0 && fireDate <= now else {
+        guard fireDate <= now else {
             return fireDate
+        }
+        // A trigger that has fired has a next date only when it repeats.
+        guard repeats && timeInterval > 0.0 else {
+            return nil
         }
         let periods = Int(now.timeIntervalSince(fireDate) / timeInterval) + 1
         return fireDate.addingTimeInterval(Double(periods) * timeInterval)
@@ -1516,14 +1534,27 @@ public class NotificationWorker : Worker {
     }
     
     public override func doWork() -> ListenableWorker.Result {
-        // Get the data which should be displayed in the notification.
         let inputData = getInputData()
+        let context = getApplicationContext()
+        // A repeating request's next occurrence is enqueued even when posting this one throws, as it does for an
+        // icon that no longer resolves. The enqueue comes after posting: it replaces this work, and WorkManager
+        // runs this work again after a process death only while it is still the work under its name.
+        let error = kotlin.runCatching { postNotification(inputData, context: context) }.exceptionOrNull()
+        UNUserNotificationCenter.scheduleNextOccurrence(of: inputData, context: context)
+        if let error {
+            android.util.Log.e("SkipUI", "Could not post notification \(inputData.getString(NotificationWorker.identifierKey) ?? "")", error)
+            return ListenableWorker.Result.failure()
+        }
+        return ListenableWorker.Result.success()
+    }
+
+    /// Posts the notification that the work data describes.
+    private func postNotification(_ inputData: Data, context: Context) {
         let id = inputData.getInt("id", 0)
         let title = inputData.getString("title") ?? ""
         let body = inputData.getString("body") ?? ""
         let imageAttachmentUrl = inputData.getString("image_url")
         
-        let context = getApplicationContext()
         let intent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName())
         intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
         
@@ -1594,8 +1625,6 @@ public class NotificationWorker : Worker {
         
         // Display the notification.
         notificationManager.notify(id, builder.build())
-        UNUserNotificationCenter.scheduleNextOccurrence(of: inputData, context: context)
-        return ListenableWorker.Result.success()
     }
 
     /// Whether the work data `key` carries a value of the request's `userInfo`.

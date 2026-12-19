@@ -59,17 +59,8 @@ final class NotificationRequestTests: SkipUITestCase {
         return context.getSharedPreferences("__skip_usernotifications", Context.MODE_PRIVATE).getLong("date_" + identifier, 0)
     }
 
-    /// Enqueues `request` with the work data `add` gives it, and waits until WorkManager has queued it.
-    private func schedule(_ request: UNNotificationRequest) {
-        let builder = Data.Builder()
-            .putString("title", request.content.title)
-            .putString(NotificationWorker.identifierKey, request.identifier)
-        for (key, value) in request.content.userInfo {
-            builder.putString(key.toString(), value.toString())
-        }
-        UNUserNotificationCenter.putRequestFields(of: request, into: builder)
-        let date = (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() ?? (request.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate()
-        UNUserNotificationCenter.enqueueRequest(identifier: request.identifier, data: builder.build(), date: date, context: context).result.get()
+    private func add(_ request: UNNotificationRequest) async throws {
+        try await UNUserNotificationCenter.current().add(request)
     }
 
     private func dailyRequest(_ identifier: String, hour: Int) -> UNNotificationRequest {
@@ -196,13 +187,13 @@ final class NotificationRequestTests: SkipUITestCase {
         #endif
     }
 
-    func testDeliveredRepeatingRequestEnqueuesItsNextOccurrence() throws {
+    func testDeliveredRepeatingRequestEnqueuesItsNextOccurrence() async throws {
         #if !SKIP
         throw XCTSkip("Notification requests are WorkManager work on Android")
         #else
         let workManager = workManager()
         let request = dailyRequest("daily", hour: 8)
-        schedule(request)
+        try await add(request)
         let first = try XCTUnwrap(UNUserNotificationCenter.savedRequestData(identifier: "daily", context: context))
         let firstDate = savedDate("daily")
 
@@ -220,12 +211,12 @@ final class NotificationRequestTests: SkipUITestCase {
         #endif
     }
 
-    func testRemovedOrReplacedRequestEndsItsChain() throws {
+    func testRemovedOrReplacedRequestEndsItsChain() async throws {
         #if !SKIP
         throw XCTSkip("Notification requests are WorkManager work on Android")
         #else
         let workManager = workManager()
-        schedule(dailyRequest("daily", hour: 8))
+        try await add(dailyRequest("daily", hour: 8))
         let removed = try XCTUnwrap(UNUserNotificationCenter.savedRequestData(identifier: "daily", context: context))
         UNUserNotificationCenter.removePendingRequests(identifiers: ["daily"], context: context)
         // An occurrence that was running when the request was removed schedules nothing.
@@ -233,9 +224,9 @@ final class NotificationRequestTests: SkipUITestCase {
         XCTAssertTrue(enqueuedWork("daily", workManager).isEmpty)
         XCTAssertNil(UNUserNotificationCenter.savedRequestData(identifier: "daily", context: context))
 
-        schedule(dailyRequest("daily", hour: 8))
+        try await add(dailyRequest("daily", hour: 8))
         let replaced = try XCTUnwrap(UNUserNotificationCenter.savedRequestData(identifier: "daily", context: context))
-        schedule(dailyRequest("daily", hour: 9))
+        try await add(dailyRequest("daily", hour: 9))
         let replacementDate = savedDate("daily")
         // An occurrence of the replaced request leaves the replacement as it is.
         UNUserNotificationCenter.scheduleNextOccurrence(of: replaced, context: context)
@@ -246,12 +237,12 @@ final class NotificationRequestTests: SkipUITestCase {
         #endif
     }
 
-    func testDeliveredOneShotRequestIsForgotten() throws {
+    func testDeliveredOneShotRequestIsForgotten() async throws {
         #if !SKIP
         throw XCTSkip("Notification requests are WorkManager work on Android")
         #else
         let _ = workManager()
-        schedule(UNNotificationRequest(identifier: "once", content: UNMutableNotificationContent(), trigger: UNTimeIntervalNotificationTrigger(timeInterval: 60.0, repeats: false)))
+        try await add(UNNotificationRequest(identifier: "once", content: UNMutableNotificationContent(), trigger: UNTimeIntervalNotificationTrigger(timeInterval: 60.0, repeats: false)))
         let data = try XCTUnwrap(UNUserNotificationCenter.savedRequestData(identifier: "once", context: context))
         UNUserNotificationCenter.scheduleNextOccurrence(of: data, context: context)
         XCTAssertNil(UNUserNotificationCenter.savedRequestData(identifier: "once", context: context))
@@ -268,9 +259,9 @@ final class NotificationRequestTests: SkipUITestCase {
         content.userInfo = ["link": "app://water"]
         content.interruptionLevel = UNNotificationInterruptionLevel.timeSensitive
         content.sound = nil
-        schedule(UNNotificationRequest(identifier: "hydrate", content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600.0, repeats: false)))
+        try await add(UNNotificationRequest(identifier: "hydrate", content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600.0, repeats: false)))
         let hydrateDate = savedDate("hydrate")
-        schedule(dailyRequest("daily", hour: 8))
+        try await add(dailyRequest("daily", hour: 8))
 
         let pending = await UNUserNotificationCenter.current().pendingNotificationRequests().map { $0 as! UNNotificationRequest }
         XCTAssertEqual(pending.map { $0.identifier }.sorted(), ["daily", "hydrate"])
@@ -302,8 +293,8 @@ final class NotificationRequestTests: SkipUITestCase {
         throw XCTSkip("Notification requests are WorkManager work on Android")
         #else
         let workManager = workManager()
-        schedule(dailyRequest("daily", hour: 8))
-        schedule(UNNotificationRequest(identifier: "once", content: UNMutableNotificationContent(), trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600.0, repeats: false)))
+        try await add(dailyRequest("daily", hour: 8))
+        try await add(UNNotificationRequest(identifier: "once", content: UNMutableNotificationContent(), trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600.0, repeats: false)))
         let intervalDate = savedDate("once")
 
         await UNUserNotificationCenter.rearmCalendarRequests(in: newYork, context: context)
@@ -312,6 +303,52 @@ final class NotificationRequestTests: SkipUITestCase {
         XCTAssertEqual(Double(savedDate("daily")), Double(expected.currentTimeMillis), accuracy: 5000.0)
         XCTAssertEqual(savedDate("once"), intervalDate)
         XCTAssertEqual(enqueuedWork("daily", workManager).count, 1)
+        #endif
+    }
+
+    func testZoneOrClockChangeRearmsOnlyCalendarRequestsStillAhead() throws {
+        #if !SKIP
+        throw XCTSkip("Notification requests are WorkManager work on Android")
+        #else
+        // Noon in Paris on 1 July 2026, 06:00 in New York: the next 08:00 is tomorrow in Paris and today in New York.
+        let now = Date(timeIntervalSince1970: 1782900000.0)
+        let parisEight = UNCalendarNotificationTrigger.nextDate(matching: eightOClock, after: now, in: paris)!
+        let newYorkEight = UNCalendarNotificationTrigger.nextDate(matching: eightOClock, after: now, in: newYork)!
+        let builder = Data.Builder()
+        UNUserNotificationCenter.putRequestFields(of: dailyRequest("daily", hour: 8), into: builder)
+        let queued = builder.putLong(UNUserNotificationCenter.fireDateKey, parisEight.currentTimeMillis).build()
+
+        // The zone changed: the work moves to 08:00 there.
+        XCTAssertEqual(UNUserNotificationCenter.rearmedDate(of: queued, at: now, in: newYork), newYorkEight)
+        // The clock was set and the occurrence is where it was: the work is enqueued again, with its delay
+        // counted from the new clock.
+        XCTAssertEqual(UNUserNotificationCenter.rearmedDate(of: queued, at: now, in: paris), parisEight)
+        // The occurrence is due and the system has not run its work yet: the work stays and posts it.
+        XCTAssertNil(UNUserNotificationCenter.rearmedDate(of: queued, at: parisEight.addingTimeInterval(60.0), in: newYork))
+
+        let intervalBuilder = Data.Builder()
+        UNUserNotificationCenter.putRequestFields(of: UNNotificationRequest(identifier: "once", content: UNMutableNotificationContent(), trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600.0, repeats: false)), into: intervalBuilder)
+        let interval = intervalBuilder.putLong(UNUserNotificationCenter.fireDateKey, parisEight.currentTimeMillis).build()
+        XCTAssertNil(UNUserNotificationCenter.rearmedDate(of: interval, at: now, in: newYork))
+        #endif
+    }
+
+    func testFiredIntervalTriggerHasANextDateOnlyWhenItRepeats() throws {
+        #if !SKIP
+        throw XCTSkip("A trigger carries its fire date on Android")
+        #else
+        let fired = Date().addingTimeInterval(-90.0)
+        let once = UNTimeIntervalNotificationTrigger(timeInterval: 60.0, repeats: false)
+        once.fireDate = fired
+        XCTAssertNil(once.nextTriggerDate())
+
+        let repeating = UNTimeIntervalNotificationTrigger(timeInterval: 60.0, repeats: true)
+        repeating.fireDate = fired
+        XCTAssertEqual(repeating.nextTriggerDate(), fired.addingTimeInterval(120.0))
+
+        let pending = UNTimeIntervalNotificationTrigger(timeInterval: 60.0, repeats: false)
+        pending.fireDate = fired.addingTimeInterval(3600.0)
+        XCTAssertEqual(pending.nextTriggerDate(), fired.addingTimeInterval(3600.0))
         #endif
     }
 
