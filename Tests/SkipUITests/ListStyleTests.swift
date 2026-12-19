@@ -71,10 +71,10 @@ final class ListStyleTests: SkipUITestCase {
         assertContent(left: 16, top: 8, right: 224)
     }
 
-    func testOutermostRowInsetsWin() throws {
+    func testInnermostRowInsetsWin() throws {
         // Matches how listRowBackground and listRowSeparator combine
         install(ListStyleFixture(style: .plain, insets: EdgeInsets(top: 4.0, leading: 30.0, bottom: 6.0, trailing: 10.0), outerInsets: EdgeInsets(top: 20.0, leading: 50.0, bottom: 20.0, trailing: 50.0)))
-        assertContent(left: 50, top: 20, right: 190)
+        assertContent(left: 30, top: 4, right: 230)
     }
 
     // MARK: listRowBackground
@@ -88,6 +88,12 @@ final class ListStyleTests: SkipUITestCase {
     func testRowBackgroundFollowsInsetStyle() throws {
         // A section's only row hides its separator: 8 + 40 + 8
         install(ListStyleFixture(style: .insetGrouped, hasBackground: true))
+        assertBounds(of: "row-background", left: 16, top: 16, right: 224, height: 56)
+    }
+
+    func testLastRowHidesAutomaticSeparator() throws {
+        // 8 + 40 + 8, without a separator
+        install(ListStyleFixture(style: .insetGrouped, hasBackground: true, separator: .automatic))
         assertBounds(of: "row-background", left: 16, top: 16, right: 224, height: 56)
     }
 
@@ -130,6 +136,7 @@ struct ListStyleFixture: View {
     var outerInsets: EdgeInsets? = nil
     var contentHeight = 40.0
     var hasBackground = false
+    var separator: Visibility? = nil
 
     var body: some View {
         List {
@@ -145,6 +152,9 @@ struct ListStyleFixture: View {
         }
         if let outerInsets {
             content = content.listRowInsets(outerInsets)
+        }
+        if let separator {
+            content = content.listRowSeparator(separator)
         }
         if hasBackground {
             content = content.listRowBackground(Color.red.accessibilityIdentifier("row-background"))
