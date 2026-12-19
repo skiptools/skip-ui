@@ -336,14 +336,15 @@ extension LazyItemCollectorTests {
         XCTAssertEqual(keys[4], "foreach:block%230%7Cx#0|a%2523#0")
     }
 
-    func testKeysDoNotDependOnEvaluationOrder() {
-        // Arrange
+    func testKeysOfABlockKnownToRepeatDoNotDependOnEvaluationOrder() {
+        // Arrange: an earlier pass found that the block repeats IDs
         let ids = ["x", "y", "x", "z", "x", "y"]
-        let inOrder = LazyItemKeys(prefix: "block", identity: { ids[$0] })
-        let outOfOrder = LazyItemKeys(prefix: "block", identity: { ids[$0] })
+        let repeats = LazyItemKeyRepeats()
+        let inOrder = LazyItemKeys(prefix: "block", identity: { ids[$0] }, repeats: repeats)
+        let expected = (0..<ids.count).map { inOrder.key(at: $0) }
+        let outOfOrder = LazyItemKeys(prefix: "block", identity: { ids[$0] }, repeats: repeats)
 
         // Act
-        let expected = (0..<ids.count).map { inOrder.key(at: $0) }
         let lastFirst = outOfOrder.key(at: 5)
         let middle = outOfOrder.key(at: 2)
         let repeated = (0..<3).map { _ in outOfOrder.key(at: 4) }
@@ -353,11 +354,75 @@ extension LazyItemCollectorTests {
         }
 
         // Assert
+        XCTAssertTrue(repeats.found)
         XCTAssertEqual(lastFirst, expected[5])
         XCTAssertEqual(middle, expected[2])
         XCTAssertEqual(repeated, [expected[4], expected[4], expected[4]])
         XCTAssertEqual(actual, expected)
         XCTAssertEqual(expected, ["block|x#0", "block|y#0", "block|x#1", "block|z#0", "block|x#2", "block|y#1"])
+    }
+
+    func testBlockOfUniqueIDsReadsOnlyTheIDsAskedFor() {
+        // Arrange
+        var readPositions: [Int] = []
+        let keys = LazyItemKeys(prefix: "block", identity: {
+            readPositions.append($0)
+            return "row-\($0)"
+        })
+
+        // Act
+        let far = keys.key(at: 5000)
+        let near = keys.key(at: 4999)
+        let again = keys.key(at: 5000)
+
+        // Assert
+        XCTAssertEqual(far, "block|row-5000#0")
+        XCTAssertEqual(near, "block|row-4999#0")
+        XCTAssertEqual(again, far)
+        XCTAssertEqual(readPositions, [5000, 4999])
+    }
+
+    func testRepeatFoundOutOfOrderKeepsKeysUniqueWithinThePass() {
+        // Arrange
+        let ids = ["x", "y", "x", "z", "x"]
+        let repeats = LazyItemKeyRepeats()
+        let findingPass = LazyItemKeys(prefix: "block", identity: { ids[$0] }, repeats: repeats)
+
+        // Act: the last "x" is asked for before the earlier ones
+        let last = findingPass.key(at: 4)
+        let wasFoundBeforeRepeat = repeats.found
+        let first = findingPass.key(at: 0)
+        let middle = findingPass.key(at: 2)
+        let lastAgain = findingPass.key(at: 4)
+        let nextPass = LazyItemKeys(prefix: "block", identity: { ids[$0] }, repeats: repeats)
+        let counted = [nextPass.key(at: 4), nextPass.key(at: 0), nextPass.key(at: 2)]
+
+        // Assert
+        XCTAssertFalse(wasFoundBeforeRepeat)
+        XCTAssertTrue(repeats.found)
+        XCTAssertEqual(last, "block|x#0")
+        XCTAssertEqual(lastAgain, last)
+        XCTAssertEqual(Set([last, first, middle]).count, 3)
+        XCTAssertEqual(counted, ["block|x#2", "block|x#0", "block|x#1"])
+    }
+
+    func testCollectorRemembersThatABlockRepeatsIDs() {
+        // Arrange
+        let fixture = CollectorFixture()
+        let collect = {
+            fixture.initialize()
+            fixture.objects(["a", "b", "a"], block: "block")
+        }
+
+        // Act: the first pass finds the repeat, so the next counts from its first key on
+        collect()
+        let found = fixture.keys(ofBlock: 0)
+        collect()
+        let lastFirst = fixture.blocks[0].keys?.key(at: 2)
+
+        // Assert
+        XCTAssertEqual(found, ["foreach:block#0|a#0", "foreach:block#0|b#0", "foreach:block#0|a#1"])
+        XCTAssertEqual(lastFirst, found[2])
     }
 
     func testKeysSurviveConditionalSectionInsertionAndRemoval() {
@@ -459,6 +524,83 @@ extension LazyItemCollectorTests {
         XCTAssertEqual(fixture.footerKeys.count, 3)
         XCTAssertEqual(Set(sectionKeys).count, 3)
         XCTAssertEqual(Array(fixture.footerKeys.suffix(2)), fixture.headerKeys)
+    }
+
+    func testNestedSectionSplitsItsParentIntoKeyedRuns() {
+        // Arrange
+        let fixture = CollectorFixture()
+        fixture.initialize()
+
+        // Act
+        fixture.beginSection("outer")
+        fixture.objects(["a"], block: nil)
+        fixture.beginSection("inner")
+        fixture.objects(["a"], block: nil)
+        fixture.endSection()
+        fixture.objects(["a"], block: nil)
+        fixture.endSection()
+
+        // Assert: the parent's rows before and after the nested section each get a header and a footer that share a key
+        XCTAssertEqual(fixture.headerKeys, ["id-outer#0", "id-inner#0", "id-outer#0+1"])
+        XCTAssertEqual(fixture.footerKeys, fixture.headerKeys)
+        XCTAssertEqual(Set(fixture.allKeys()).count, 3)
+    }
+
+    func testParentFooterAfterNestedFooterHasItsOwnKey() {
+        // Arrange
+        let fixture = CollectorFixture()
+        fixture.initialize()
+
+        // Act
+        fixture.beginSection("outer")
+        fixture.beginSection("first")
+        fixture.objects(["a"], block: nil)
+        fixture.endSection()
+        fixture.beginSection("second")
+        fixture.objects(["a"], block: nil)
+        fixture.endSection()
+        fixture.endSection()
+
+        // Assert
+        XCTAssertEqual(fixture.headerKeys, ["id-outer#0", "id-first#0", "id-second#0"])
+        XCTAssertEqual(fixture.footerKeys, ["id-outer#0", "id-first#0", "id-second#0", "id-outer#0+1"])
+    }
+
+    func testNestingLeavesLaterSectionKeysInPlace() {
+        // Arrange
+        let fixture = CollectorFixture()
+        let collectLater = {
+            _ = fixture.collector.sectionHeader(listOf(), nil, nil)
+            fixture.objects(["a"], block: nil)
+            _ = fixture.collector.sectionFooter(listOf())
+            fixture.objects(["a"], block: nil)
+            _ = fixture.collector.sectionFooter(listOf())
+        }
+
+        // Act
+        fixture.initialize()
+        fixture.beginSection("outer")
+        fixture.objects(["a"], block: nil)
+        fixture.endSection()
+        collectLater()
+        let flatHeaders = Array(fixture.headerKeys.suffix(2))
+        let flatFooters = Array(fixture.footerKeys.suffix(2))
+        let flatRows = Array(fixture.allKeys().suffix(2))
+
+        fixture.initialize()
+        fixture.beginSection("outer")
+        fixture.beginSection("inner")
+        fixture.objects(["a"], block: nil)
+        fixture.endSection()
+        fixture.objects(["a"], block: nil)
+        fixture.endSection()
+        collectLater()
+
+        // Assert: sections without an identity, and the rows in them, keep their keys when an earlier section gains a nested one
+        XCTAssertEqual(Array(fixture.headerKeys.suffix(2)), flatHeaders)
+        XCTAssertEqual(Array(fixture.footerKeys.suffix(2)), flatFooters)
+        XCTAssertEqual(Array(fixture.allKeys().suffix(2)), flatRows)
+        XCTAssertEqual(flatHeaders, ["index-0#0", "index-1#0"])
     }
 
     func testUnidentifiedBlocksAreKeyedByPositionWithinTheirSection() {
@@ -594,6 +736,18 @@ private extension LazyItemCollectorTests {
                     return 2
                 }
             )
+        }
+
+        /// Enters a `Section` as `LazySectionHeader` does.
+        func beginSection(_ identity: String) {
+            _ = collector.sectionHeader(listOf(), identity, nil)
+            collector.beginSection(isExpanded: nil)
+        }
+
+        /// Leaves a `Section` as `LazySectionFooter` does.
+        func endSection() {
+            _ = collector.sectionFooter(listOf())
+            collector.endSection()
         }
 
         /// Collects one block of string-identified objects.

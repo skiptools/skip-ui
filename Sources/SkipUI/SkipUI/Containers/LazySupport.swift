@@ -128,36 +128,78 @@ extension ModifiedContent: LazyItemFactory {
     }
 }
 
+/// Whether a block of lazy items has shown an ID that repeats, remembered from one pass over the block to the next.
+final class LazyItemKeyRepeats {
+    var found = false
+}
+
 /// The Compose keys of one `ForEach` block's items.
 ///
 /// Compose requires the keys of a lazy layout to be unique, while SwiftUI accepts an ID that repeats within a `ForEach` or
 /// across `ForEach` blocks. A key is `<block>|<id>#<occurrence>`: the block's unique prefix, the escaped ID, and how many
-/// earlier items of the block have the same ID. Occurrences are counted in data order, so an item's key is the same however
-/// often and in whatever order Compose asks for keys.
+/// earlier items of the block have the same ID.
+///
+/// Counting occurrences reads the ID of every earlier item, which in a long block scrolled far down is most of the block
+/// on each pass. A block therefore counts only once it has shown a repeat: two items with one ID asked for in the same
+/// pass. Until then every item is occurrence 0 and a key reads one ID. From the pass after the repeat is found, occurrences
+/// are counted in data order, so an item's key is the same however often and in whatever order Compose asks for keys.
 final class LazyItemKeys {
     /// The block's prefix, unique within the lazy layout.
     let prefix: String
     private let identity: (Int) -> Any?
-    private let keys: kotlin.collections.MutableList<String> = mutableListOf()
-    private let occurrences: kotlin.collections.MutableMap<String, Int> = mutableMapOf()
+    private let repeats: LazyItemKeyRepeats
+    /// The keys given out in this pass, by position, and the position each was given to.
+    private let keys: kotlin.collections.MutableMap<Int, String> = mutableMapOf()
+    private let positions: kotlin.collections.MutableMap<String, Int> = mutableMapOf()
+    /// The escaped ID and occurrence of each item counted so far, in data order from the block's first item.
+    private let countedIDs: kotlin.collections.MutableList<String> = mutableListOf()
+    private let countedOccurrences: kotlin.collections.MutableList<Int> = mutableListOf()
+    private let occurrenceCounts: kotlin.collections.MutableMap<String, Int> = mutableMapOf()
 
     /// - Parameters:
     ///   - prefix: The block's prefix, unique within the lazy layout.
     ///   - identity: Returns the ID of the item at a position in the block's data.
-    init(prefix: String, identity: (Int) -> Any?) {
+    ///   - repeats: What earlier passes over the block learned about its IDs.
+    init(prefix: String, identity: (Int) -> Any?, repeats: LazyItemKeyRepeats = LazyItemKeyRepeats()) {
         self.prefix = prefix
         self.identity = identity
+        self.repeats = repeats
     }
 
     /// The key of the item at the given position in the block's data.
     func key(at position: Int) -> String {
-        while keys.size <= position {
-            let id = Self.escape(composeBundleString(for: identity(keys.size)))
-            let occurrence = occurrences[id] ?? 0
-            occurrences[id] = occurrence + 1
-            keys.add("\(prefix)|\(id)#\(occurrence)")
+        if let key = keys[position] {
+            return key
         }
-        return keys[position]
+        var id = ""
+        var occurrence = 0
+        if !repeats.found {
+            id = Self.escape(composeBundleString(for: identity(position)))
+            if positions["\(prefix)|\(id)#0"] != nil {
+                repeats.found = true
+            }
+        }
+        if repeats.found {
+            while countedIDs.size <= position {
+                let countedID = Self.escape(composeBundleString(for: identity(countedIDs.size)))
+                let count = occurrenceCounts[countedID] ?? 0
+                occurrenceCounts[countedID] = count + 1
+                countedIDs.add(countedID)
+                countedOccurrences.add(count)
+            }
+            id = countedIDs[position]
+            occurrence = countedOccurrences[position]
+        }
+        var key = "\(prefix)|\(id)#\(occurrence)"
+        // In the pass that finds a repeat, keys given out before it stay with their items, so a counted key can be
+        // taken already; the item then takes its ID's next free occurrence for the rest of that pass.
+        while positions[key] != nil {
+            occurrence += 1
+            key = "\(prefix)|\(id)#\(occurrence)"
+        }
+        keys[position] = key
+        positions[key] = position
+        return key
     }
 
     /// Escape the characters that separate the parts of a key, so a literal ID never reads as a generated suffix.
@@ -183,15 +225,30 @@ public final class LazyItemCollector {
     private(set) var sectionFooter: (kotlin.collections.List<Renderable>) -> Int = { _ in 0 }
     /// Whether the container renders collapsed sections itself, or the collector drops their content.
     private var keepsCollapsedSections = false
-    /// The `Section(isExpanded:)` binding, if any, of each enclosing `Section`, outermost first.
+    /// A `Section` that encloses the content being collected.
+    private final class EnclosingSection {
+        let key: String
+        /// The section's `Section(isExpanded:)` binding, if any.
+        let isExpanded: Binding<Bool>?
+        /// How many runs of content the section has had chrome for. A nested section splits its parent's content into
+        /// runs: the content before it, which the parent's header opens, and the content after it.
+        var runCount = 1
+
+        init(key: String, isExpanded: Binding<Bool>?) {
+            self.key = key
+            self.isExpanded = isExpanded
+        }
+    }
+
+    /// The enclosing `Section`s, outermost first.
     ///
     /// Sections can nest, while the header and footer callbacks are flat, so this tracks only real sections and not the
     /// section chrome the collector adds around loose items.
-    private var sectionExpansions: [Binding<Bool>?] = []
+    private var enclosingSections: [EnclosingSection] = []
 
     /// The number of `Section`s enclosing the content being collected.
     var sectionDepth: Int {
-        return sectionExpansions.count
+        return enclosingSections.count
     }
 
     /// Whether any enclosing section is collapsed, for containers that do not keep collapsed sections.
@@ -199,8 +256,8 @@ public final class LazyItemCollector {
         guard !keepsCollapsedSections else {
             return false
         }
-        for expansion in sectionExpansions {
-            if expansion?.wrappedValue == false {
+        for section in enclosingSections {
+            if section.isExpanded?.wrappedValue == false {
                 return true
             }
         }
@@ -209,13 +266,13 @@ public final class LazyItemCollector {
 
     /// Enter a `Section`, after producing its header.
     func beginSection(isExpanded: Binding<Bool>?) {
-        sectionExpansions.append(isExpanded)
+        enclosingSections.append(EnclosingSection(key: currentSectionKey ?? runKey(), isExpanded: isExpanded))
     }
 
     /// Leave the current `Section`, after producing its footer.
     func endSection() {
-        if !sectionExpansions.isEmpty {
-            sectionExpansions.removeLast()
+        if !enclosingSections.isEmpty {
+            enclosingSections.removeLast()
         }
     }
     private var currentSectionItemCount: Int? = nil
@@ -232,8 +289,13 @@ public final class LazyItemCollector {
     private let keyOccurrences: kotlin.collections.MutableMap<String, Int> = mutableMapOf()
     /// The number of sections without an identity seen so far in this pass.
     private var implicitSectionIndex = 0
+    /// The key of the section chrome that is open: its header has been produced and its footer has not.
     private var currentSectionKey: String? = nil
     private var unidentifiedBlockCount = 0
+    /// What the last pass and this one learned about each block's IDs, by block prefix. A block that is collected in
+    /// neither is forgotten.
+    private var previousBlockRepeats: kotlin.collections.MutableMap<String, LazyItemKeyRepeats> = mutableMapOf()
+    private var blockRepeats: kotlin.collections.MutableMap<String, LazyItemKeyRepeats> = mutableMapOf()
 
     /// Return `base` with a suffix that makes it unique within this pass.
     private func uniqueKey(_ base: String) -> String {
@@ -254,39 +316,36 @@ public final class LazyItemCollector {
             base = "foreach:\(LazyItemKeys.escape(currentSectionKey ?? ""))/\(unidentifiedBlockCount)"
             unidentifiedBlockCount += 1
         }
-        return LazyItemKeys(prefix: uniqueKey(base), identity: identity)
+        let prefix = uniqueKey(base)
+        let repeats = previousBlockRepeats[prefix] ?? LazyItemKeyRepeats()
+        blockRepeats[prefix] = repeats
+        return LazyItemKeys(prefix: prefix, identity: identity, repeats: repeats)
     }
 
-    /// Return the key of a section starting here, and make it the current section.
-    private func beginSectionKey(identity: Any?) -> String {
-        let base: String
+    /// Return the key of a `Section` whose header starts here.
+    private func newSectionKey(identity: Any?) -> String {
         if let identity {
-            base = "id-\(LazyItemKeys.escape(composeBundleString(for: identity)))"
-        } else {
-            // Sections without an identity are tracked by their order among such sections, so they keep their keys
-            // when identified sections are inserted or removed.
-            base = "index-\(implicitSectionIndex)"
-            implicitSectionIndex += 1
+            return uniqueKey("id-\(LazyItemKeys.escape(composeBundleString(for: identity)))")
         }
-        let key = uniqueKey(base)
-        currentSectionKey = key
-        unidentifiedBlockCount = 0
+        // Sections without an identity are tracked by their order among such sections, so they keep their keys
+        // when identified sections are inserted or removed.
+        let key = uniqueKey("index-\(implicitSectionIndex)")
+        implicitSectionIndex += 1
         return key
     }
 
-    /// Return the key of the section a footer ends, and end it.
-    private func endSectionKey() -> String {
-        // A footer before any header closes the items that precede the first section.
-        let key: String
-        if let currentSectionKey {
-            key = currentSectionKey
-        } else {
-            key = uniqueKey("index-\(implicitSectionIndex)")
-            implicitSectionIndex += 1
+    /// Return the key of section chrome that no header of its own section opens.
+    ///
+    /// Inside a `Section` this is the section's next run of content: the rows after a nested section, or the section's
+    /// footer where it follows a nested section's. The key is the section's own with the run's number, so it depends
+    /// on nothing outside the section. At the top level it is an anonymous section around loose items.
+    private func runKey() -> String {
+        if let section = enclosingSections.last {
+            let key = "\(section.key)+\(section.runCount)"
+            section.runCount += 1
+            return key
         }
-        currentSectionKey = nil
-        unidentifiedBlockCount = 0
-        return key
+        return newSectionKey(identity: nil)
     }
 
     /// Track emitted body items for the current section, excluding section header/footer chrome.
@@ -323,7 +382,7 @@ public final class LazyItemCollector {
     ) {
         self.startItemIndex = startItemIndex
         self.keepsCollapsedSections = keepsCollapsedSections
-        sectionExpansions = []
+        enclosingSections = []
 
         content.clear()
         collectedItemCount = 0
@@ -337,6 +396,23 @@ public final class LazyItemCollector {
         implicitSectionIndex = 0
         currentSectionKey = nil
         unidentifiedBlockCount = 0
+        previousBlockRepeats = blockRepeats
+        blockRepeats = mutableMapOf()
+
+        // Open section chrome under the given key.
+        let openSection: (kotlin.collections.List<Renderable>, String, Binding<Bool>?) -> Int = { renderables, sectionKey, isExpanded in
+            currentSectionKey = sectionKey
+            unidentifiedBlockCount = 0
+            // A collapsed enclosing section hides a nested section's header
+            let headerRenderables = isInCollapsedSection ? listOf<Renderable>() : renderables
+            let renderedCount = max(1, sectionHeader(headerRenderables, sectionKey, isExpanded))
+            content.add(Content.sectionHeader(renderedCount))
+            collectedItemCount += renderedCount
+            currentSectionItemCount = 0
+            currentSectionFirstItemIndex = nil
+            currentSectionLastItemIndex = nil
+            return renderedCount
+        }
 
         self.item = { renderable, level in
             guard !isInCollapsedSection else {
@@ -344,7 +420,7 @@ public final class LazyItemCollector {
             }
             // If this is an item after a section, add a header before it
             if case .sectionFooter = lastContent {
-                _ = self.sectionHeader(listOf(), nil, nil)
+                _ = openSection(listOf(), runKey(), nil)
             }
             item(renderable, level)
             let id = TagModifier.on(content: renderable, role: .id)?.value
@@ -357,7 +433,7 @@ public final class LazyItemCollector {
                 return
             }
             if case .sectionFooter = lastContent {
-                _ = self.sectionHeader(listOf(), nil, nil)
+                _ = openSection(listOf(), runKey(), nil)
             }
             let keys = identifier == nil ? nil : blockKeys(blockIdentity: blockIdentity, identity: { identifier!(range.start + $0) })
             indexedItems(range, keys, count, onDelete, onMove, level, factory)
@@ -371,7 +447,7 @@ public final class LazyItemCollector {
                 return
             }
             if case .sectionFooter = lastContent {
-                _ = self.sectionHeader(listOf(), nil, nil)
+                _ = openSection(listOf(), runKey(), nil)
             }
             let keys = blockKeys(blockIdentity: blockIdentity, identity: { identifier(objects[$0]) })
             objectItems(objects, keys, count, onDelete, onMove, level, factory)
@@ -384,7 +460,7 @@ public final class LazyItemCollector {
                 return
             }
             if case .sectionFooter = lastContent {
-                _ = self.sectionHeader(listOf(), nil, nil)
+                _ = openSection(listOf(), runKey(), nil)
             }
             let keys = blockKeys(blockIdentity: blockIdentity, identity: { identifier(binding.wrappedValue[$0]) })
             objectBindingItems(binding, keys, count, editActions, onDelete, onMove, level, factory)
@@ -400,16 +476,7 @@ public final class LazyItemCollector {
             default:
                 _ = self.sectionFooter(listOf())
             }
-            let sectionKey = beginSectionKey(identity: sectionIdentity)
-            // A collapsed enclosing section hides a nested section's header
-            let headerRenderables = isInCollapsedSection ? listOf<Renderable>() : renderables
-            let renderedCount = max(1, sectionHeader(headerRenderables, sectionKey, isExpanded))
-            content.add(Content.sectionHeader(renderedCount))
-            collectedItemCount += renderedCount
-            currentSectionItemCount = 0
-            currentSectionFirstItemIndex = nil
-            currentSectionLastItemIndex = nil
-            return renderedCount
+            return openSection(renderables, newSectionKey(identity: sectionIdentity), isExpanded)
         }
         self.sectionFooter = { renderables in
             if let firstIndex = currentSectionFirstItemIndex {
@@ -421,7 +488,12 @@ public final class LazyItemCollector {
             }
             currentSectionLastItemIndex = nil
             let footerRenderables = isInCollapsedSection ? listOf<Renderable>() : renderables
-            let renderedCount = max(1, sectionFooter(footerRenderables, endSectionKey(), currentSectionItemCount))
+            // A footer with no chrome open ends its section right after a nested section's footer, or closes the items
+            // that precede the first section.
+            let footerKey = currentSectionKey ?? runKey()
+            currentSectionKey = nil
+            unidentifiedBlockCount = 0
+            let renderedCount = max(1, sectionFooter(footerRenderables, footerKey, currentSectionItemCount))
             content.add(Content.sectionFooter(renderedCount))
             collectedItemCount += renderedCount
             currentSectionItemCount = nil
