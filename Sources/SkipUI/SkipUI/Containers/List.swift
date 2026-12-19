@@ -409,12 +409,8 @@ public final class List : View, Renderable {
                 return "\(baseKey)#\(occurrence)"
             }
 
-            var implicitSectionIndex = 0
-            var currentSectionKey: String? = nil
             // The expansion of each enclosing section, indexed by the collector's section depth
             var sectionExpansions: [ListSectionExpansion?] = []
-            // Footers emitted per section key. A nested section's footer leaves its parent's footer with the same current key.
-            var footerCounts: [String: Int] = [:]
             // The expansions that collapse content at the given section depth, outermost first
             let enclosingExpansions: (Int) -> [ListSectionExpansion] = { depth in
                 var expansions: [ListSectionExpansion] = []
@@ -458,14 +454,14 @@ public final class List : View, Renderable {
                         }
                     }
                 },
-                indexedItems: { range, identifier, offset, onDelete, onMove, level, factory in
+                indexedItems: { range, keys, offset, onDelete, onMove, level, factory in
                     let count = range.endExclusive - range.start
                     let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     // Editing and swipe actions need a row key. Without an id, key rows by their position in the list,
                     // as Compose would by default.
                     let key: (Int) -> String = {
                         let index = itemCollector.value.remapIndex($0, from: offset)
-                        return identifier == nil ? "range-position:\(startItemIndex + offset + index)" : composeBundleString(for: identifier!(range.start + index))
+                        return keys == nil ? "range-position:\(startItemIndex + offset + index)" : keys!.key(at: index)
                     }
                     items(count: count, key: key) { index in
                         let keyValue = key(index) // Key closure already remaps index
@@ -496,9 +492,9 @@ public final class List : View, Renderable {
                         }
                     }
                 },
-                objectItems: { objects, identifier, offset, onDelete, onMove, level, factory in
+                objectItems: { objects, keys, offset, onDelete, onMove, level, factory in
                     let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
-                    let key: (Int) -> String = { composeBundleString(for: identifier(objects[itemCollector.value.remapIndex($0, from: offset)])) }
+                    let key: (Int) -> String = { keys.key(at: itemCollector.value.remapIndex($0, from: offset)) }
                     items(count: objects.count, key: key) { index in
                         let keyValue = key(index) // Key closure already remaps index
                         let index = itemCollector.value.remapIndex(index, from: offset)
@@ -528,9 +524,9 @@ public final class List : View, Renderable {
                         }
                     }
                 },
-                objectBindingItems: { objectsBinding, identifier, offset, editActions, onDelete, onMove, level, factory in
+                objectBindingItems: { objectsBinding, keys, offset, editActions, onDelete, onMove, level, factory in
                     let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
-                    let key: (Int) -> String = { composeBundleString(for: identifier(objectsBinding.wrappedValue[itemCollector.value.remapIndex($0, from: offset)])) }
+                    let key: (Int) -> String = { keys.key(at: itemCollector.value.remapIndex($0, from: offset)) }
                     items(count: objectsBinding.wrappedValue.count, key: key) { index in
                         let keyValue = key(index) // Key closure already remaps index
                         let index = itemCollector.value.remapIndex(index, from: offset)
@@ -560,13 +556,7 @@ public final class List : View, Renderable {
                         }
                     }
                 },
-                sectionHeader: { content, sectionIdentity, binding in
-                    // Anonymous sections keep their identity when explicit ForEach sections change.
-                    let sectionKey = Self.sectionKey(for: sectionIdentity, fallbackIndex: implicitSectionIndex)
-                    if sectionIdentity == nil {
-                        implicitSectionIndex += 1
-                    }
-                    currentSectionKey = sectionKey
+                sectionHeader: { content, sectionKey, binding in
                     // A Section(isExpanded:) binding collapses its section in any style. As on iOS, only sidebar headers
                     // toggle their section, so a sidebar section needs a header to collapse without a binding.
                     // TODO: iOS shows no chevron on a sidebar Section without isExpanded that follows a Section(isExpanded:),
@@ -630,22 +620,14 @@ public final class List : View, Renderable {
                     }
                     return renderedCount
                 },
-                sectionFooter: { content, sectionIdentity, _ in
-                    let sectionKey = currentSectionKey ?? Self.sectionKey(for: sectionIdentity, fallbackIndex: implicitSectionIndex)
-                    if currentSectionKey == nil {
-                        implicitSectionIndex += 1
-                        currentSectionKey = sectionKey
-                    }
-                    let footerCount = footerCounts[sectionKey] ?? 0
-                    footerCounts[sectionKey] = footerCount + 1
-                    let footerKey = footerCount == 0 ? sectionKey : "\(sectionKey)#\(footerCount)"
+                sectionFooter: { content, sectionKey, _ in
                     // The section is left after its footer, so the footer collapses with its own section too
                     let expansions = enclosingExpansions(itemCollector.value.sectionDepth)
                     let footerRenderables = content.size == 0 ? listOf(EmptyView()) : content
                     var renderedCount = 0
                     for renderableIndex in 0..<footerRenderables.size {
                         let renderable = footerRenderables[renderableIndex]
-                        item(key: "section-\(footerKey)-footer-\(renderableIndex)") {
+                        item(key: "section-\(sectionKey)-footer-\(renderableIndex)") {
                             let itemModifier: Modifier
                             if itemCollector.value.hasActiveMove || forceUnanimatedItems.value {
                                 itemModifier = Modifier
@@ -748,18 +730,6 @@ public final class List : View, Renderable {
         let dragBottomRadius = bottomRadius * (Float(1) - dragProgress)
         let decorationModifier = topRadius > 0.dp || bottomRadius > 0.dp ? Modifier.clip(RoundedCornerShape(topStart: dragTopRadius, topEnd: dragTopRadius, bottomStart: dragBottomRadius, bottomEnd: dragBottomRadius)) : Modifier
         content(modifier, decorationModifier)
-    }
-
-    /// Build a stable key for section chrome animation state.
-    private static func sectionKey(for sectionIdentity: Any?, fallbackIndex: Int) -> String {
-        guard let sectionIdentity else {
-            // Sections without an explicit identity can only be tracked by their rendered order.
-            return "index-\(fallbackIndex)"
-        }
-
-        // Prefer explicit Section/ForEach identity so chrome animation state follows the section
-        // across insertions and deletions instead of sticking to a numeric position.
-        return "id-\(composeBundleString(for: sectionIdentity))"
     }
 
     /// Keeps a layout's animation decision stable through follow-up recompositions.
