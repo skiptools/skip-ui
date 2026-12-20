@@ -829,7 +829,7 @@ public final class List : View, Renderable {
     /// Hide the final divider on the row itself instead of moving a footer mask over other rows.
     private func rowContent(_ content: Renderable, isLast: Bool, styling: ListStyling) -> Renderable {
         let hideSeparator = styling.style != .plain && isLast && ListItemModifier.combined(for: content).separator != .visible
-        return ModifiedContent(content: content.asView(), modifier: ListItemModifier(separator: hideSeparator ? .hidden : nil))
+        return ModifiedContent(content: content.asView(), modifier: ListItemModifier(hidesSeparator: hideSeparator))
     }
 
     @Composable private func RenderItem(content: Renderable, level: Int, context: ComposeContext, modifier: Modifier = Modifier, styling: ListStyling, isItem: Bool = true) {
@@ -1873,28 +1873,34 @@ final class ListItemModifier: RenderModifier {
     let background: View?
     let separator: Visibility?
     let insets: EdgeInsets?
+    let hidesSeparator: Bool
 
-    init(background: View? = nil, separator: Visibility? = nil, insets: EdgeInsets? = nil) {
+    init(background: View? = nil, separator: Visibility? = nil, insets: EdgeInsets? = nil, hidesSeparator: Bool = false) {
         self.background = background
         self.separator = separator
         self.insets = insets
+        self.hidesSeparator = hidesSeparator
         super.init()
     }
 
-    /// Merges the row's list item modifiers. The outermost value of each property wins.
+    /// Merges the row's list item modifiers. The innermost value of each property wins.
     static func combined(for renderable: Renderable) -> ListItemModifier {
         var background: View? = nil
         var separator: Visibility? = nil
         var insets: EdgeInsets? = nil
+        var hidesSeparator = false
         renderable.forEachModifier {
             if let listItemModifier = $0 as? ListItemModifier {
-                background = background ?? listItemModifier.background
-                separator = separator ?? listItemModifier.separator
-                insets = insets ?? listItemModifier.insets
+                // forEachModifier walks outermost -> innermost, so overwriting on
+                // each non-nil visit makes the innermost value win, as SwiftUI does.
+                background = listItemModifier.background ?? background
+                separator = listItemModifier.separator ?? separator
+                insets = listItemModifier.insets ?? insets
+                hidesSeparator = hidesSeparator || listItemModifier.hidesSeparator
             }
             return nil
         }
-        return ListItemModifier(background: background, separator: separator, insets: insets)
+        return ListItemModifier(background: background, separator: hidesSeparator ? .hidden : separator, insets: insets)
     }
 }
 #endif
