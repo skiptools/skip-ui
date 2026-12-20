@@ -3,6 +3,7 @@
 import Foundation
 #if SKIP
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.rememberSaveable
 #endif
 
 // SKIP @bridge
@@ -94,8 +95,10 @@ public struct Section : View {
         var renderables: kotlin.collections.MutableList<Renderable> = mutableListOf()
         let headerRenderables = header?.Evaluate(context: context, options: 0)
         if isLazy {
+            // Remembered by position in the view tree, which is how SwiftUI identifies a Section
+            let identity = rememberSaveable { UUID().uuidString }
             // Lazy containers keep collapsed rows so their indices stay stable, and hide them when rendering
-            renderables.add(LazySectionHeader(content: headerRenderables ?? listOf(), isExpanded: isExpanded))
+            renderables.add(LazySectionHeader(content: headerRenderables ?? listOf(), isExpanded: isExpanded, identity: identity))
             renderables.addAll(content.Evaluate(context: context, options: options))
         } else {
             if let headerRenderables {
