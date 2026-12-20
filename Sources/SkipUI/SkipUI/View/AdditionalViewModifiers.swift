@@ -171,7 +171,25 @@ extension View {
     }
 
     public func background(_ style: any ShapeStyle, in shape: any Shape, fillStyle: FillStyle = FillStyle()) -> any View {
-        return background(content: { shape.fill(style) })
+        #if SKIP
+        if shapeDrawsBeyondItsOutline(shape) {
+            return background(content: { shape.fill(style) })
+        }
+        // Drawn by the view's own node, as the rectangular background is: a filled shape laid
+        // out behind the view costs a layout and two containers per background.
+        return ModifiedContent(content: self, modifier: RenderModifier { context in
+            let composeShape = shape.asComposeShape(density: LocalDensity.current)
+            if let color = style.asColor(opacity: 1.0, animationContext: context) {
+                return context.modifier.background(color, composeShape)
+            } else if let brush = style.asBrush(opacity: 1.0, animationContext: context) ?? Color.primary.asBrush(opacity: 1.0, animationContext: nil) {
+                return context.modifier.background(brush, composeShape)
+            } else {
+                return context.modifier
+            }
+        })
+        #else
+        return self
+        #endif
     }
 
     // SKIP @bridge
@@ -1932,4 +1950,22 @@ final class AndroidVerticalOverscrollPullDownConnection: NestedScrollConnection 
 #endif
 
 #endif
+#endif
+
+#if SKIP
+/// Whether a shape draws strokes or an animated trim, which only its own rendering draws.
+func shapeDrawsBeyondItsOutline(_ shape: any Shape) -> Bool {
+    guard let modified = shape as? ModifiedShape else {
+        return false
+    }
+    if !modified.strokes.isEmpty {
+        return true
+    }
+    for modification in modified.modifications {
+        if case .trim = modification {
+            return true
+        }
+    }
+    return false
+}
 #endif
