@@ -2,11 +2,19 @@
 package skip.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.Text as ComposeText
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
@@ -130,6 +138,68 @@ class ScrollViewInitialLayoutTests {
         rule.onNodeWithTag("nested-cell-0").assertIsDisplayed()
         rule.onNode(hasScrollToIndexAction()).performScrollToIndex(7)
         rule.onNodeWithTag("nested-cell-7").assertIsDisplayed()
+    }
+
+    @Test fun lazyPaddingTracksSiblingRegistrationAndScrollOwnership() {
+        val showVertical = mutableStateOf(false)
+        val scrollsVertical = mutableStateOf(true)
+        val owner = LazyScrollLayout(true, true, mutableStateOf(IntSize(240, 200)))
+        val insets = PaddingValues(start = 12.dp)
+
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                val vertical = scrollsVertical.value
+                Box(Modifier.size(240.dp, 200.dp).testTag("padding-root")) {
+                    Column(owner.apply(
+                        modifier = Modifier.fillMaxSize(),
+                        state = rememberScrollState(),
+                        scrollsHorizontal = true,
+                        scrollsVertical = vertical,
+                        enabled = true
+                    ).padding(owner.parentPadding(insets, true, vertical))) {
+                        // Keep the row's constraints fixed as the sibling and parent padding change.
+                        Box(Modifier.size(100.dp, 40.dp)) {
+                            LazyRow(
+                                modifier = Modifier.fillMaxSize()
+                                    .testTag("padding-row")
+                                    .markLazyScrollContent(owner, vertical = false),
+                                contentPadding = owner.childPadding(PaddingValues(0.dp), insets, true, vertical)
+                            ) {
+                                item { Box(Modifier.size(20.dp).testTag("padding-cell")) }
+                            }
+                        }
+                        ConditionalLazyColumn(owner, showVertical)
+                    }
+                }
+            }
+        }
+
+        fun assertPadding(childPadding: Float) {
+            val rootLeft = rule.onNodeWithTag("padding-root").getUnclippedBoundsInRoot().left.value
+            val rowLeft = rule.onNodeWithTag("padding-row").getUnclippedBoundsInRoot().left.value
+            val cellLeft = rule.onNodeWithTag("padding-cell").getUnclippedBoundsInRoot().left.value
+            assertEquals(childPadding, cellLeft - rowLeft, 0f)
+            assertEquals(12f, cellLeft - rootLeft, 0f)
+        }
+
+        assertPadding(0f)
+        rule.runOnIdle { showVertical.value = true }
+        assertPadding(12f)
+        rule.runOnIdle { showVertical.value = false }
+        assertPadding(0f)
+        rule.runOnIdle { scrollsVertical.value = false }
+        assertPadding(12f)
+        rule.runOnIdle { scrollsVertical.value = true }
+        assertPadding(0f)
+    }
+
+    @Composable
+    private fun ConditionalLazyColumn(owner: LazyScrollLayout, visible: State<Boolean>) {
+        if (visible.value) {
+            LazyColumn(Modifier.size(40.dp).markLazyScrollContent(owner, vertical = true)) {
+                item { Box(Modifier.size(20.dp)) }
+            }
+        }
     }
 
     private object TestWindow : WindowInfo {

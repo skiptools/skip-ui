@@ -33,8 +33,8 @@ internal class LazyScrollLayout(
     private val vertical: Boolean,
     private val windowSize: State<IntSize>,
 ) {
-    private var horizontalChildren = 0
-    private var verticalChildren = 0
+    private val horizontalChildren = mutableSetOf<LayoutModifierNode>()
+    private val verticalChildren = mutableSetOf<LayoutModifierNode>()
     private var viewportNode: ViewportNode? = null
 
     // Both modifiers run synchronously in the same Column's measure chain.
@@ -44,13 +44,23 @@ internal class LazyScrollLayout(
 
     fun accepts(vertical: Boolean) = if (vertical) this.vertical else horizontal
 
-    fun updateLazyContent(vertical: Boolean, delta: Int) {
-        if (vertical) verticalChildren += delta else horizontalChildren += delta
+    fun updateLazyContent(child: LayoutModifierNode, vertical: Boolean, attached: Boolean) {
+        val children = if (vertical) verticalChildren else horizontalChildren
+        val hadLazyContent = children.isNotEmpty()
+        if (attached) children.add(child) else children.remove(child)
         viewportNode?.takeIf { it.isAttached }?.invalidateMeasurement()
+
+        // Conditional padding depends on whether each axis has a lazy child.
+        // Remeasure existing lazy layouts even when their constraints stay the same.
+        if (hadLazyContent != children.isNotEmpty()) {
+            for (lazyChild in horizontalChildren + verticalChildren) {
+                if (lazyChild.node.isAttached) lazyChild.invalidateMeasurement()
+            }
+        }
     }
 
     private fun hasLazyContent(vertical: Boolean) =
-        if (vertical) verticalChildren > 0 else horizontalChildren > 0
+        if (vertical) verticalChildren.isNotEmpty() else horizontalChildren.isNotEmpty()
 
     private fun delegatesAll(scrollsHorizontal: Boolean, scrollsVertical: Boolean) =
         (!scrollsHorizontal || hasLazyContent(false)) &&
@@ -177,6 +187,8 @@ internal class LazyScrollLayout(
             return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
         }
 
+        // Intrinsic-sized parents intentionally receive the window extent for lazy content,
+        // which cannot answer intrinsic queries.
         override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int =
             if (containsLazyContent()) owner.windowExtent(false) else measurable.minIntrinsicWidth(height)
 
@@ -221,17 +233,22 @@ private data class LazyContentElement(
 private class LazyContentNode(
     private var owner: LazyScrollLayout?,
     private var vertical: Boolean,
-) : Modifier.Node(), TraversableNode {
+) : Modifier.Node(), TraversableNode, LayoutModifierNode {
     override val traverseKey: Any = LazyContentKey
 
-    override fun onAttach() { owner?.updateLazyContent(vertical, 1) }
-    override fun onDetach() { owner?.updateLazyContent(vertical, -1) }
+    override fun onAttach() { owner?.updateLazyContent(this, vertical, attached = true) }
+    override fun onDetach() { owner?.updateLazyContent(this, vertical, attached = false) }
 
     fun update(owner: LazyScrollLayout?, vertical: Boolean) {
         if (this.owner === owner && this.vertical == vertical) return
-        if (isAttached) this.owner?.updateLazyContent(this.vertical, -1)
+        if (isAttached) this.owner?.updateLazyContent(this, this.vertical, attached = false)
         this.owner = owner
         this.vertical = vertical
-        if (isAttached) owner?.updateLazyContent(vertical, 1)
+        if (isAttached) owner?.updateLazyContent(this, vertical, attached = true)
+    }
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
     }
 }
