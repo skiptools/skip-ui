@@ -965,9 +965,9 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_scrollAxes", value: newValue, defaultValue: { Axis.Set(rawValue: 0) }) }
     }
 
-    var _horizontalLazyScrollInsets: EdgeInsets? {
-        get { builtinValue(key: "_horizontalLazyScrollInsets", defaultValue: { nil }) as! EdgeInsets? }
-        set { setBuiltinValue(key: "_horizontalLazyScrollInsets", value: newValue, defaultValue: { nil }) }
+    var _lazyScrollHandoff: LazyScrollHandoff? {
+        get { builtinValue(key: "_lazyScrollHandoff", defaultValue: { nil }) as! LazyScrollHandoff? }
+        set { setBuiltinValue(key: "_lazyScrollHandoff", value: newValue, defaultValue: { nil }) }
     }
 
     var _scrollContentBackground: Visibility? {

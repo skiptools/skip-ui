@@ -97,6 +97,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
                     // Nor does the presenter's floating navigation bar slide this content
                     $0.set_floatingTopBar(nil)
                     $0.set_scrollAxes(Axis.Set(rawValue: 0))
+                    $0.set_lazyScrollHandoff(nil)
                     return ComposeResult.ok
                 } in: {
                     Box(modifier: Modifier.fillMaxSize().padding(safeArea), contentAlignment = androidx.compose.ui.Alignment.Center) {

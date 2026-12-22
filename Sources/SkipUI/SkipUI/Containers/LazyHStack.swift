@@ -39,9 +39,9 @@ public struct LazyHStack : View, Renderable {
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
         PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
-        let parentScrollInsets = EnvironmentValues.shared._horizontalLazyScrollInsets
-        // An enclosing ScrollView can bound its content in the first measure pass.
-        guard parentScrollInsets != nil || !EnvironmentValues.shared._scrollAxes.contains(.horizontal) else {
+        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: false)
+        // A matching ScrollView can bound this container during the first measure pass.
+        guard handoff?.scrollsHorizontal == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
             return
         }
 
@@ -69,32 +69,18 @@ public struct LazyHStack : View, Renderable {
             EnvironmentValues.shared.setValues {
                 $0.set_scrollTargetBehavior(nil)
                 $0.clearScrollContainerValues()
-                $0.set_horizontalLazyScrollInsets(nil)
                 if isScrollEnabled {
                     $0.set_scrollEdgeEffects(nil)
                 }
                 return ComposeResult.ok
             } in: {
-                // Combine contentPadding with contentMargins additively
-                var contentInsets = EnvironmentValues.shared._contentPadding
-                if let parentScrollInsets {
-                    contentInsets = EdgeInsets(
-                        top: contentInsets.top + parentScrollInsets.top,
-                        leading: contentInsets.leading + parentScrollInsets.leading,
-                        bottom: contentInsets.bottom + parentScrollInsets.bottom,
-                        trailing: contentInsets.trailing + parentScrollInsets.trailing
-                    )
-                }
-                var contentPadding = contentInsets.asPaddingValues()
-                if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                    contentPadding = contentPadding.adding(contentMargins)
-                }
+                let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff)
                 EnvironmentValues.shared.setValues {
                     $0.set_contentPadding(EdgeInsets())
                     $0.set_horizontalStackVerticalAlignmentKey(alignment.key)
                     return ComposeResult.ok
                 } in: {
-                LazyRow(state: listState, modifier: modifier, horizontalArrangement: rowArrangement, verticalAlignment: rowAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                LazyRow(state: listState, modifier: modifier.markLazyScrollContent(owner: handoff?.layout, vertical: false), horizontalArrangement: rowArrangement, verticalAlignment: rowAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                     itemCollector.value.initialize(
                         startItemIndex: 0,
                         item: { renderable, _ in

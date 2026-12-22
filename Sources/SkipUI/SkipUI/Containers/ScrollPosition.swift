@@ -209,6 +209,7 @@ extension EnvironmentValues {
         set_scrollPosition(nil)
         set_registerScrollTarget(nil)
         set_onScrollGeometryChange(nil)
+        set_lazyScrollHandoff(nil)
     }
 }
 

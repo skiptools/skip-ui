@@ -2,6 +2,7 @@
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 #endif
@@ -18,6 +19,43 @@ protocol LazyItemFactory {
 }
 
 #if SKIP
+final class LazyScrollHandoff {
+    let layout: LazyScrollLayout
+    let scrollsHorizontal: Bool
+    let scrollsVertical: Bool
+    let insets: EdgeInsets?
+
+    init(layout: LazyScrollLayout, scrollsHorizontal: Bool, scrollsVertical: Bool, insets: EdgeInsets?) {
+        self.layout = layout
+        self.scrollsHorizontal = scrollsHorizontal
+        self.scrollsVertical = scrollsVertical
+        self.insets = insets
+    }
+}
+
+extension EnvironmentValues {
+    @Composable func lazyScrollHandoff(vertical: Bool) -> LazyScrollHandoff? {
+        guard let handoff = _lazyScrollHandoff, handoff.layout.accepts(vertical: vertical) else {
+            return nil
+        }
+        return handoff
+    }
+
+    @Composable func lazyContentPadding(handoff: LazyScrollHandoff?, barPadding: PaddingValues? = nil) -> PaddingValues {
+        var padding = _contentPadding.asPaddingValues()
+        if let contentMargins = _contentMargins?.asComposePaddingValues(for: .automatic) {
+            padding = padding.adding(contentMargins)
+        }
+        if let barPadding {
+            padding = padding.adding(barPadding)
+        }
+        if let handoff, let insets = handoff.insets {
+            padding = handoff.layout.childPadding(padding: padding, insets: insets.asPaddingValues(), scrollsHorizontal: handoff.scrollsHorizontal, scrollsVertical: handoff.scrollsVertical)
+        }
+        return padding
+    }
+}
+
 extension LazyItemFactory {
     func shouldProduceLazyItems() -> Bool {
         return true
