@@ -289,7 +289,7 @@ public struct Button : View, Renderable {
 
         var modifier = context.modifier
         if let action, isHitTestingEnabled {
-            modifier = modifier.clickable(onClick: action, enabled: isEnabled)
+            modifier = modifier.clickable(onClick: action, enabled: isEnabled, role: androidx.compose.ui.semantics.Role.Button)
         }
         let contentContext = context.content(modifier: modifier)
 
