@@ -3,13 +3,23 @@
 import Foundation
 #if SKIP
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.ContentAlpha
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -19,7 +29,9 @@ import androidx.compose.material3.SegmentedButtonColors
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,11 +40,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import skip.model.StateTracking
 #endif
+
+// SKIP INSERT: private val pickerWheelScrollConsumer = object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+// SKIP INSERT:     override fun onPostScroll(
+// SKIP INSERT:         consumed: androidx.compose.ui.geometry.Offset,
+// SKIP INSERT:         available: androidx.compose.ui.geometry.Offset,
+// SKIP INSERT:         source: androidx.compose.ui.input.nestedscroll.NestedScrollSource
+// SKIP INSERT:     ): androidx.compose.ui.geometry.Offset {
+// SKIP INSERT:         return available
+// SKIP INSERT:     }
+// SKIP INSERT:     override suspend fun onPostFling(
+// SKIP INSERT:         consumed: androidx.compose.ui.unit.Velocity,
+// SKIP INSERT:         available: androidx.compose.ui.unit.Velocity
+// SKIP INSERT:     ): androidx.compose.ui.unit.Velocity {
+// SKIP INSERT:         return available
+// SKIP INSERT:     }
+// SKIP INSERT: }
 
 // SKIP @bridge
 public final class Picker<SelectionValue> : View, Renderable {
@@ -95,6 +127,8 @@ public final class Picker<SelectionValue> : View, Renderable {
         let style = EnvironmentValues.shared._pickerStyle ?? PickerStyle.automatic
         if style == PickerStyle.segmented {
             RenderSegmentedValue(context: context)
+        } else if style == PickerStyle.wheel {
+            RenderWheel(context: context)
         } else if EnvironmentValues.shared._labelsHidden || style != .navigationLink {
             // Most picker styles do not display their label outside of a Form (see RenderListItem)
             let (selected, tagged) = processPickerContent(content: content, selection: selection, context: context)
@@ -160,6 +194,65 @@ public final class Picker<SelectionValue> : View, Renderable {
         }
     }
 
+    /// A snapping vertical list with the selected row in the middle, like the iOS wheel.
+    ///
+    /// The binding changes once scrolling stops, while iOS updates it as each row passes the middle.
+    @Composable private func RenderWheel(context: ComposeContext) {
+        let _ = selectionTrigger?.value
+        let (_, tagged) = processPickerContent(content: content, selection: selection, context: context, requireTaggedRenderables: true)
+        let renderables = tagged ?? listOf()
+        let selectedIndex = max(0, renderables.indexOfFirst { TagModifier.on(content: $0, role: .tag)?.value == selection.wrappedValue })
+        let itemHeight = 40.dp
+        let contentContext = context.content()
+        let listState = rememberLazyListState(initialFirstVisibleItemIndex: selectedIndex)
+        let flingBehavior = rememberSnapFlingBehavior(listState, SnapPosition.Start)
+        let isEnabled = EnvironmentValues.shared.isEnabled
+        let highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha: Float(0.08))
+
+        // The row nearest the middle of the viewport
+        let centeredIndex: () -> Int = {
+            let info = listState.layoutInfo
+            let center = (info.viewportStartOffset + info.viewportEndOffset) / 2
+            let nearest = info.visibleItemsInfo.minByOrNull { abs($0.offset + $0.size / 2 - center) }
+            return nearest?.index ?? selectedIndex
+        }
+        let liveIndex = remember(selectedIndex) { derivedStateOf { centeredIndex() } }
+        // Take the row the wheel stopped on as the selection
+        LaunchedEffect(listState.isScrollInProgress) {
+            if !listState.isScrollInProgress && renderables.size > 0 {
+                let index = centeredIndex()
+                if index != selectedIndex, let value = TagModifier.on(content: renderables[index], role: .tag)?.value {
+                    selection.wrappedValue = value as! SelectionValue
+                    noteSelectionChanged()
+                }
+            }
+        }
+        // Follow a selection changed from outside, such as a reset when the rows are rebuilt
+        LaunchedEffect(selectedIndex, renderables.size) {
+            if !listState.isScrollInProgress && renderables.size > 0 && centeredIndex() != selectedIndex {
+                listState.scrollToItem(selectedIndex)
+            }
+        }
+
+        BoxWithConstraints(modifier: context.modifier.fillMaxWidth().height(itemHeight * 5).alpha(isEnabled ? Float(1.0) : ContentAlpha.disabled), contentAlignment: androidx.compose.ui.Alignment.Center) {
+            // The middle row is the selected one, so the list is padded to start and end in the middle
+            let verticalPadding = (maxHeight - itemHeight) / 2
+            Box(modifier: Modifier.fillMaxWidth().height(itemHeight).background(highlightColor, RoundedCornerShape(8.dp)))
+            LazyColumn(state: listState, modifier: Modifier.fillMaxWidth().height(maxHeight).nestedScroll(pickerWheelScrollConsumer), contentPadding: PaddingValues(vertical: verticalPadding), userScrollEnabled: isEnabled, flingBehavior: flingBehavior) {
+                items(count: renderables.size) { index in
+                    // TalkBack announces the row in the middle as selected
+                    Box(modifier: Modifier.fillMaxWidth().height(itemHeight).semantics(mergeDescendants: true) { selected = index == liveIndex.value }.alpha(index == liveIndex.value ? Float(1.0) : Float(0.5)), contentAlignment: androidx.compose.ui.Alignment.Center) {
+                        // Rows taller than the wheel's row, such as padded text, keep their size and overflow evenly
+                        // instead of being squeezed into it
+                        Box(modifier: Modifier.fillMaxWidth().wrapContentHeight(unbounded: true), contentAlignment: androidx.compose.ui.Alignment.Center) {
+                            renderables[index].Render(context: contentContext)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Composable private func RenderSegmentedValue(context: ComposeContext) {
         let _ = selectionTrigger?.value
         let (_, tagged) = processPickerContent(content: content, selection: selection, context: context, requireTaggedRenderables: true)
@@ -205,7 +298,8 @@ public final class Picker<SelectionValue> : View, Renderable {
 
     @Composable func shouldRenderListItem(context: ComposeContext) -> (Bool, (() -> Void)?) {
         let style = EnvironmentValues.shared._pickerStyle
-        guard style != PickerStyle.segmented else {
+        // These styles render their own control, so they are not a label and menu row in a List or Form
+        guard style != PickerStyle.segmented && style != PickerStyle.wheel else {
             return (false, nil)
         }
         let action: () -> Void
@@ -346,7 +440,6 @@ public struct PickerStyle: RawRepresentable, Equatable {
     @available(*, unavailable)
     public static let inline = PickerStyle(rawValue: 4) // For bridging
 
-    @available(*, unavailable)
     public static let wheel = PickerStyle(rawValue: 5) // For bridging
 
     public static let menu = PickerStyle(rawValue: 6) // For bridging
