@@ -875,6 +875,9 @@ public final class List : View, Renderable {
             } : Modifier
             Layout(modifier: context.modifier.then(separatorModifier), content: {
                 let placement = EnvironmentValues.shared._placement
+                // Reset the flag on every composition so content that stops setting a guide stops
+                // querying the alignment lines (and a newly-set guide starts doing so).
+                separatorGuides.isUsed = false
                 EnvironmentValues.shared.setValues {
                     $0.set_placement(placement.union(ViewPlacement.listItem))
                     $0.set_listRowSeparatorGuides(hasSeparator ? separatorGuides : nil)
@@ -899,9 +902,11 @@ public final class List : View, Renderable {
                     let inset = ((rowInsets?.leading ?? Self.horizontalItemInset) + level * Self.levelInset).dp.roundToPx()
                     // Read the guides only when the row's content sets one. Querying a row's alignment lines makes Compose
                     // recalculate them whenever the row is placed again, which crashes when a node in the row's content
-                    // isn't measured at that moment ("Asking for measurement result of unmeasured layout modifier")
-                    let leadingGuide = separatorGuides.isUsed ? row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorLeading, isRtl: isRtl)] : AlignmentLine.Unspecified
-                    let trailingGuide = separatorGuides.isUsed ? row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorTrailing, isRtl: isRtl)] : AlignmentLine.Unspecified
+                    // isn't measured at that moment ("Asking for measurement result of unmeasured layout modifier").
+                    // `isUsed` is observable, so the row re-places if its content later starts or stops setting a guide.
+                    let isUsed = separatorGuides.isUsed
+                    let leadingGuide = isUsed ? row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorLeading, isRtl: isRtl)] : AlignmentLine.Unspecified
+                    let trailingGuide = isUsed ? row[ListRowSeparatorAlignment.line(guide: .listRowSeparatorTrailing, isRtl: isRtl)] : AlignmentLine.Unspecified
                     let leading = leadingGuide == AlignmentLine.Unspecified ? (isRtl ? row.width - inset : inset) : leadingGuide
                     let trailingInset = styling.hasInsetRows ? Self.horizontalItemInset.dp.roundToPx() : 0
                     let trailing = trailingGuide == AlignmentLine.Unspecified ? (isRtl ? trailingInset : row.width - trailingInset) : trailingGuide

@@ -2,6 +2,8 @@
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.layout.Placeable
@@ -44,7 +46,7 @@ extension View {
         #if SKIP
         precondition(g == HorizontalAlignment.listRowSeparatorLeading || g == HorizontalAlignment.listRowSeparatorTrailing, "Only list row separator alignment guides are supported")
         return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
-            EnvironmentValues.shared._listRowSeparatorGuides?.isUsed = true
+            EnvironmentValues.shared._listRowSeparatorGuides?.markUsed()
             let modifier = context.modifier.layout { measurable, constraints in
                 let placeable = measurable.measure(constraints)
                 let isRtl = layoutDirection == LayoutDirection.Rtl
@@ -71,12 +73,26 @@ extension View {
     }
 }
 
+#if SKIP
 /// Tells a list row whether its content sets a separator guide, so the row only reads the guides' alignment lines then.
+///
+/// The flag is observable so that a row laying out before its content appears, or whose content starts
+/// or stops setting a guide, re-lays out and picks up the change. Otherwise the row would keep the
+/// default separator position (or keep querying the lines) until an unrelated relayout.
 final class ListRowSeparatorGuides {
-    var isUsed = false
+    private let state: MutableState<Bool> = mutableStateOf(false)
+
+    var isUsed: Bool {
+        get { state.value }
+        set { state.value = newValue }
+    }
+
+    /// Called during the row's content composition to record that a separator guide is set.
+    func markUsed() {
+        state.value = true
+    }
 }
 
-#if SKIP
 /// Compose propagates these lines from nested row content without changing its layout.
 final class ListRowSeparatorAlignment {
     private static let leading: VerticalAlignmentLine = VerticalAlignmentLine { old, new in min(old, new) }
