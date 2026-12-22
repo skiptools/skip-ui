@@ -54,15 +54,32 @@ public struct ScrollView : View, Renderable {
     #if SKIP
     // SKIP INSERT: @OptIn(ExperimentalMaterialApi::class)
     @Composable override func Render(context: ComposeContext) {
+        // Inspect direct children without evaluating custom view bodies.
+        // Lazy containers wrapped in custom views are discovered later via preferences.
+        let options = EvaluateOptions(isKeepNonModified: true).value
+        let contentViews = content.Evaluate(context: context, options: options)
+
         // Some components in Compose have their own scrolling built in
         let builtinScrollAxisSet = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self) }
         let builtinScrollAxisSetCollector = PreferenceCollector<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self, state: builtinScrollAxisSet)
 
+        var builtinScrollAxes = builtinScrollAxisSet.value.reduced
+        for view in contentViews {
+            switch view.strip() {
+            case is LazyHStack, is LazyHGrid:
+                builtinScrollAxes.formUnion(Axis.Set.horizontal)
+            case is LazyVStack, is LazyVGrid:
+                builtinScrollAxes.formUnion(Axis.Set.vertical)
+            default:
+                break
+            }
+        }
+
         let scrollState = rememberScrollState()
         let coroutineScope = rememberCoroutineScope()
         let isScrollDisabled = EnvironmentValues.shared._scrollDisabled
-        let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.vertical)
-        let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.horizontal)
+        let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxes.contains(Axis.Set.vertical)
+        let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxes.contains(Axis.Set.horizontal)
         let scrollsContent = wantsVerticalScroll || wantsHorizontalScroll
         let density = LocalDensity.current.density
         let driver = remember(scrollState, wantsVerticalScroll) { ScrollViewDriver(state: scrollState, isVertical: wantsVerticalScroll, density: density) }
