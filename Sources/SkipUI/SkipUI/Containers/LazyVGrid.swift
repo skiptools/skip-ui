@@ -51,10 +51,10 @@ public struct LazyVGrid: View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        // Let any parent scroll view know about our builtin scrolling. If there is a parent scroll
-        // view that didn't already know, abort and wait for recompose to avoid fatal nested scroll error
         PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.vertical)
-        guard !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.vertical) else {
+        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: true)
+        // A matching ScrollView can bound this container during the first measure pass.
+        guard handoff?.scrollsVertical == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.vertical) else {
             return
         }
 
@@ -104,21 +104,17 @@ public struct LazyVGrid: View, Renderable {
                     }
                     return ComposeResult.ok
                 } in: {
-                    // Combine contentPadding with contentMargins additively
-                    var contentPadding = EnvironmentValues.shared._contentPadding.asPaddingValues()
-                    if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                        contentPadding = contentPadding.adding(contentMargins)
-                    }
-                    // Keep the content clear of any bars we extend beneath
-                    if safeAreaExpansion.top > 0 || safeAreaExpansion.bottom > 0 {
-                        let layoutDensity = LocalDensity.current
-                        contentPadding = contentPadding.adding(PaddingValues(top: with(layoutDensity) { safeAreaExpansion.top.toDp() }, bottom: with(layoutDensity) { safeAreaExpansion.bottom.toDp() }))
-                    }
+                    // Compute static padding before applying the measurement-time handoff.
+                    let layoutDensity = LocalDensity.current
+                    let barPadding: PaddingValues? = safeAreaExpansion.top > 0 || safeAreaExpansion.bottom > 0
+                        ? PaddingValues(top: with(layoutDensity) { safeAreaExpansion.top.toDp() }, bottom: with(layoutDensity) { safeAreaExpansion.bottom.toDp() })
+                        : nil
+                    let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff, barPadding: barPadding)
                     EnvironmentValues.shared.setValues {
                         $0.set_contentPadding(EdgeInsets())
                         return ComposeResult.ok
                     } in: {
-                    LazyVerticalGrid(state: gridState, modifier: Modifier.fillMaxWidth().scrollEdgeEffects(scrollEdgeEffects, state: gridState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()), columns: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                    LazyVerticalGrid(state: gridState, modifier: Modifier.fillMaxWidth().markLazyScrollContent(owner: handoff?.layout, vertical: true).scrollEdgeEffects(scrollEdgeEffects, state: gridState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()), columns: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                         itemCollector.value.initialize(
                             startItemIndex: isSearchable ? 1 : 0,
                             item: { renderable, _ in

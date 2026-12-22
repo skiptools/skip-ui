@@ -44,10 +44,10 @@ public struct LazyHGrid: View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        // Let any parent scroll view know about our builtin scrolling. If there is a parent scroll
-        // view that didn't already know, abort and wait for recompose to avoid fatal nested scroll error
         PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
-        guard !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
+        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: false)
+        // A matching ScrollView can bound this container during the first measure pass.
+        guard handoff?.scrollsHorizontal == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
             return
         }
 
@@ -78,16 +78,12 @@ public struct LazyHGrid: View, Renderable {
                 }
                 return ComposeResult.ok
             } in: {
-                // Combine contentPadding with contentMargins additively
-                var contentPadding = EnvironmentValues.shared._contentPadding.asPaddingValues()
-                if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                    contentPadding = contentPadding.adding(contentMargins)
-                }
+                let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff)
                 EnvironmentValues.shared.setValues {
                     $0.set_contentPadding(EdgeInsets())
                     return ComposeResult.ok
                 } in: {
-                LazyHorizontalGrid(state: gridState, modifier: modifier, rows: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                LazyHorizontalGrid(state: gridState, modifier: modifier.markLazyScrollContent(owner: handoff?.layout, vertical: false), rows: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                     itemCollector.value.initialize(
                         startItemIndex: 0,
                         item: { renderable, _ in
