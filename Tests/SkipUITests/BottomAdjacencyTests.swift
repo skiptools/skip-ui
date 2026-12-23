@@ -54,12 +54,31 @@ final class BottomAdjacencyTests: SkipUITestCase {
         assertKeyboardFramesKeepBottomAdjacency(recorder)
     }
 
+    func testKeyboardWhileMinimizingInTab() throws {
+        if !isRobolectric { throw XCTSkip("Requires Robolectric to dispatch synthetic keyboard insets") }
+        let recorder = BottomAdjacencyRecorder()
+        install(TabView {
+            NavigationStack {
+                BottomAdjacencyRecordingList(recorder: recorder)
+                    .navigationTitle("Title")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
+            }
+            .tabItem { Label("Main", systemImage: "star") }
+        })
+        XCTAssertNotNil(recorder.bar?.minimizer)
+        assertKeyboardFramesKeepBottomAdjacency(recorder)
+    }
+
     private func assertKeyboardFramesKeepBottomAdjacency(_ recorder: BottomAdjacencyRecorder) {
         XCTAssertEqual(recorder.isAdjacent, true, "The list did not start bottom-adjacent")
         recorder.changes = 0
         let initialBottom = recorder.listBottom
         // Each inset is a frame of the keyboard animating in, then out
         for bottom in [100, 200, 300, 200, 100, 0] {
+            if let minimizer = recorder.bar?.minimizer {
+                composeRule.runOnIdle { minimizer.visible.value = Float(1.0) - Float(bottom) / Float(300.0) }
+            }
             setKeyboardBottom(bottom)
             composeRule.onNodeWithText("Keyboard \(bottom)").assertExists()
             if bottom == 300 {
@@ -92,6 +111,7 @@ final class BottomAdjacencyTests: SkipUITestCase {
 
 /// Records whether a list contributes the tab bar preferences that it contributes only when bottom-adjacent.
 final class BottomAdjacencyRecorder {
+    var bar: FloatingBar?
     var isAdjacent: Bool?
     var changes = 0
     /// The bottom of the list in the window.
@@ -111,6 +131,7 @@ struct BottomAdjacencyRecordingList: View {
 
     var body: some View {
         ComposeView { context in
+            recorder.bar = EnvironmentValues.shared._floatingTopBar
             RecordBottomAdjacency(recorder: recorder) {
                 List {
                     ForEach(0..<40) { index in

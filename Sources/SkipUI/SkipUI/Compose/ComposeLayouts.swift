@@ -283,8 +283,8 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
             // negative value, crashing Constraints.copy. Preserve Infinity and never go below
             // the min constraints
             var floatingTopBarSlide = 0
-            if expansionTop > 0, let floatingTopBar, expandedTopPx < floatingTopBar.safeTopPx.value - Float(0.5) {
-                floatingTopBarSlide = min(expansionTop, floatingTopBar.slidePx)
+            if expansionTop > 0, let floatingTopBar {
+                floatingTopBarSlide = min(expansionTop, floatingTopBar.slideForExpansion(expandedTopPx))
             }
             let expansionTop = expansionTop - floatingTopBarSlide
             let updatedConstraints = constraints.copy(maxWidth: constraint(constraints.maxWidth, adding: expansionLeft + expansionRight, atLeast: constraints.minWidth), maxHeight: constraint(constraints.maxHeight, adding: expansionTop + expansionBottom, atLeast: constraints.minHeight))

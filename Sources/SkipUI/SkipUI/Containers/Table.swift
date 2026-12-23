@@ -117,7 +117,7 @@ public final class Table<ObjectType, ID> : View, Renderable where ObjectType: Id
         let keys = LazyItemKeys(prefix: "row", identity: { data[$0].id }, repeats: keyRepeats)
         let key: (Int) -> String = { keys.key(at: $0) }
         let isCompact = EnvironmentValues.shared.horizontalSizeClass == .compact
-        LazyColumn(state: listState, modifier: modifier) {
+        LazyColumn(state: listState, modifier: modifier.observingToolbarScroll(listState)) {
             if headerSafeAreaHeight.value > 0 {
                 item {
                     RenderHeaderFooter(safeAreaHeight: headerSafeAreaHeight)

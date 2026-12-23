@@ -229,6 +229,7 @@ public final class List : View, Renderable {
                     // A collapsing large title changes the expansion every frame. Let LazyColumn
                     // read it during measurement without rebuilding the visible rows.
                     let measured = EnvironmentValues.shared._layoutImplementationVersion >= 3
+                    let expandedTop = rememberUpdatedState((safeArea?.safeBoundsPx.top ?? Float(0.0)) - Float(safeAreaExpansion.top))
                     let scrollPadding = measured ? rememberUpdatedState(EdgeInsets(top: scrollTopPadding, leading: 0.0, bottom: scrollBottomPadding, trailing: 0.0)) : nil
                     EnvironmentValues.shared.setValues {
                         $0.clearScrollContainerValues()
@@ -241,7 +242,7 @@ public final class List : View, Renderable {
                         }
                         return ComposeResult.ok
                     } in: {
-                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(scrollPadding: scrollPadding, headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, isBottomAdjacent: isBottomAdjacent, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectBars: barsBeneath), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange, onScrollPhaseChange: onScrollPhaseChange)
+                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(scrollPadding: scrollPadding, expandedTop: expandedTop, headerSafeAreaHeight: headerSafeAreaHeight, footerSafeAreaHeight: footerSafeAreaHeight, isBottomAdjacent: isBottomAdjacent, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectBars: barsBeneath), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange, onScrollPhaseChange: onScrollPhaseChange)
                     }
                     if let refreshState {
                         PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: with(density) { (barsBeneath.contains(Edge.Set.top) ? safeAreaExpansion.top : 0).toDp() }))
@@ -346,6 +347,7 @@ public final class List : View, Renderable {
         if let scrollPadding = arguments.scrollPadding {
             contentPadding = ListScrollPadding(contentPadding, scrollPadding)
         }
+        let topBar = EnvironmentValues.shared._scrollEdgeEffectBarBounds?.bar
         let listRowSpacing = EnvironmentValues.shared._listRowSpacing
         let listVerticalArrangement = listRowSpacing != nil ? Arrangement.spacedBy(listRowSpacing!.dp) : Arrangement.Top
         // Rows don't receive the list's content padding, so lazy containers in them don't apply it again
@@ -353,7 +355,7 @@ public final class List : View, Renderable {
             $0.set_contentPadding(EdgeInsets())
             return ComposeResult.ok
         } in: {
-        LazyColumn(state: reorderableState.listState, modifier: modifier.scrollEdgeEffects(arguments.scrollEdgeEffects, state: reorderableState.listState, bars: arguments.scrollEdgeEffectBars, washColor: BackgroundColor(styling: styling, isItem: false)).onPlaced { _ in
+        LazyColumn(state: reorderableState.listState, modifier: modifier.observingToolbarScroll(listState).scrollEdgeEffects(arguments.scrollEdgeEffects, state: reorderableState.listState, bars: arguments.scrollEdgeEffectBars, washColor: BackgroundColor(styling: styling, isItem: false)).onPlaced { _ in
             if forceUnanimatedItems.value && !isCoveredByKeyboard && !isSearching {
                 // Reattach after the immediate layout has established the new positions.
                 rearmingItems.value = true
@@ -590,8 +592,10 @@ public final class List : View, Renderable {
                     for renderableIndex in 0..<headerRenderables.size {
                         let renderable = headerRenderables[renderableIndex]
                         if styling.style == .plain {
-                            stickyHeader { _ in
-                                RenderCollapsible(expansions: ancestorExpansions, modifier: Modifier) { headerModifier in
+                            stickyHeader(contentType: PlainSectionHeader) { index in
+                                // Keep the header above rows even when RenderCollapsible wraps it in AnimatedVisibility.
+                                let pinned = Modifier.zIndex(Float(0.5)).pinBelowBar(list: listState, index: index, expansion: arguments.scrollPadding, expandedTop: arguments.expandedTop, bar: topBar)
+                                RenderCollapsible(expansions: ancestorExpansions, modifier: pinned) { headerModifier in
                                     RenderSectionHeader(content: renderable, context: itemContext, modifier: headerModifier, styling: styling, isTop: isTop, expansion: headerExpansion)
                                 }
                             }
@@ -621,7 +625,7 @@ public final class List : View, Renderable {
                                     itemModifier = (rearmingItems.value ? Modifier.animateItem(fadeInSpec: nil, fadeOutSpec: nil) : Modifier.animateItem(fadeOutSpec: nil))
                                 }
                                 RenderCollapsible(expansions: ancestorExpansions, modifier: itemModifier) { headerModifier in
-                                    RenderSectionHeader(content: renderable, context: itemContext, modifier: headerModifier, styling: styling, isTop: isTop, expansion: headerExpansion)
+                                    RenderSectionHeader(content: renderable, context: itemContext, modifier: headerModifier.zIndex(Float(-0.5)), styling: styling, isTop: isTop, expansion: headerExpansion)
                                 }
                             }
                         }
@@ -1473,7 +1477,6 @@ public final class List : View, Renderable {
         let backgroundColor = BackgroundColor(styling: styling, isItem: false)
         let containerModifier = modifier.fillMaxWidth()
             .heightIn(min: styling.style == .plain ? 0.dp : Self.verticalItemInset.dp)
-            .zIndex(styling.style == .plain ? Float(0.5) : Float(-0.5))
             .background(styling.style == .plain ? backgroundColor : androidx.compose.ui.graphics.Color.Transparent)
             .then(context.modifier)
         var contentModifier = Modifier.fillMaxWidth()
@@ -1711,6 +1714,7 @@ struct ListSectionExpansion {
 
 @Stable struct ListArguments: Equatable {
     let scrollPadding: androidx.compose.runtime.State<EdgeInsets>?
+    let expandedTop: androidx.compose.runtime.State<Float>
     let headerSafeAreaHeight: Dp
     let footerSafeAreaHeight: Dp
     /// Whether the list is adjacent to the bottom of the safe area.
