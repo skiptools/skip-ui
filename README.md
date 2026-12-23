@@ -2104,6 +2104,19 @@ Support levels:
        </td>
     </tr>
     <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.onScrollPhaseChange</code></summary>
+              <ul>
+                <li>Works with <code>ScrollView</code>, <code>List</code>, <code>LazyHStack</code>, <code>LazyVStack</code>, <code>LazyHGrid</code>, and <code>LazyVGrid</code></li>
+                <li>The <code>tracking</code> phase is never reported</li>
+                <li><code>ScrollPhaseChangeContext.velocity</code> is only available in Skip Fuse. It is in points per millisecond, and zero except when the phase changes to <code>decelerating</code></li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
       <td>✅</td>
       <td><code>.onSubmit</code></td>
     </tr>
