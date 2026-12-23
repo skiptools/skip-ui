@@ -187,7 +187,7 @@ extension View {
 }
 
 #if SKIP
-/// A scroll container that `ScrollViewReader`, the scroll position APIs and scroll geometry drive and observe.
+/// A scroll container that `ScrollViewReader`, the scroll position APIs, scroll geometry and scroll phases drive and observe.
 protocol ScrollDriver {
     /// The source of the drags that tell the user's scrolling from the app's.
     var interactionSource: InteractionSource { get }
@@ -221,6 +221,7 @@ extension EnvironmentValues {
         set_scrollPosition(nil)
         set_registerScrollTarget(nil)
         set_onScrollGeometryChange(nil)
+        set_onScrollPhaseChange(nil)
         set_lazyScrollHandoff(nil)
     }
 }
@@ -236,6 +237,31 @@ extension ScrollDriver {
             }
         }
     }
+
+    /// The velocity in points per millisecond at which the content starts to move by itself after a drag stops, or nil when
+    /// the content stays where the drag left it.
+    // SKIP DECLARE: suspend fun flingVelocity(): CGVector?
+    func flingVelocity() -> CGVector? {
+        // Compose starts a fling in the frame after the drag stops and first moves the content in the next one. Time the
+        // movement by the frame clock that drives it
+        // SKIP INSERT: var time = withFrameNanos { it }
+        var starts = itemStarts
+        for _ in 0..<2 {
+            // SKIP INSERT: val nextTime = withFrameNanos { it }
+            guard isScrollInProgress else {
+                return nil
+            }
+            let nextStarts = itemStarts
+            if let index = starts.keys.firstOrNull({ nextStarts.containsKey($0) }), nextStarts[index]! != starts[index]! {
+                let points = Double(starts[index]! - nextStarts[index]!) / Double(density)
+                let velocity = points / (Double(nextTime - time) / 1_000_000.0)
+                return isVertical ? CGVector(dx: 0.0, dy: velocity) : CGVector(dx: velocity, dy: 0.0)
+            }
+            time = nextTime
+            starts = nextStarts
+        }
+        return CGVector.zero
+    }
 }
 
 /// The scroll offset that puts a view's `start` and `length` at `anchor` in the `viewport`, or, for a nil anchor, shows
@@ -250,11 +276,11 @@ private func alignedOffset(start: Float, length: Float, viewport: Float, current
     return max(current, start + length - viewport)
 }
 
-/// Connects a scroll container to `ScrollViewReader`, to the scroll `position` set on it, and to the action that
-/// `onScrollGeometryChange` sets on it, if any.
+/// Connects a scroll container to `ScrollViewReader`, to the scroll `position` set on it, and to the actions that
+/// `onScrollGeometryChange` and `onScrollPhaseChange` set on it, if any.
 ///
-/// Containers read `position` and `onGeometryChange` before clearing the scroll container values for their content.
-@Composable func ScrollDriverEffects(_ driver: ScrollDriver, position: Binding<ScrollPosition>?, onGeometryChange: ((ScrollGeometry) -> Void)?, context: ComposeContext) {
+/// Containers read `position`, `onGeometryChange` and `onPhaseChange` before clearing the scroll container values for their content.
+@Composable func ScrollDriverEffects(_ driver: ScrollDriver, position: Binding<ScrollPosition>?, onGeometryChange: ((ScrollGeometry) -> Void)?, onPhaseChange: ((ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void)?, context: ComposeContext) {
     let coroutineScope = rememberCoroutineScope()
     PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: ScrollToIDAction(key: driver) { id, anchor in
         let isAnimated = Animation.isInWithAnimation
@@ -275,6 +301,10 @@ private func alignedOffset(start: Float, length: Float, viewport: Float, current
                 action.value(geometry)
             }
         }
+    }
+
+    if let onPhaseChange {
+        ScrollPhaseEffect(driver, onPhaseChange: onPhaseChange)
     }
 
     guard let position else {

@@ -1025,6 +1025,12 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_onScrollGeometryChange", value: newValue, defaultValue: { nil }) }
     }
 
+    /// Called by the nearest scroll container as its scroll phase changes.
+    var _onScrollPhaseChange: ((ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void)? {
+        get { builtinValue(key: "_onScrollPhaseChange", defaultValue: { nil }) as! ((ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void)? }
+        set { setBuiltinValue(key: "_onScrollPhaseChange", value: newValue, defaultValue: { nil }) }
+    }
+
     var _scrollPosition: Binding<ScrollPosition>? {
         get { builtinValue(key: "_scrollPosition", defaultValue: { nil }) as! Binding<ScrollPosition>? }
         set { setBuiltinValue(key: "_scrollPosition", value: newValue, defaultValue: { nil }) }
