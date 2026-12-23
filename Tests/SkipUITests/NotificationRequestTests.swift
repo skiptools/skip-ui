@@ -4,7 +4,10 @@ import SwiftUI
 import XCTest
 
 #if SKIP
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.work.Configuration
 import androidx.work.Data
@@ -246,6 +249,74 @@ final class NotificationRequestTests: SkipUITestCase {
         let data = try XCTUnwrap(UNUserNotificationCenter.savedRequestData(identifier: "once", context: context))
         UNUserNotificationCenter.scheduleNextOccurrence(of: data, context: context)
         XCTAssertNil(UNUserNotificationCenter.savedRequestData(identifier: "once", context: context))
+        #endif
+    }
+
+    func testScheduledAlarmFollowsAccessAndIsRestoredUntilCancelled() async throws {
+        #if !SKIP
+        throw XCTSkip("AlarmManager is Android only")
+        #else
+        let workManager = workManager()
+        let manager = context.getSystemService(Context.ALARM_SERVICE) as! AlarmManager
+        let allowed = Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()
+        let intent = Intent(context, NotificationAlarmReceiver.self.java).setAction(UNUserNotificationCenter.workName("daily"))
+        let flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE
+
+        try await add(dailyRequest("daily", hour: 8))
+        XCTAssertEqual(PendingIntent.getBroadcast(context, 0, intent, flags) != nil, allowed)
+        XCTAssertEqual(enqueuedWork("daily", workManager).count, 1)
+
+        NotificationAlarmReceiver.cancel(identifier: "daily", context: context)
+        XCTAssertNil(PendingIntent.getBroadcast(context, 0, intent, flags))
+        UNUserNotificationCenter.restoreAlarms(context: context)
+        XCTAssertEqual(PendingIntent.getBroadcast(context, 0, intent, flags) != nil, allowed)
+
+        UNUserNotificationCenter.removeAllPendingRequests(identifiers: ["daily"], context: context)
+        XCTAssertNil(PendingIntent.getBroadcast(context, 0, intent, flags))
+        XCTAssertTrue(enqueuedWork("daily", workManager).isEmpty)
+        #endif
+    }
+
+    func testAlarmAndWorkerAdvanceARepeatingRequestOnlyOnce() async throws {
+        #if !SKIP
+        throw XCTSkip("AlarmManager is Android only")
+        #else
+        let workManager = workManager()
+        try await add(dailyRequest("daily", hour: 8))
+        let first = try XCTUnwrap(UNUserNotificationCenter.savedRequestData(identifier: "daily", context: context))
+        let generation = try XCTUnwrap(first.getString(UNUserNotificationCenter.generationKey))
+        let fireMillis = savedDate("daily")
+
+        _ = UNUserNotificationCenter.deliverOccurrence(identifier: "daily", generation: generation, fireMillis: fireMillis, context: context, fromAlarm: true)
+        let next = savedDate("daily")
+        XCTAssertGreaterThan(next, fireMillis)
+
+        _ = UNUserNotificationCenter.deliverOccurrence(identifier: "daily", generation: generation, fireMillis: fireMillis, context: context, fromAlarm: false)
+        XCTAssertEqual(savedDate("daily"), next)
+        XCTAssertEqual(enqueuedWork("daily", workManager).count, 1)
+        #endif
+    }
+
+    func testStaleAlarmCannotDeliverAReplacementOrRemovedRequest() async throws {
+        #if !SKIP
+        throw XCTSkip("AlarmManager is Android only")
+        #else
+        let workManager = workManager()
+        try await add(dailyRequest("daily", hour: 8))
+        let first = try XCTUnwrap(UNUserNotificationCenter.savedRequestData(identifier: "daily", context: context))
+        let generation = try XCTUnwrap(first.getString(UNUserNotificationCenter.generationKey))
+        let fireMillis = savedDate("daily")
+        try await add(dailyRequest("daily", hour: 8))
+
+        _ = UNUserNotificationCenter.deliverOccurrence(identifier: "daily", generation: generation, fireMillis: fireMillis, context: context, fromAlarm: true)
+        XCTAssertEqual(savedDate("daily"), fireMillis)
+        XCTAssertEqual(enqueuedWork("daily", workManager).count, 1)
+
+        UNUserNotificationCenter.removePendingRequests(identifiers: ["daily"], context: context)
+        UNUserNotificationCenter.restoreAlarms(context: context)
+        _ = UNUserNotificationCenter.deliverOccurrence(identifier: "daily", generation: generation, fireMillis: fireMillis, context: context, fromAlarm: true)
+        XCTAssertTrue(enqueuedWork("daily", workManager).isEmpty)
+        XCTAssertNil(UNUserNotificationCenter.savedRequestData(identifier: "daily", context: context))
         #endif
     }
 

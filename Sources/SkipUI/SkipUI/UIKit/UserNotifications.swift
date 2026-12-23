@@ -3,6 +3,7 @@
 import Foundation
 #if SKIP
 import android.Manifest
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -355,6 +356,8 @@ public final class UNUserNotificationCenter {
             .addTag(workName(identifier))
             .build()
         saveRequest(identifier: identifier, data: workData, fireMillis: fireMillis, context: context)
+        // Keep the worker as a fallback if Android revokes exact alarm access and removes the alarm.
+        NotificationAlarmReceiver.schedule(identifier: identifier, data: workData, context: context)
         // Unique work replaces the work enqueued under its name.
         return WorkManager.getInstance(context).enqueueUniqueWork(workName(identifier), ExistingWorkPolicy.REPLACE, workRequest)
     }
@@ -404,6 +407,7 @@ public final class UNUserNotificationCenter {
         guard savedRequestData(identifier: identifier, context: context)?.getString(generationKey) == generation else {
             return
         }
+        NotificationAlarmReceiver.cancel(identifier: identifier, context: context)
         WorkManager.getInstance(context).cancelUniqueWork(workName(identifier))
         let preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
         let ids = HashSet<String>(preferences.getStringSet("ids", HashSet<String>()) ?? HashSet<String>())
@@ -417,6 +421,36 @@ public final class UNUserNotificationCenter {
         }
         editor.putStringSet("ids", ids).apply()
         requestRecords(context).edit().remove(identifier).apply()
+    }
+
+    /// Claims one occurrence for either the alarm or the worker. A replacement has a new generation,
+    /// while a repeat or a clock change keeps the generation and changes the fire date.
+    static func deliverOccurrence(identifier: String, generation: String, fireMillis: Int64, context: Context, fromAlarm: Bool) -> ListenableWorker.Result {
+        requestLock.lock()
+        defer { requestLock.unlock() }
+        guard let data = savedRequestData(identifier: identifier, context: context),
+              data.getString(generationKey) == generation, data.getLong(fireDateKey, 0) == fireMillis else {
+            return ListenableWorker.Result.success()
+        }
+        if fromAlarm {
+            WorkManager.getInstance(context).cancelUniqueWork(workName(identifier))
+        } else {
+            NotificationAlarmReceiver.cancel(identifier: identifier, context: context)
+        }
+        return NotificationWorker.deliver(data, context: context)
+    }
+
+    /// Restores future alarms after a reboot or package update, keeping the existing worker delays.
+    static func restoreAlarms(context: Context) {
+        requestLock.lock()
+        defer { requestLock.unlock() }
+        let keys = requestRecords(context).getAll().keys.iterator()
+        while keys.hasNext() {
+            let identifier = keys.next() as! String
+            if let data = savedRequestData(identifier: identifier, context: context) {
+                NotificationAlarmReceiver.schedule(identifier: identifier, data: data, context: context)
+            }
+        }
     }
 
     /// Called by NotificationWorker once it has run a request's occurrence: enqueues the request's next
@@ -752,6 +786,7 @@ public final class UNUserNotificationCenter {
         let ids = HashSet<String>(preferences.getStringSet("ids", HashSet<String>()) ?? HashSet<String>())
         let now = System.currentTimeMillis()
         for identifier in identifiers {
+            NotificationAlarmReceiver.cancel(identifier: identifier, context: context)
             records.remove(identifier)
             if preferences.getLong("date_" + identifier, 0) > now {
                 ids.remove(identifier)
@@ -1536,6 +1571,16 @@ public class NotificationWorker : Worker {
     public override func doWork() -> ListenableWorker.Result {
         let inputData = getInputData()
         let context = getApplicationContext()
+        if let identifier = inputData.getString(NotificationWorker.identifierKey),
+           let generation = inputData.getString(UNUserNotificationCenter.generationKey) {
+            return UNUserNotificationCenter.deliverOccurrence(identifier: identifier, generation: generation, fireMillis: inputData.getLong(UNUserNotificationCenter.fireDateKey, 0), context: context, fromAlarm: false)
+        }
+        // Older versions queued work without saving the full request.
+        return NotificationWorker.deliver(inputData, context: context)
+    }
+
+    /// Posts the current occurrence and advances its schedule even if posting fails.
+    static func deliver(_ inputData: Data, context: Context) -> ListenableWorker.Result {
         // A repeating request's next occurrence is enqueued even when posting this one throws, as it does for an
         // icon that no longer resolves. The enqueue comes after posting: it replaces this work, and WorkManager
         // runs this work again after a process death only while it is still the work under its name.
@@ -1549,7 +1594,7 @@ public class NotificationWorker : Worker {
     }
 
     /// Posts the notification that the work data describes.
-    private func postNotification(_ inputData: Data, context: Context) {
+    private static func postNotification(_ inputData: Data, context: Context) {
         let id = inputData.getInt("id", 0)
         let title = inputData.getString("title") ?? ""
         let body = inputData.getString("body") ?? ""
@@ -1685,6 +1730,68 @@ public class NotificationWorker : Worker {
             notificationChannel.setSound(nil, nil)
         }
         return notificationChannel
+    }
+}
+
+/// Wakes the app for scheduled notifications when the host has opted into exact alarms.
+/// Only the occurrence identity travels in the intent. The content stays in private storage.
+public class NotificationAlarmReceiver : BroadcastReceiver {
+    public init() {
+        super.init()
+    }
+
+    /// Identifies the alarm for `identifier` independently of its scheduled time.
+    private static func alarmIntent(_ identifier: String, context: Context) -> Intent {
+        // Intent extras do not distinguish PendingIntents, and request identifier hashes can collide.
+        return Intent(context, NotificationAlarmReceiver.self.java).setAction(UNUserNotificationCenter.workName(identifier))
+    }
+
+    /// Schedules the saved occurrence when exact alarms are available. The worker remains queued as a fallback.
+    static func schedule(identifier: String, data: Data, context: Context) {
+        let fireMillis = data.getLong(UNUserNotificationCenter.fireDateKey, 0)
+        guard fireMillis > System.currentTimeMillis(), let generation = data.getString(UNUserNotificationCenter.generationKey) else {
+            cancel(identifier: identifier, context: context)
+            return
+        }
+        let manager = context.getSystemService(Context.ALARM_SERVICE) as! AlarmManager
+        guard Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms() else {
+            return
+        }
+        let intent = alarmIntent(identifier, context: context)
+            .putExtra(NotificationWorker.identifierKey, identifier)
+            .putExtra(UNUserNotificationCenter.generationKey, generation)
+            .putExtra(UNUserNotificationCenter.fireDateKey, fireMillis)
+        let pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)
+        do {
+            manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireMillis, pending)
+        } catch {
+            // Access may change between the check and scheduling, or the app may reach its alarm limit.
+            pending.cancel()
+            logger.warning("Using notification work after exact alarm scheduling failed: \(error)")
+        }
+    }
+
+    /// Cancels the alarm for `identifier` without creating a pending intent if none exists.
+    static func cancel(identifier: String, context: Context) {
+        if let pending = PendingIntent.getBroadcast(context, 0, alarmIntent(identifier, context: context), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE) {
+            let manager = context.getSystemService(Context.ALARM_SERVICE) as! AlarmManager
+            manager.cancel(pending)
+            pending.cancel()
+        }
+    }
+
+    /// Restores alarms after a system broadcast or delivers the occurrence identified by the alarm intent.
+    public override func onReceive(context: Context, intent: Intent) {
+        if intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED {
+            UNUserNotificationCenter.restoreAlarms(context: context)
+            return
+        }
+        guard let identifier = intent.getStringExtra(NotificationWorker.identifierKey),
+              let generation = intent.getStringExtra(UNUserNotificationCenter.generationKey) else {
+            return
+        }
+        let fireMillis = intent.getLongExtra(UNUserNotificationCenter.fireDateKey, 0)
+        _ = UNUserNotificationCenter.deliverOccurrence(identifier: identifier, generation: generation, fireMillis: fireMillis, context: context, fromAlarm: true)
     }
 }
 
