@@ -3,8 +3,10 @@
 import Foundation
 #if SKIP
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onPlaced
 #endif
 
@@ -85,8 +87,13 @@ public final class ForEach : View, Renderable, LazyItemFactory {
         guard !EvaluateOptions(options).isKeepForEach else {
             return listOf(self)
         }
-        let identityNamespace = remember { ForEachIdentityNamespace() }
-        let isLazy = EvaluateOptions(options).lazyItemLevel != nil
+        let evaluateOptions = EvaluateOptions(options)
+        // Retained content can skip this entire call between refreshes, forgetting a
+        // remembered namespace. Its builder location still identifies the loop.
+        let identityNamespace: Any = evaluateOptions.isRetainedContent
+            ? currentCompositeKeyHashCode
+            : remember { ForEachIdentityNamespace() }
+        let isLazy = evaluateOptions.lazyItemLevel != nil
         if isLazy {
             // Remembered by position in the view tree, which is how SwiftUI identifies a ForEach, and saved so the
             // block keeps its lazy item keys across activity recreation
@@ -99,22 +106,15 @@ public final class ForEach : View, Renderable, LazyItemFactory {
         // If it should, we perform the full ForEach to append all items. If not, we append ourselves instead so that we
         // can take advantage of Compose's ability to specify ranges of items
         //
-        // Each element is evaluated in a group keyed by its identity when lazy, so the identities that nested Sections
-        // and ForEach blocks remember follow the element when elements are inserted, removed or reordered; elsewhere the
-        // key is the element's position, which keeps evaluation positional. The `key` call must stay directly in the loop
-        // body: inside a helper function or a conditional, each key group would sit in its own positional parent group
-        // and could never move.
+        // Key evaluation directly in each loop so remembered lazy block identities and movable view scopes
+        // follow their element on reorder. A helper or conditional around key would put each group under
+        // a positional parent and prevent it from moving.
         var isFirst = true
         var collected: kotlin.collections.MutableList<Renderable> = mutableListOf()
         if let indexRange {
             for index in indexRange() {
-                let defaultTag: Any?
-                if let identifier {
-                    defaultTag = identifier(index)
-                } else {
-                    defaultTag = index
-                }
-                var renderables = androidx.compose.runtime.key(isLazy ? defaultTag : index) {
+                let itemKey: Any? = identifier == nil ? index : identifier!(index)
+                var renderables = androidx.compose.runtime.key(itemKey) {
                     indexedContent!(index).Evaluate(context: context, options: options)
                 }
                 if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
@@ -124,26 +124,25 @@ public final class ForEach : View, Renderable, LazyItemFactory {
                     isFirst = false
                 }
                 renderables = renderables.map {
-                    taggedRenderable(for: $0, defaultTag: defaultTag, identityNamespace: identityNamespace)
+                    taggedRenderable(for: $0, defaultTag: itemKey, identityNamespace: identityNamespace)
                 }
                 collected.addAll(renderables)
             }
         } else if let objects {
-            var position = 0
             for object in objects {
-                var renderables = androidx.compose.runtime.key(isLazy ? identifier?(object) : position) {
+                let itemKey = identifier?(object)
+                var renderables = androidx.compose.runtime.key(itemKey) {
                     objectContent!(object).Evaluate(context: context, options: options)
                 }
-                position += 1
                 if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
                     collected.add(self)
                     break
                 } else {
                     isFirst = false
                 }
-                if let identifier {
+                if let itemKey {
                     renderables = renderables.map {
-                        taggedRenderable(for: $0, defaultTag: identifier(object), identityNamespace: identityNamespace)
+                        taggedRenderable(for: $0, defaultTag: itemKey, identityNamespace: identityNamespace)
                     }
                 }
                 collected.addAll(renderables)
@@ -151,7 +150,8 @@ public final class ForEach : View, Renderable, LazyItemFactory {
         } else if let objectsBinding {
             let objects = objectsBinding.wrappedValue
             for i in 0..<objects.count {
-                var renderables = androidx.compose.runtime.key(isLazy ? identifier?(objects[i]) : i) {
+                let itemKey = identifier?(objects[i])
+                var renderables = androidx.compose.runtime.key(itemKey) {
                     objectsBindingContent!(objectsBinding, i).Evaluate(context: context, options: options)
                 }
                 if isLazy, !isUnrollRequired(renderables: renderables, isFirst: isFirst, context: context) {
@@ -160,9 +160,9 @@ public final class ForEach : View, Renderable, LazyItemFactory {
                 } else {
                     isFirst = false
                 }
-                if let identifier {
+                if let itemKey {
                     renderables = renderables.map {
-                        taggedRenderable(for: $0, defaultTag: identifier(objects[i]), identityNamespace: identityNamespace)
+                        taggedRenderable(for: $0, defaultTag: itemKey, identityNamespace: identityNamespace)
                     }
                 }
                 collected.addAll(renderables)
@@ -281,7 +281,7 @@ public final class ForEach : View, Renderable, LazyItemFactory {
     private func taggedRenderable(
         for renderable: Renderable,
         defaultTag: Any?,
-        identityNamespace: ForEachIdentityNamespace? = nil
+        identityNamespace: Any? = nil
     ) -> Renderable {
         guard let defaultTag else {
             return renderable
@@ -317,10 +317,10 @@ final class ForEachIdentityNamespace {
 }
 
 final class ForEachIdentityModifier: RenderModifier {
-    let namespace: ForEachIdentityNamespace
+    let namespace: Any
     let identity: Any
 
-    init(namespace: ForEachIdentityNamespace, identity: Any) {
+    init(namespace: Any, identity: Any) {
         self.namespace = namespace
         self.identity = identity
         super.init(action: { renderable, context in
@@ -328,7 +328,12 @@ final class ForEachIdentityModifier: RenderModifier {
             // As on iOS, an element is a target of the enclosing ScrollView's programmatic scrolling. Unrolled nested
             // loops register the innermost element only
             if let registerScrollTarget = EnvironmentValues.shared._registerScrollTarget, ForEachIdentityModifier.key(for: renderable) == nil {
-                context.modifier = context.modifier.onPlaced { registerScrollTarget(identity, $0) }
+                // onPlaced compares callbacks by reference. Remember by value so a fresh but equal
+                // bridged ID doesn't change the row's ComposeContext on every parent update.
+                let target = remember(identity, registerScrollTarget) {
+                    Modifier.onPlaced { registerScrollTarget(identity, $0) }
+                }
+                context.modifier = context.modifier.then(target)
             }
             androidx.compose.runtime.key(identity) {
                 renderable.Render(context: context)
