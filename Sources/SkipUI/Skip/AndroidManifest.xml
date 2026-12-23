@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- Delivers exact notification alarms and restores them after a reboot or app update
+             (UserNotifications.swift). The host app supplies the exact alarm permission. -->
+        <receiver
+            android:name="skip.ui.NotificationAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Re-arms calendar notification requests at their wall-clock time when the zone or clock changes
              (UserNotifications.swift). Both broadcasts reach manifest receivers of apps that are not running. -->
         <receiver
