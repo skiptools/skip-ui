@@ -195,6 +195,18 @@ protocol ScrollDriver {
     /// The geometry in points. Reading it in a snapshot observes scrolling.
     var geometry: ScrollGeometry { get }
 
+    var isVertical: Bool { get }
+
+    /// Pixels per point.
+    var density: Float { get }
+
+    /// Whether the content is scrolling. Reading it in a snapshot observes changes.
+    var isScrollInProgress: Bool { get }
+
+    /// The start of each laid out item along the scroll axis, in pixels, by index. Comparing them between two frames gives
+    /// the exact distance scrolled, which lazy containers' estimated `geometry` doesn't.
+    var itemStarts: kotlin.collections.Map<Int, Int> { get }
+
     /// The ID of the first view whose middle is past `anchor` in the visible region.
     func id(at anchor: UnitPoint) -> AnyHashable?
 
@@ -354,6 +366,15 @@ final class ScrollViewDriver: ScrollDriver {
         return state.interactionSource
     }
 
+    var isScrollInProgress: Bool {
+        return state.isScrollInProgress
+    }
+
+    var itemStarts: kotlin.collections.Map<Int, Int> {
+        // The content is a single item
+        return mapOf(Pair(0, -state.value))
+    }
+
     var geometry: ScrollGeometry {
         // As on iOS, the content's padding is reported as insets: the offset is -insets at the start, and the content and
         // container sizes leave the insets out
@@ -473,6 +494,14 @@ final class LazyScrollDriver: ScrollDriver {
 
     var interactionSource: InteractionSource {
         return list?.interactionSource ?? grid!.interactionSource
+    }
+
+    var isScrollInProgress: Bool {
+        return list?.isScrollInProgress ?? grid!.isScrollInProgress
+    }
+
+    var itemStarts: kotlin.collections.Map<Int, Int> {
+        return visibleItems.associate { Pair($0.index, $0.start) }
     }
 
     var geometry: ScrollGeometry {
@@ -644,7 +673,7 @@ final class LazyScrollDriver: ScrollDriver {
         return true
     }
 
-    private var isVertical: Bool {
+    var isVertical: Bool {
         return (list?.layoutInfo.orientation ?? grid!.layoutInfo.orientation) == Orientation.Vertical
     }
 
