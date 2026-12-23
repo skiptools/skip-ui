@@ -122,9 +122,9 @@ public struct ScrollView : View, Renderable {
             scrollModifier = lazyScrollLayout.apply(modifier: scrollModifier, state: scrollState, scrollsHorizontal: wantsHorizontalScroll, scrollsVertical: wantsVerticalScroll, enabled: !isScrollDisabled)
         }
         if scrollsContent {
-            // Integrate with ScrollViewReader, the scroll position and scroll geometry
+            // Integrate with ScrollViewReader, the scroll position, scroll geometry and scroll phases
             scrollModifier = scrollModifier.onPlaced { driver.content = $0 }.onSizeChanged { driver.contentSize.value = $0 }
-            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, context: context)
+            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
         }
 
         let contentContext = context.content()
