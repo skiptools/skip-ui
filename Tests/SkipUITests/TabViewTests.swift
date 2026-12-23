@@ -4,7 +4,7 @@ import XCTest
 
 #if SKIP
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -24,6 +24,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.WindowInfo
+
+// Fit a 1000 dp window inside Robolectric's 320 px host. Both the window info and
+// the actual layout must agree or an expanded rail can consume the whole test host.
+// SKIP INSERT: private class TabWindowInfo(val widthDp: MutableState<Int>, val heightDp: Int) : WindowInfo { override val containerSize: IntSize get() = IntSize(widthDp.value * 3 / 10, heightDp * 3 / 10); override val isWindowFocused: Boolean = true }
+
 
 /// Where the tab bar goes, and what a tab keeps when you switch away from it: a `.sidebarAdaptable` bar becomes a rail
 /// in a wide window, `.toolbar(.hidden, for:)` removes the bar, and a tab's pushed destination keeps its state.
@@ -44,6 +52,27 @@ final class TabViewTests: SkipUITestCase {
         composeRule.runOnIdle { widthDp.value = 400 }
         assertTabBar(isRail: false)
         composeRule.onNodeWithText("Settings content").assertIsDisplayed()
+    }
+
+    func testRailExpandsAndCollapsesWithoutLosingSelection() throws {
+        let width = mutableStateOf(700)
+        installResizable(widthDp: width, heightDp: 900, AdaptiveTabFixture())
+        tap("Settings")
+        assertTabBar(isRail: true)
+        let collapsed = barWidth()
+        composeRule.runOnIdle { width.value = 1000 }
+        composeRule.waitForIdle()
+        XCTAssertGreaterThan(barWidth(), collapsed)
+        let content = composeRule.onNodeWithText("Settings content").assertIsDisplayed().fetchSemanticsNode()
+        XCTAssertGreaterThanOrEqual(content.boundsInRoot.left, Float(barWidth()))
+        composeRule.runOnIdle { width.value = 700 }
+        composeRule.waitForIdle()
+        XCTAssertEqual(barWidth(), collapsed)
+        composeRule.onNodeWithText("Settings content").assertIsDisplayed()
+    }
+
+    private func barWidth() -> Int {
+        return composeRule.onNodeWithTag("skip_ui_automation_tab_bar", useUnmergedTree: true).fetchSemanticsNode().size.width
     }
 
     func testHiddenTabBarCanBeShownAgain() throws {
@@ -89,12 +118,12 @@ final class TabViewTests: SkipUITestCase {
     /// Render in a window whose size `LocalWindowInfo` reports from `widthDp`, so a change flips the window size
     /// class in place, without composing anew.
     private func installResizable(widthDp: MutableState<Int>, heightDp: Int, _ view: any View) {
-        let windowInfo = ResizableWindowInfo(widthDp: widthDp, heightDp: heightDp)
+        let windowInfo = TabWindowInfo(widthDp: widthDp, heightDp: heightDp)
         composeRule.setContent {
             let context = remember { ComposeContext() }
-            CompositionLocalProvider(LocalDensity.provides(Density(Float(2.0))), LocalWindowInfo.provides(windowInfo)) {
-                Box(modifier: Modifier.fillMaxSize()) {
-                    view.Compose(context: context)
+            CompositionLocalProvider(LocalDensity.provides(Density(Float(0.3))), LocalWindowInfo.provides(windowInfo)) {
+                Box(modifier: Modifier.size(widthDp.value.dp, heightDp.dp)) {
+                    view.layoutImplementationVersion(3).Compose(context: context)
                 }
             }
         }

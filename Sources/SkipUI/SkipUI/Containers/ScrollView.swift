@@ -214,6 +214,7 @@ public struct ScrollView : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_scrollViewAxes(axes)
+                            if wantsVerticalScroll { $0.set_isVerticalScrollContent(true) }
                             if scrollsContent {
                                 $0.clearScrollContainerValues()
                                 // The edge effects belong to this ScrollView, not to scroll containers inside it

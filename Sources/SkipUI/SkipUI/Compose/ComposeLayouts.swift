@@ -187,11 +187,6 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
         return
     }
 
-    let effectiveBottomAdjacencyTolerancePx = max(
-        bottomAdjacencyTolerancePx,
-        safeArea.presentationBoundsPx.bottom - safeArea.safeBoundsPx.bottom
-    )
-
     if !logTag.isEmpty {
         LaunchedEffect(logTag, expandInto.rawValue, checkEdges.rawValue) {
             Log.d("SkipUI.ISAL.\(logTag)", "init expandInto=\(expandInto) checkEdges=\(checkEdges) edgesState(initial)=\(checkEdges)")
@@ -234,10 +229,12 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     let contentSafeBounds = Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight)
     // Content may no longer scroll beneath any part of the safe area that we expanded into
     let contentScrollableBounds = Rect(top: min(scrollable.top, safeTop), left: min(scrollable.left, safeLeft), bottom: max(scrollable.bottom, safeBottom), right: max(scrollable.right, safeRight))
-    let contentSafeArea = SafeArea(presentation: safeArea.presentationBoundsPx, safe: contentSafeBounds, absoluteSystemBars: safeArea.absoluteSystemBarEdges, scrollable: contentScrollableBounds, presentationLayout: safeArea.presentationLayout, rootRelativeEdges: safeArea.rootRelativeEdges)
+    let contentSafeArea = SafeArea(presentation: safeArea.presentationBoundsPx, safe: contentSafeBounds, absoluteSystemBars: safeArea.absoluteSystemBarEdges, scrollable: contentScrollableBounds, presentationLayout: safeArea.presentationLayout, rootRelativeEdges: safeArea.rootRelativeEdges, topAnchor: safeArea.topAnchor, bottomAnchor: safeArea.bottomAnchor)
     // While a floating top bar slides away, the content beneath it moves up to take back its space. Reaching beneath
     // the bar, we undo that move as we lay out, so that we stay in place and what we expand into never moves
-    let floatingTopBar = expansionTop > 0 ? EnvironmentValues.shared._floatingTopBar : nil
+    let measured = EnvironmentValues.shared._layoutImplementationVersion >= 3
+    let bottomTolerance = measured ? bottomAdjacencyTolerancePx : max(bottomAdjacencyTolerancePx, safeArea.presentationBoundsPx.bottom - safeArea.safeBoundsPx.bottom)
+    let floatingTopBar = EnvironmentValues.shared._floatingTopBar
     let expandedTopPx = safeArea.safeBoundsPx.top - Float(expansionTop)
     EnvironmentValues.shared.setValues {
         $0.set_safeArea(contentSafeArea)
@@ -262,8 +259,10 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
                 }
             }
             let probeEdges = expandInto.union(checkEdges).union(scrollInto)
-            // Our bounds are from this layout pass, so compare them with the safe area as of this pass too
-            let newEdges = adjacentSafeAreaEdges(bounds: bounds, safeBounds: safeArea.currentSafeBoundsPx(), isRTL: isRTL, checkEdges: probeEdges, bottomTolerancePx: effectiveBottomAdjacencyTolerancePx)
+            // Test the outer frame against the edge that actually placed it. Comparing
+            // to the fully shown bar lets a padded child become adjacent mid-drag.
+            let safeBounds = safeArea.currentSafeBoundsPx(floatingTopBar: measured ? floatingTopBar : nil)
+            let newEdges = adjacentSafeAreaEdges(bounds: bounds, safeBounds: safeBounds, isRTL: isRTL, checkEdges: probeEdges, topTolerancePx: measured ? Float(0.5) : Float(0.1), bottomTolerancePx: bottomTolerance)
             if !logTag.isEmpty {
                 let previous = edgesState.value
                 if newEdges != previous {
@@ -284,8 +283,8 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
             // negative value, crashing Constraints.copy. Preserve Infinity and never go below
             // the min constraints
             var floatingTopBarSlide = 0
-            if let floatingTopBar, expandedTopPx < floatingTopBar.safeTopPx.value - Float(0.5) {
-                floatingTopBarSlide = min(expansionTop, floatingTopBar.slidePx.roundToInt())
+            if expansionTop > 0, let floatingTopBar, expandedTopPx < floatingTopBar.safeTopPx.value - Float(0.5) {
+                floatingTopBarSlide = min(expansionTop, floatingTopBar.slidePx)
             }
             let expansionTop = expansionTop - floatingTopBarSlide
             let updatedConstraints = constraints.copy(maxWidth: constraint(constraints.maxWidth, adding: expansionLeft + expansionRight, atLeast: constraints.minWidth), maxHeight: constraint(constraints.maxHeight, adding: expansionTop + expansionBottom, atLeast: constraints.minHeight))
@@ -304,9 +303,9 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     }
 }
 
-private func adjacentSafeAreaEdges(bounds: Rect, safeBounds: Rect, isRTL: Bool, checkEdges: Edge.Set, bottomTolerancePx: Float = Float(0.1)) -> Edge.Set {
+private func adjacentSafeAreaEdges(bounds: Rect, safeBounds: Rect, isRTL: Bool, checkEdges: Edge.Set, topTolerancePx: Float, bottomTolerancePx: Float = Float(0.1)) -> Edge.Set {
     var edges: Edge.Set = []
-    if checkEdges.contains(Edge.Set.top), bounds.top <= safeBounds.top + 0.1 {
+    if checkEdges.contains(Edge.Set.top), bounds.top <= safeBounds.top + topTolerancePx {
         edges.insert(Edge.Set.top)
     }
     if checkEdges.contains(Edge.Set.bottom), bounds.bottom >= safeBounds.bottom - bottomTolerancePx {

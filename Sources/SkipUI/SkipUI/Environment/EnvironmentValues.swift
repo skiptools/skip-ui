@@ -834,8 +834,8 @@ extension EnvironmentValues {
 
     /// Allow users to revert to previous layout behavior.
     var _layoutImplementationVersion: Int {
-        get { builtinValue(key: "_layoutImplementationVersion", defaultValue: { 2 }) as! Int }
-        set { setBuiltinValue(key: "_layoutImplementationVersion", value: newValue, defaultValue: { 2 }) }
+        get { builtinValue(key: "_layoutImplementationVersion", defaultValue: { 3 }) as! Int }
+        set { setBuiltinValue(key: "_layoutImplementationVersion", value: newValue, defaultValue: { 3 }) }
     }
 
     var _lineLimitReservesSpace: Bool? {
@@ -1040,6 +1040,11 @@ extension EnvironmentValues {
     var _registerScrollTarget: ((Any, LayoutCoordinates) -> Void)? {
         get { builtinValue(key: "_registerScrollTarget", defaultValue: { nil }) as! ((Any, LayoutCoordinates) -> Void)? }
         set { setBuiltinValue(key: "_registerScrollTarget", value: newValue, defaultValue: { nil }) }
+    }
+
+    var _isVerticalScrollContent: Bool {
+        get { builtinValue(key: "_isVerticalScrollContent", defaultValue: { false }) as! Bool }
+        set { setBuiltinValue(key: "_isVerticalScrollContent", value: newValue, defaultValue: { false }) }
     }
 
     /// While `_scrollAxes` contains the effective scroll directions, this property contains the nominal directions
