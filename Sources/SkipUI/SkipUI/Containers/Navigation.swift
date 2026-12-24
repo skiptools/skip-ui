@@ -407,7 +407,7 @@ public struct NavigationStack : View, Renderable {
         let hasCurrentTopBarMeasurement = measuredTopBarIsInline.value == isInlineTitleDisplayMode && (isPresentedAsSheet || safeAreaMatchesMeasuredTopBar) && topBarBottomPx.value > Float(0.0)
         let effectiveTopBarBottomPx = shouldReserveInitialTopBarSpace ? presentationTopPx + (hasCurrentTopBarMeasurement ? topBarBottomPx.value : estimatedTopBarBottomInPresentationPx) : Float(0.0)
         let isSystemBackground = topBarPreferences?.isSystemBackground == true
-        let floatingTopBar = rememberFloatingBar(isHidden: isTopBarFloatingHidden, animation: Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation, label: "NavigationTopBarSlide")
+        let floatingTopBar = rememberFloatingBar(edge: VerticalEdge.top, isHidden: isTopBarFloatingHidden, animation: Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation, label: "NavigationTopBarSlide")
         let topBar: @Composable () -> Void = {
             let animation: Animation = Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation ?? Animation.linear(duration: 0)
             let animationSpec: AnimationSpec<Any> = animation.asAnimationSpec()
@@ -791,7 +791,7 @@ public struct NavigationStack : View, Renderable {
                 let topBarSpacePx = topPaddingPx - hiddenTopPaddingPx
                 SideEffect {
                     floatingTopBar.spacePx.value = topBarSpacePx
-                    floatingTopBar.safeTopPx.value = contentSafeTopPx
+                    floatingTopBar.safeEdgePx.value = contentSafeTopPx
                 }
 
                 let topBarUnderlayColor: androidx.compose.ui.graphics.Color?

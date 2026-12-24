@@ -1003,6 +1003,12 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_floatingTopBar", value: newValue, defaultValue: { nil }) }
     }
 
+    /// The tab view's floating tab bar, whose slide layouts reaching beneath it undo to stay in place.
+    var _floatingTabBar: FloatingBar? {
+        get { builtinValue(key: "_floatingTabBar", defaultValue: { nil }) as! FloatingBar? }
+        set { setBuiltinValue(key: "_floatingTabBar", value: newValue, defaultValue: { nil }) }
+    }
+
     /// The nearest background style, which scroll edge effects wash content toward.
     var _scrollEdgeEffectBackground: ShapeStyle? {
         get { builtinValue(key: "_scrollEdgeEffectBackground", defaultValue: { nil }) as! ShapeStyle? }
