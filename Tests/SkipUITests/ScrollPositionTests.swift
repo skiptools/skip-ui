@@ -3,11 +3,20 @@ import SwiftUI
 import XCTest
 
 #if SKIP
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 
 /// Verifies `scrollPosition(id:anchor:)`, `scrollPosition(_:anchor:)` and `ScrollViewReader` in each scroll container.
 final class ScrollPositionTests: SkipUITestCase {
@@ -129,6 +139,62 @@ extension ScrollPositionTests {
         XCTAssertEqual(Double(rowTop), Double(insetBottom), accuracy: 1.0)
         composeRule.onNodeWithText("Top: 30").assertExists()
     }
+
+    // As on iOS, a plain List scrolls a section's first row to the top below its sticky header, not beneath it
+    func testScrollViewReaderScrollsFirstRowBelowStickyHeader() throws {
+        composeRule.setContent { StickyHeaderFixture().Compose() }
+        let rest = stickyHeaderLayout(section: 0)
+
+        composeRule.onNodeWithText("Go 300").performClick()
+        composeRule.waitForIdle()
+        assertStickyHeaderLayout(section: 3, equals: rest)
+    }
+
+    func testScrollViewReaderScrollsFirstRowBelowItsPinnedHeader() throws {
+        composeRule.setContent { StickyHeaderFixture().Compose() }
+        let rest = stickyHeaderLayout(section: 0)
+
+        composeRule.onNodeWithText("Go 305").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("row-300").assertIsNotDisplayed()
+
+        composeRule.onNodeWithText("Go 300").performClick()
+        composeRule.waitForIdle()
+        assertStickyHeaderLayout(section: 3, equals: rest)
+    }
+
+    // A List reserves the space beneath a system bar with a header item, and reports it as its content insets
+    func testScrollViewReaderScrollsStickyHeaderListBelowSystemBar() throws {
+        composeRule.setContent {
+            let presentation = remember { mutableStateOf<Rect?>(nil) }
+            let barHeight = with(LocalDensity.current) { 60.dp.toPx() }
+            Box(modifier: Modifier.fillMaxSize().onGloballyPositioned { presentation.value = $0.boundsInWindow() }) {
+                if let bounds = presentation.value {
+                    let safe = Rect(left: bounds.left, top: bounds.top + barHeight, right: bounds.right, bottom: bounds.bottom)
+                    EnvironmentValues.shared.setValues {
+                        $0.set_safeArea(SafeArea(presentation: bounds, safe: safe, absoluteSystemBars: Edge.Set.top))
+                        return ComposeResult.ok
+                    } in: {
+                        Box(modifier: Modifier.fillMaxSize().padding(top: 60.dp)) {
+                            StickyHeaderFixture().Compose()
+                        }
+                    }
+                }
+            }
+        }
+        assertScrollsStickyHeaderList(below: 60.0)
+    }
+
+    // A List pads its content by a safeAreaInset's space instead
+    func testScrollViewReaderScrollsStickyHeaderListBelowSafeAreaInset() throws {
+        composeRule.setContent { StickyHeaderFixture(hasTopInset: true).Compose() }
+        assertScrollsStickyHeaderList(below: 60.0)
+    }
+
+    func testScrollViewReaderScrollsStickyHeaderListWithoutInset() throws {
+        composeRule.setContent { StickyHeaderFixture().Compose() }
+        assertScrollsStickyHeaderList(below: 0.0)
+    }
 }
 
 private extension ScrollPositionTests {
@@ -153,6 +219,50 @@ private extension ScrollPositionTests {
         composeRule.onNodeWithText("Top").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("row-0").assertIsDisplayed()
+    }
+
+    /// The section's header top below the list's top, and its first row's top below the header's bottom.
+    func stickyHeaderLayout(section: Int) -> (header: Double, row: Double) {
+        let listTop = composeRule.onAllNodesWithTag("scroller").onFirst().getUnclippedBoundsInRoot().top.value
+        let header = composeRule.onNodeWithTag("header-\(section)").getUnclippedBoundsInRoot()
+        let rowTop = composeRule.onNodeWithTag("row-\(section * 100)").getUnclippedBoundsInRoot().top.value
+        return (header: Double(header.top.value - listTop), row: Double(rowTop - header.bottom.value))
+    }
+
+    func assertStickyHeaderLayout(section: Int, equals expected: (header: Double, row: Double)) {
+        let layout = stickyHeaderLayout(section: section)
+        XCTAssertEqual(layout.header, expected.header, accuracy: 1.0)
+        XCTAssertEqual(layout.row, expected.row, accuracy: 1.0)
+    }
+
+    /// Scrolls a section's first row, then a row in the middle of the section, then the first row again, to the top of a
+    /// list whose content starts at the given inset: the first row lands below its header, which lands at the inset, and
+    /// the middle row lands at the inset itself.
+    func assertScrollsStickyHeaderList(below inset: Double) {
+        composeRule.waitForIdle()
+        let restHeaderTop = topInRoot("header-0")
+        let restRowTop = topInRoot("row-0")
+        // The header's text is padded within its item, by less than the inset
+        XCTAssertGreaterThanOrEqual(restHeaderTop, inset)
+        XCTAssertLessThan(restHeaderTop, inset + 30.0)
+
+        composeRule.onNodeWithText("Go 300").performClick()
+        composeRule.waitForIdle()
+        XCTAssertEqual(topInRoot("header-3"), restHeaderTop, accuracy: 1.0)
+        XCTAssertEqual(topInRoot("row-300"), restRowTop, accuracy: 1.0)
+
+        composeRule.onNodeWithText("Go 305").performClick()
+        composeRule.waitForIdle()
+        XCTAssertEqual(topInRoot("row-305"), inset, accuracy: 1.0)
+
+        composeRule.onNodeWithText("Go 300").performClick()
+        composeRule.waitForIdle()
+        XCTAssertEqual(topInRoot("header-3"), restHeaderTop, accuracy: 1.0)
+        XCTAssertEqual(topInRoot("row-300"), restRowTop, accuracy: 1.0)
+    }
+
+    func topInRoot(_ tag: String) -> Double {
+        return Double(composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot().top.value)
     }
 
     func assertPositionIDScrolls(_ container: ScrollPositionFixture.Container) {
@@ -268,6 +378,53 @@ struct ScrollPositionFixture: View {
         }
     }
 }
+
+/// A plain `List` of five sections, each a header and ten 60pt rows with IDs `section * 100 + row`, above buttons that
+/// scroll a reader to a row at the top.
+struct StickyHeaderFixture: View {
+    /// Whether a 60pt `safeAreaInset` covers the top of the list.
+    var hasTopInset = false
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            VStack(spacing: 0.0) {
+                if hasTopInset {
+                    list
+                        .safeAreaInset(edge: .top, spacing: 0.0) {
+                            Color.gray.frame(height: 60.0)
+                        }
+                        .frame(height: 300.0)
+                } else {
+                    list.frame(height: 300.0)
+                }
+                HStack {
+                    Button("Go 300") { proxy.scrollTo(300, anchor: .top) }
+                    Button("Go 305") { proxy.scrollTo(305, anchor: .top) }
+                }
+            }
+        }
+    }
+
+    private var list: some View {
+        List {
+            ForEach(0..<5, id: \.self) { section in
+                Section {
+                    ForEach((section * 100)..<(section * 100 + 10), id: \.self) { id in
+                        Text("Row \(id)")
+                            .frame(height: 60.0)
+                            .accessibilityIdentifier("row-\(id)")
+                            .listRowInsets(EdgeInsets())
+                    }
+                } header: {
+                    Text("Header \(section)").accessibilityIdentifier("header-\(section)")
+                }
+            }
+        }
+        .listStyle(.plain)
+        .accessibilityIdentifier("scroller")
+    }
+}
+
 /// A `ScrollView` with a position binding: either one tall view with no IDs that starts at the top edge, or fifty rows with
 /// a position anchored at the bottom.
 struct UserPositionFixture: View {
