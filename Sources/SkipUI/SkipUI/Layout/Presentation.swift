@@ -145,7 +145,7 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         }
         let sheetMaxWidth = isFullScreen ? Dp.Unspecified : BottomSheetDefaults.SheetMaxWidth
         let isScaled = remember { mutableStateOf(false) }
-        let cornerRadius = isFullScreen && !isScaled.value ? 0.dp : overlayPresentationCornerRadius.dp
+        let cornerRadius = isFullScreen && !isScaled.value ? 0.dp : 28.dp
         let shape = RoundedCornerShape(topStart: cornerRadius, topEnd: cornerRadius)
         let interactiveDismissDisabled = isFullScreen || interactiveDismissDisabledPreference.value.reduced
         // Implementing backDismissDisabled as a preference doesn't work because preferences require an extra composition
@@ -185,8 +185,8 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                 let reducedDragIndicatorVisibility = dragIndicatorPreferences.value.reduced.visibility
 
                 let showsHandle = !isFullScreen && verticalSizeClass != .compact
-                let handleHeight = 8.dp
-                let handlePadding = 5.dp
+                let handleHeight = 4.dp
+                let handlePadding = 7.dp
                 let topInset: Dp
                 if showsHandle {
                     systemBarEdges.remove(.top)
