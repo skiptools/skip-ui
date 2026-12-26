@@ -297,7 +297,9 @@ public final class List : View, Renderable {
         })
         let density = LocalDensity.current.density
         let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density, isList: true) }
-        let overflow = arguments.isBottomAdjacent.value ? LocalSheetOverflow.current : 0.dp
+        // With the keyboard open, back dismisses it first and the list must end above it.
+        let extendsToBottom = arguments.isBottomAdjacent.value && windowKeyboardInsets().getBottom(LocalDensity.current) == 0
+        let overflow = extendsToBottom ? LocalSheetOverflow.current : 0.dp
         let overflowPixels = with(LocalDensity.current) { overflow.roundToPx() }
         // The header and footer reserve the space beneath any bars: views scrolled to align within it, and geometry
         // reports it as the content insets
