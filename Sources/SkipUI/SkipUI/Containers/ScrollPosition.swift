@@ -504,6 +504,8 @@ final class LazyScrollDriver: ScrollDriver {
     /// The space at the top and bottom of the content that bars cover, in points, which aligning a view leaves clear.
     /// It is part of the content, as a list's header and footer items are.
     let contentInsets = mutableStateOf(EdgeInsets())
+    /// Extra pixels measured below a sheet for predictive back, also included in the end padding.
+    let viewportOverflow: MutableState<Int> = mutableStateOf(0)
     /// Whether this is a `List`, whose container is its full size on iOS. A lazy stack or grid scrolls as a `ScrollView`,
     /// whose container leaves out its insets.
     let isList: Bool
@@ -552,13 +554,14 @@ final class LazyScrollDriver: ScrollDriver {
         // As on iOS, the insets are the content padding, such as for safeAreaInset, plus a list's header and footer
         // space. The offset is -insets at the start, and the content size leaves the insets out
         let paddingStart = Double(list?.layoutInfo.beforeContentPadding ?? grid!.layoutInfo.beforeContentPadding) / scale
-        let paddingEnd = Double(list?.layoutInfo.afterContentPadding ?? grid!.layoutInfo.afterContentPadding) / scale
+        let overflow = viewportOverflow.value
+        let paddingEnd = Double(max(0, (list?.layoutInfo.afterContentPadding ?? grid!.layoutInfo.afterContentPadding) - overflow)) / scale
         let itemInsets = contentInsets.value
         let insets = isVertical ? EdgeInsets(top: paddingStart + itemInsets.top, leading: 0.0, bottom: paddingEnd + itemInsets.bottom, trailing: 0.0) : EdgeInsets(top: 0.0, leading: paddingStart + itemInsets.leading, bottom: 0.0, trailing: paddingEnd + itemInsets.trailing)
         // A list's header and footer items are part of the measured content, while the padding is not
         let itemInsetLength = isVertical ? itemInsets.top + itemInsets.bottom : itemInsets.leading + itemInsets.trailing
         let length = max(0.0, max(0.0, extent.length - Double(spacing)) / scale - itemInsetLength)
-        let visibleSize = CGSize(width: Double(viewport.width) / scale, height: Double(viewport.height) / scale)
+        let visibleSize = CGSize(width: Double(viewport.width) / scale, height: Double(max(0, viewport.height - overflow)) / scale)
         var container = visibleSize
         if !isList {
             // A lazy stack or grid scrolls as a ScrollView, whose container leaves out its insets
@@ -646,8 +649,9 @@ final class LazyScrollDriver: ScrollDriver {
 
     func id(at anchor: UnitPoint) -> AnyHashable? {
         let start = list?.layoutInfo.viewportStartOffset ?? grid!.layoutInfo.viewportStartOffset
-        let point = start + Int(Double(viewportLength) * (isVertical ? anchor.y : anchor.x))
-        let visible = visibleItems
+        let length = viewportLength - viewportOverflow.value
+        let point = start + Int(Double(length) * (isVertical ? anchor.y : anchor.x))
+        let visible = viewportOverflow.value > 0 ? visibleItems.filter { $0.start < start + length } : visibleItems
         guard let item = visible.firstOrNull({ ($0.start + $0.end) / 2 >= point }) ?? visible.lastOrNull() else {
             return nil
         }
@@ -666,7 +670,7 @@ final class LazyScrollDriver: ScrollDriver {
                 // Jump to the item with an estimated size, toward the end it would show at with the least scrolling
                 let firstIndex = list?.firstVisibleItemIndex ?? grid!.firstVisibleItemIndex
                 let fraction = anchor ?? (index > firstIndex ? 1.0 : 0.0)
-                scrollToItem(index, offset: -Int(Double(viewport - Int(stride(of: visibleItems))) * fraction), animated: animated)
+                scrollToItem(index, offset: -Int(Double(viewport - viewportOverflow.value - Int(stride(of: visibleItems))) * fraction), animated: animated)
             }
             // Align with the item's measured size, within the space the bars leave, as iOS aligns within the safe area
             if let item = visibleItems.firstOrNull({ $0.index == index }) {

@@ -300,7 +300,10 @@ public final class List : View, Renderable {
         // The header and footer reserve the space beneath any bars: views scrolled to align within it, and geometry
         // reports it as the content insets
         let insets = EdgeInsets(top: Double(arguments.headerSafeAreaHeight.value), leading: 0.0, bottom: Double(arguments.footerSafeAreaHeight.value), trailing: 0.0)
+        let overflow = arguments.isBottomAdjacent.value ? LocalSheetOverflow.current : 0.dp
+        let overflowPixels = with(LocalDensity.current) { overflow.roundToPx() }
         SideEffect {
+            driver.viewportOverflow.value = overflowPixels
             driver.contentInsets.value = insets
         }
         ScrollDriverEffects(driver, position: scrollPosition, onGeometryChange: onScrollGeometryChange, onPhaseChange: onScrollPhaseChange, context: context)
@@ -344,13 +347,11 @@ public final class List : View, Renderable {
 
         // Pre-render the strip exposed by predictive back. Matching end padding keeps the
         // scroll range stable without measuring the list on every gesture frame.
-        let overflow = LocalSheetOverflow.current
-        if overflow > 0.dp && arguments.isBottomAdjacent.value {
+        if overflowPixels > 0 {
             contentPadding = contentPadding.adding(PaddingValues(bottom: overflow))
             modifier = modifier.layout { measurable, constraints in
-                let extra = overflow.roundToPx()
-                let placeable = measurable.measure(constraints.offset(vertical: extra))
-                return layout(width: placeable.width, height: placeable.height - extra) {
+                let placeable = measurable.measure(constraints.offset(vertical: overflowPixels))
+                return layout(width: placeable.width, height: placeable.height - overflowPixels) {
                     placeable.place(x: 0, y: 0)
                 }
             }

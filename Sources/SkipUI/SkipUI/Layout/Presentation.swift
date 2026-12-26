@@ -137,8 +137,7 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         // contributed its preferences.
         let isFirstPassComplete = remember { mutableStateOf(false) }
         let sheetAlpha = (isFullScreen || isFirstPassComplete.value) ? Float(1.0) : Float(0.0)
-        // Material may already be animating towards the fallback detent when the content
-        // supplies a smaller one. Keep that animation below the resolved top edge.
+        // Clamp the opening animation to the resolved detent.
         let minimumOffset = remember { mutableStateOf(0) }
         let modalModifier = Modifier.alpha(sheetAlpha).offset {
             let offset = sheetState.hasExpandedState ? max(0, minimumOffset.value - Int(sheetState.requireOffset())) : 0
@@ -156,8 +155,9 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         let presentationColor = contentRenderables.firstNotNullOfOrNull { renderable in
             renderable.forEachModifier { ($0 as? PresentationBackgroundColorModifier)?.color }
         }
-        // Match the navigation bar behind the handle and the strip exposed by predictive back.
-        let containerColor = presentationColor != nil ? androidx.compose.ui.graphics.Color.Transparent : Color.systemBarBackground.colorImpl()
+        // Resolve the color in the sheet's scheme and paint it once across the entire surface.
+        let resolvedBackground = remember { mutableStateOf(androidx.compose.ui.graphics.Color.Transparent) }
+        let containerColor = presentationColor != nil ? resolvedBackground.value : Color.systemBarBackground.colorImpl()
         let onDismissRequest = {
             isPresented.set(false)
         }
@@ -235,7 +235,6 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                         placeable.place(x: 0, y: 0)
                     }
                 }
-                // Only round a full-screen cover when Material scales it away from the screen edges.
                 let columnModifier = isFullScreen ? sheetModifier.onGloballyPositioned { coordinates in
                     let origin = coordinates.localToWindow(Offset.Zero)
                     let end = coordinates.localToWindow(Offset(x: Float(coordinates.size.width), y: Float(0.0)))
@@ -260,9 +259,13 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                         let stateSaver = remember { ComposeStateSaver() }
                         let presentationContext = context.content(stateSaver: stateSaver)
                         // Place inside of ModalBottomSheet, which renders content async
-                        // An explicit background avoids the black window underlay bleeding through
-                        // the scaled top and bottom edges during predictive back.
-                        PresentationRoot(backgroundColor: presentationColor ?? Color.background, context: presentationContext, absoluteSystemBarEdges: systemBarEdges) { context in
+                        PresentationRoot(backgroundColor: presentationColor != nil ? Color.clear : Color.background, context: presentationContext, absoluteSystemBarEdges: systemBarEdges) { context in
+                            if let presentationColor {
+                                let color = presentationColor.colorImpl()
+                                SideEffect {
+                                    resolvedBackground.value = color
+                                }
+                            }
                             EnvironmentValues.shared.setValues {
                                 if !isFullScreen {
                                     $0.set_sheetDepth(sheetDepth + 1)
