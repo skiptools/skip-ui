@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeightIn
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialogDefaults
@@ -39,7 +39,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -51,8 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -70,6 +71,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
@@ -79,6 +81,8 @@ import struct CoreGraphics.CGFloat
 
 /// Common corner radius for our overlay presentations.
 let overlayPresentationCornerRadius = 16.0
+
+let LocalSheetOverflow: ProvidableCompositionLocal<Dp> = compositionLocalOf { 0.dp }
 
 // Material3 AlertDialog padding and spacing (match AlertDialog.kt).
 private let AlertDialogPadding: PaddingValues = PaddingValues(start: 24.dp, top: 24.dp, end: 24.dp, bottom: 24.dp)
@@ -126,7 +130,6 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         let contentRenderables = ComposeBuilder.from(content).Evaluate(context: context, options: EvaluateOptions(isKeepNonModified: true).value)
         // Content reads `isPresented` through this state, so it flips to false while the sheet animates out
         let isPresentedState = rememberUpdatedState(isPresentedValue)
-        let topInset = remember { mutableStateOf(0.dp) }
         // Preferences such as the detent are contributed by the presented content in a SideEffect, and the
         // content is only rendered once the presentation has been laid out. Until then the detent falls
         // back to `.large`, which would draw the sheet at nearly full height for several frames before
@@ -134,19 +137,17 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         // contributed its preferences.
         let isFirstPassComplete = remember { mutableStateOf(false) }
         let sheetAlpha = (isFullScreen || isFirstPassComplete.value) ? Float(1.0) : Float(0.0)
-        let density = LocalDensity.current
-        let handleHeight = isFullScreen ? 0.dp : 8.dp
-        let handleHeightPx = with(LocalDensity.current) { handleHeight.toPx() }
-        let handlePadding = isFullScreen ? 0.dp : 10.dp
-        let handlePaddingPx = with(LocalDensity.current) { handlePadding.toPx() }
-        let sheetMaxWidth = isFullScreen ? Dp.Unspecified : BottomSheetDefaults.SheetMaxWidth
-        let shape = GenericShape { size, _ in
-            // The modal content resolves window insets later in composition. Read here,
-            // when constructing the outline, so clipping and content use the same inset.
-            let topInsetPx = with(density) { topInset.value.toPx() }
-            let y = topInsetPx - handleHeightPx - handlePaddingPx
-            addRect(Rect(offset = Offset(x: Float(0.0), y: y), size: Size(width: size.width, height: size.height - y)))
+        // Material may already be animating towards the fallback detent when the content
+        // supplies a smaller one. Keep that animation below the resolved top edge.
+        let minimumOffset = remember { mutableStateOf(0) }
+        let modalModifier = Modifier.alpha(sheetAlpha).offset {
+            let offset = sheetState.hasExpandedState ? max(0, minimumOffset.value - Int(sheetState.requireOffset())) : 0
+            return IntOffset(x: 0, y: offset)
         }
+        let sheetMaxWidth = isFullScreen ? Dp.Unspecified : BottomSheetDefaults.SheetMaxWidth
+        let isScaled = remember { mutableStateOf(false) }
+        let cornerRadius = isFullScreen && !isScaled.value ? 0.dp : overlayPresentationCornerRadius.dp
+        let shape = RoundedCornerShape(topStart: cornerRadius, topEnd: cornerRadius)
         let interactiveDismissDisabled = isFullScreen || interactiveDismissDisabledPreference.value.reduced
         // Implementing backDismissDisabled as a preference doesn't work because preferences require an extra composition
         // and only the first composition of `ModalBottomSheetProperties` is taken into account. So we require the
@@ -155,6 +156,8 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         let presentationColor = contentRenderables.firstNotNullOfOrNull { renderable in
             renderable.forEachModifier { ($0 as? PresentationBackgroundColorModifier)?.color }
         }
+        // Match the navigation bar behind the handle and the strip exposed by predictive back.
+        let containerColor = presentationColor != nil ? androidx.compose.ui.graphics.Color.Transparent : Color.systemBarBackground.colorImpl()
         let onDismissRequest = {
             isPresented.set(false)
         }
@@ -166,7 +169,7 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         )
         // A dialog has its own window registry. Keep its content under the presenting view's state holder.
         let contentState = rememberSaveableStateHolder()
-        ModalBottomSheet(onDismissRequest: onDismissRequest, modifier: Modifier.alpha(sheetAlpha), sheetState: sheetState, sheetMaxWidth: sheetMaxWidth, sheetGesturesEnabled: !interactiveDismissDisabled, containerColor: presentationColor != nil ? androidx.compose.ui.graphics.Color.Transparent : androidx.compose.ui.graphics.Color.Unspecified, shape: shape, dragHandle: nil, contentWindowInsets: { WindowInsets(0.dp, 0.dp, 0.dp, 0.dp) }, properties: properties) {
+        ModalBottomSheet(onDismissRequest: onDismissRequest, modifier: modalModifier, sheetState: sheetState, sheetMaxWidth: sheetMaxWidth, sheetGesturesEnabled: !interactiveDismissDisabled, containerColor: containerColor, tonalElevation: 0.dp, shape: shape, dragHandle: nil, contentWindowInsets: { WindowInsets(0.dp, 0.dp, 0.dp, 0.dp) }, properties: properties) {
             contentState.SaveableStateProvider(true) {
 
                 let verticalSizeClass = EnvironmentValues.shared.verticalSizeClass
@@ -181,7 +184,11 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                 let dragIndicatorPreferencesCollector = PreferenceCollector<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferences.self, state: dragIndicatorPreferences)
                 let reducedDragIndicatorVisibility = dragIndicatorPreferences.value.reduced.visibility
 
-                if !isFullScreen && verticalSizeClass != .compact {
+                let showsHandle = !isFullScreen && verticalSizeClass != .compact
+                let handleHeight = 8.dp
+                let handlePadding = 5.dp
+                let topInset: Dp
+                if showsHandle {
                     systemBarEdges.remove(.top)
                     if !isEdgeToEdge {
                         systemBarEdges.remove(.bottom)
@@ -189,84 +196,106 @@ private let AlertDialogMaxWidth: Dp = 560.dp
 
                     // TODO: add custom cases
                     // Add inset depending on the presentation detent
-                    let inset: Dp
                     let screenHeight = LocalConfiguration.current.screenHeightDp.dp
                     let detent: PresentationDetent = reducedDetentPreferences.detent
                     switch detent {
                     case .medium:
-                        inset = screenHeight / 2
+                        topInset = screenHeight / 2
                     case let .height(h):
                         // A fixed detent describes usable content height, excluding system bars.
                         // The bottom inset is consumed by PresentationRoot or the spacer below it.
                         let bottomBarHeight = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
                         let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
-                        inset = max(topBarHeight + (24 * sheetDepth).dp + 44.dp, screenHeight - h.dp - bottomBarHeight)
+                        topInset = max(topBarHeight + (24 * sheetDepth).dp + 44.dp, screenHeight - h.dp - bottomBarHeight)
                     case let .fraction(f):
-                        inset = screenHeight * Float(1 - f)
+                        topInset = screenHeight * Float(1 - f)
                     default:
                         // We have to delay access to WindowInsets until inside the ModalBottomSheet composable to get accurate values
                         let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
                         // Add 44 for draggable area in case content is not draggable
-                        inset = topBarHeight + (24 * sheetDepth).dp + 44.dp
+                        topInset = topBarHeight + (24 * sheetDepth).dp + 44.dp
                     }
-
-                    topInset.value = inset
-                    // Draw the drag handle and the presentation root content area below it
-                    androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(inset - handleHeight - handlePadding))
-                    Row(modifier: Modifier.fillMaxWidth(), horizontalArrangement: Arrangement.Center) {
-                        // Honor `presentationDragIndicator(.hidden)` by suppressing the capsule while
-                        // preserving its vertical footprint so the content does not shift.
-                        if reducedDragIndicatorVisibility == Visibility.hidden {
-                            androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(handleHeight))
-                        } else {
-                            Capsule().fill(Color.primary.opacity(0.4)).frame(width: 60.0, height: Double(handleHeight.value)).Compose(context: context)
-                        }
-                    }
-                    androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(handlePadding))
                 } else if !isEdgeToEdge {
                     systemBarEdges.remove(.top)
                     systemBarEdges.remove(.bottom)
-                    let inset = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
-                    topInset.value = inset
-                    // Push the presentation root content area below the top bar
-                    androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(inset))
+                    topInset = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
                 } else {
-                    topInset.value = 0.dp
+                    topInset = 0.dp
                 }
 
-                let clipShape = RoundedCornerShape(topStart: isFullScreen ? 0.dp : overlayPresentationCornerRadius.dp, topEnd: isFullScreen ? 0.dp : overlayPresentationCornerRadius.dp)
-                let contentModifier = Modifier.weight(Float(1.0)).clip(clipShape)
-                Box(modifier: interactiveDismissDisabled ? contentModifier.nestedScroll(DisableScrollToDismissConnection()) : contentModifier) {
-                    // Place outside of PresentationRoot recomposes
-                    let stateSaver = remember { ComposeStateSaver() }
-                    let presentationContext = context.content(stateSaver: stateSaver)
-                    // Place inside of ModalBottomSheet, which renders content async
-                    PresentationRoot(backgroundColor: presentationColor, context: presentationContext, absoluteSystemBarEdges: systemBarEdges) { context in
-                        EnvironmentValues.shared.setValues {
-                            if !isFullScreen {
-                                $0.set_sheetDepth(sheetDepth + 1)
-                            }
-                            $0.setdismiss(DismissAction(action: { isPresented.set(false) }))
-                            $0.set_isPresented(isPresentedState)
-                            return ComposeResult.ok
-                        } in: {
-                            PreferenceValues.shared.collectPreferences([interactiveDismissDisabledCollector, detentPreferencesCollector, dragIndicatorPreferencesCollector]) {
-                                RenderSheetContent(content, context: context)
-                            }
-                        }
-                        // PresentationRoot only renders its content once the presentation has been laid out, so
-                        // the content - and the detent preference it contributes in a SideEffect - arrives
-                        // some frames after the sheet itself. This effect is positioned after the content's
-                        // effects, so the real detent and the reveal land in the same recomposition.
-                        SideEffect {
-                            isFirstPassComplete.value = true
-                        }
+                // Predictive back scales the sheet and its content separately. Measure the actual
+                // detent instead of clipping a full-height sheet with an invisible spacer above it.
+                let handleSpace = handleHeight + handlePadding * 2
+                let gap = showsHandle ? max(0.dp, topInset - handleSpace) : topInset
+                let sheetModifier = Modifier.layout { measurable, constraints in
+                    let height = max(constraints.minHeight, constraints.maxHeight - gap.roundToPx())
+                    minimumOffset.value = constraints.maxHeight - height
+                    let placeable = measurable.measure(constraints.copy(minHeight: height, maxHeight: height))
+                    return layout(width: placeable.width, height: placeable.height) {
+                        placeable.place(x: 0, y: 0)
                     }
                 }
-                if !isEdgeToEdge {
-                    // Move the presentation root content area above the bottom bar
-                    let inset = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
-                    androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(inset))
+                // Only round a full-screen cover when Material scales it away from the screen edges.
+                let columnModifier = isFullScreen ? sheetModifier.onGloballyPositioned { coordinates in
+                    let origin = coordinates.localToWindow(Offset.Zero)
+                    let end = coordinates.localToWindow(Offset(x: Float(coordinates.size.width), y: Float(0.0)))
+                    isScaled.value = end.x - origin.x < Float(coordinates.size.width) - Float(1.0)
+                } : sheetModifier
+                Column(modifier: columnModifier) {
+                    if showsHandle {
+                        Row(modifier: Modifier.fillMaxWidth().padding(vertical: handlePadding), horizontalArrangement: Arrangement.Center) {
+                            // Honor `presentationDragIndicator(.hidden)` by suppressing the capsule while
+                            // preserving its vertical footprint so the content does not shift.
+                            if reducedDragIndicatorVisibility == Visibility.hidden {
+                                androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(handleHeight))
+                            } else {
+                                Capsule().fill(Color.primary.opacity(0.4)).frame(width: 60.0, height: Double(handleHeight.value)).Compose(context: context)
+                            }
+                        }
+                    }
+
+                    let contentModifier = Modifier.weight(Float(1.0))
+                    Box(modifier: interactiveDismissDisabled ? contentModifier.nestedScroll(DisableScrollToDismissConnection()) : contentModifier) {
+                        // Place outside of PresentationRoot recomposes
+                        let stateSaver = remember { ComposeStateSaver() }
+                        let presentationContext = context.content(stateSaver: stateSaver)
+                        // Place inside of ModalBottomSheet, which renders content async
+                        // An explicit background avoids the black window underlay bleeding through
+                        // the scaled top and bottom edges during predictive back.
+                        PresentationRoot(backgroundColor: presentationColor ?? Color.background, context: presentationContext, absoluteSystemBarEdges: systemBarEdges) { context in
+                            EnvironmentValues.shared.setValues {
+                                if !isFullScreen {
+                                    $0.set_sheetDepth(sheetDepth + 1)
+                                }
+                                $0.setdismiss(DismissAction(action: { isPresented.set(false) }))
+                                $0.set_isPresented(isPresentedState)
+                                return ComposeResult.ok
+                            } in: {
+                                PreferenceValues.shared.collectPreferences([interactiveDismissDisabledCollector, detentPreferencesCollector, dragIndicatorPreferencesCollector]) {
+                                    // Material shrinks the width by up to 48dp and scales the content uniformly.
+                                    let configuration = LocalConfiguration.current
+                                    let width = isFullScreen ? configuration.screenWidthDp : min(configuration.screenWidthDp, Int(sheetMaxWidth.value))
+                                    let overflow = (48 * configuration.screenHeightDp / max(48, width - 48)).dp
+                                    // SKIP INSERT: val providedOverflow = LocalSheetOverflow provides overflow
+                                    CompositionLocalProvider(providedOverflow) {
+                                        RenderSheetContent(content, context: context)
+                                    }
+                                }
+                            }
+                            // PresentationRoot only renders its content once the presentation has been laid out, so
+                            // the content - and the detent preference it contributes in a SideEffect - arrives
+                            // some frames after the sheet itself. This effect is positioned after the content's
+                            // effects, so the real detent and the reveal land in the same recomposition.
+                            SideEffect {
+                                isFirstPassComplete.value = true
+                            }
+                        }
+                    }
+                    if !isEdgeToEdge {
+                        // Move the presentation root content area above the bottom bar
+                        let inset = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
+                        androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(inset))
+                    }
                 }
             }
         }

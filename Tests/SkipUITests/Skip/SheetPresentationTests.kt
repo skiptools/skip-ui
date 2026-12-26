@@ -11,6 +11,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.test.*
 import java.util.concurrent.atomic.AtomicInteger
@@ -209,6 +210,16 @@ class SheetPresentationTests {
                     }, null)
             }
         }.presentationDetents(skip.lib.setOf(detent.value)).Compose(context)
+    }
+
+    /** Predictive back scales the Material surface, so it must start at the handle, not the top of the window. */
+    @Test fun fixedDetentSizesTheModalSurface() {
+        install()
+        val sheet = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle),
+            useUnmergedTree = true).fetchSemanticsNode()
+        val handleSpace = headerBounds.top - sheet.positionInWindow.y
+        assertEquals("Only the drag handle should precede the header", with(rule.density) { 18.dp.toPx() },
+            handleSpace, 2f)
     }
 
     /** Inspect rendered pixels after each clock step, not just the settled semantics tree. */

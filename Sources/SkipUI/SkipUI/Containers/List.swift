@@ -29,6 +29,7 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -82,6 +83,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
@@ -98,6 +100,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import kotlinx.coroutines.launch
 import org.burnoutcrew.reorderable.ReorderableItem
 import org.burnoutcrew.reorderable.ReorderableLazyListState
@@ -338,6 +341,21 @@ public final class List : View, Renderable {
         if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
             contentPadding = contentPadding.adding(contentMargins)
         }
+
+        // Pre-render the strip exposed by predictive back. Matching end padding keeps the
+        // scroll range stable without measuring the list on every gesture frame.
+        let overflow = LocalSheetOverflow.current
+        if overflow > 0.dp && arguments.isBottomAdjacent.value {
+            contentPadding = contentPadding.adding(PaddingValues(bottom: overflow))
+            modifier = modifier.layout { measurable, constraints in
+                let extra = overflow.roundToPx()
+                let placeable = measurable.measure(constraints.offset(vertical: extra))
+                return layout(width: placeable.width, height: placeable.height - extra) {
+                    placeable.place(x: 0, y: 0)
+                }
+            }
+        }
+
         let listRowSpacing = EnvironmentValues.shared._listRowSpacing
         let listVerticalArrangement = listRowSpacing != nil ? Arrangement.spacedBy(listRowSpacing!.dp) : Arrangement.Top
         // Rows don't receive the list's content padding, so lazy containers in them don't apply it again
