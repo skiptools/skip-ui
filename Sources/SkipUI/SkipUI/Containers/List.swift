@@ -64,6 +64,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.SwipeToDismissBoxDefaults
 import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -297,9 +298,16 @@ public final class List : View, Renderable {
         })
         let density = LocalDensity.current.density
         let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density, isList: true) }
-        // With the keyboard open, back dismisses it first and the list must end above it.
-        let extendsToBottom = arguments.isBottomAdjacent.value && windowKeyboardInsets().getBottom(LocalDensity.current) == 0
-        let overflow = extendsToBottom ? LocalSheetOverflow.current : 0.dp
+        var overflow = arguments.isBottomAdjacent.value ? LocalSheetOverflow.current : 0.dp
+        if overflow > 0.dp {
+            // Back dismisses the keyboard first. Only react to visibility, not each animation frame.
+            let ime = windowKeyboardInsets()
+            let imeDensity = LocalDensity.current
+            let keyboardVisible = remember(ime, imeDensity) { derivedStateOf { ime.getBottom(imeDensity) > 0 } }
+            if keyboardVisible.value {
+                overflow = 0.dp
+            }
+        }
         let overflowPixels = with(LocalDensity.current) { overflow.roundToPx() }
         // The header and footer reserve the space beneath any bars: views scrolled to align within it, and geometry
         // reports it as the content insets
