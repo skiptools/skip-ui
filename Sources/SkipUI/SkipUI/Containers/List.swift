@@ -297,11 +297,11 @@ public final class List : View, Renderable {
         })
         let density = LocalDensity.current.density
         let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density, isList: true) }
+        let overflow = arguments.isBottomAdjacent.value ? LocalSheetOverflow.current : 0.dp
+        let overflowPixels = with(LocalDensity.current) { overflow.roundToPx() }
         // The header and footer reserve the space beneath any bars: views scrolled to align within it, and geometry
         // reports it as the content insets
         let insets = EdgeInsets(top: Double(arguments.headerSafeAreaHeight.value), leading: 0.0, bottom: Double(arguments.footerSafeAreaHeight.value), trailing: 0.0)
-        let overflow = arguments.isBottomAdjacent.value ? LocalSheetOverflow.current : 0.dp
-        let overflowPixels = with(LocalDensity.current) { overflow.roundToPx() }
         SideEffect {
             driver.viewportOverflow.value = overflowPixels
             driver.contentInsets.value = insets
