@@ -74,8 +74,13 @@ final class PreferenceValues {
         if current?.isEnabled?() == false {
             return
         }
-        // Use a saveable value because the preferences themselves and their node IDs are saved
-        let id = rememberSaveable(stateSaver: context.stateSaver as! Saver<Int?, Any>) { mutableStateOf<Int?>(nil) }
+        // Match the lifetime of the collector. TabView rebuilds its nodes on restore.
+        let id: MutableState<Int?>
+        if key == TabBarPreferenceKey.self {
+            id = remember { mutableStateOf<Int?>(nil) }
+        } else {
+            id = rememberSaveable(stateSaver: context.stateSaver as! Saver<Int?, Any>) { mutableStateOf<Int?>(nil) }
+        }
         let collector = rememberUpdatedState(current)
         if let collector = collector.value {
             // A side effect is required to ensure that a state change during composition causes a recomposition

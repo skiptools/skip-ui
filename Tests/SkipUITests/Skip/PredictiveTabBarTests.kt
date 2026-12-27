@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -26,6 +27,7 @@ import org.junit.runner.RunWith
 class PredictiveTabBarTests {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val input = DirectNavigationEventInput()
+    private val mounted = mutableStateOf(true)
     private val path = mutableStateOf(NavigationPath())
 
     private fun show(reverse: Boolean = false, nested: Boolean = false, hideFirst: Boolean = false) {
@@ -53,7 +55,11 @@ class PredictiveTabBarTests {
                 }
                 TabView { stack.tabItem { Text(verbatim = "Catalog") } }
             }
-            view.Compose(remember { ComposeContext() })
+            val context = remember { ComposeContext() }
+            val holder = rememberSaveableStateHolder()
+            if (mounted.value) {
+                holder.SaveableStateProvider("tabs") { view.Compose(context) }
+            }
         }
         rule.runOnIdle { rule.activity.navigationEventDispatcher.addInput(input) }
         assertEquals(reverse, bar())
@@ -110,6 +116,17 @@ class PredictiveTabBarTests {
         send { input.backCancelled() }
         assertFalse(bar())
         rule.onNodeWithContentDescription("Back").performClick()
+        assertTrue(bar())
+    }
+
+    @Test fun restoredTabViewReleasesHiddenDetailPreference() {
+        show(hideFirst = true)
+        send { mounted.value = false }
+        send { mounted.value = true }
+        rule.onNodeWithTag("Detail").assertExists()
+        assertFalse(bar())
+        // A default page must not inherit a stale hidden node from the saved detail.
+        send { path.value = NavigationPath().apply { append(1); append(2) } }
         assertTrue(bar())
     }
 
