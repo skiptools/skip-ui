@@ -4,6 +4,9 @@ package skip.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
@@ -37,6 +41,33 @@ class RenderingRegressionTests {
 
     @Before fun resetAnimationProvenance() {
         Animation.resetRecentWithAnimationForTesting()
+    }
+
+    @Test fun gradientBrushesRefreshWhenResolvedColorsChange() {
+        val dark = mutableStateOf(false)
+        val gradient = Gradient(colors = skip.lib.arrayOf(Color.background, Color.clear))
+        val styles = listOf(
+            LinearGradient(gradient, UnitPoint.top, UnitPoint.bottom),
+            EllipticalGradient(gradient),
+            RadialGradient(gradient, UnitPoint.center, 0.0, 100.0),
+            AngularGradient(gradient, UnitPoint.center)
+        )
+        var brushes = emptyList<androidx.compose.ui.graphics.Brush>()
+        rule.setContent {
+            MaterialTheme(colorScheme = if (dark.value) darkColorScheme() else lightColorScheme()) {
+                val current = styles.map { requireNotNull(it.asBrush(opacity = 1.0, animationContext = null)) }
+                SideEffect { brushes = current }
+            }
+        }
+        for (isDark in listOf(true, false)) {
+            val previous = rule.runOnIdle { brushes }
+            rule.runOnIdle { dark.value = isDark }
+            rule.runOnIdle {
+                styles.indices.forEach { index ->
+                    assertNotSame(styles[index].javaClass.simpleName, previous[index], brushes[index])
+                }
+            }
+        }
     }
 
     /** Returning evaluation must not subscribe the provider's restart scope to its own value. */
