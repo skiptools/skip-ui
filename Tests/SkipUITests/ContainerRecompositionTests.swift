@@ -37,6 +37,22 @@ import androidx.compose.ui.unit.dp
 final class ContainerRecompositionTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createComposeRule()
 
+    func testInitialListRowBodyEvaluations() throws {
+        let items = (0..<5).map { CountedListItem(id: $0) }
+        install(List {
+            ForEach(items) { item in
+                CountedListRow(item: item)
+            }
+        })
+        for item in items {
+            composeRule.onNodeWithText("Item \(item.id)").assertIsDisplayed()
+            // Lazy ForEach inspects its first row to decide whether to unroll.
+            // Placing the list should not evaluate any visible row again.
+            XCTAssertGreaterThanOrEqual(item.counter.count, 1)
+            XCTAssertLessThanOrEqual(item.counter.count, item.id == 0 ? 2 : 1, "Item \(item.id)")
+        }
+    }
+
     func testTabbedStackRootEvaluatesOnceAtLaunch() throws {
         let counter = RecompositionCounter()
         install(TabbedStackFixture(counter: counter))
@@ -316,6 +332,22 @@ final class ContainerRecompositionTests: SkipUITestCase {
 
 final class RecompositionCounter {
     var count = 0
+}
+
+private struct CountedListItem: Identifiable {
+    let id: Int
+    let counter = RecompositionCounter()
+}
+
+private struct CountedListRow: View {
+    let item: CountedListItem
+
+    var body: some View {
+        let _ = { item.counter.count += 1 }()
+        HStack {
+            Text("Item \(item.id)")
+        }
+    }
 }
 
 /// Counts its body evaluations, which happen whenever an enclosing container evaluates its content.
