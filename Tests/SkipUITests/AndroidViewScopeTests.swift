@@ -167,10 +167,31 @@ final class AndroidViewScopeTests: SkipUITestCase {
     }
 
     func testScopedBindingAnimates() throws {
+        checkAnimation(.binding)
+    }
+
+    func testScopedValueAnimates() throws { checkAnimation(.scopedValue) }
+    func testUnscopedValueAnimates() throws { checkAnimation(.unscopedValue) }
+
+    func testAutomaticScopeInStackAnimates() throws { checkAnimation(.stack) }
+
+    private enum AnimationInput { case binding, scopedValue, unscopedValue, stack }
+
+    private func checkAnimation(_ input: AnimationInput) {
         Animation.resetRecentWithAnimationForTesting()
         composeRule.mainClock.autoAdvance = false
         let width = State(initialValue: 100.0)
-        composeRule.setContent { ScopeAnimatedChild(width: width.projectedValue).androidViewScope().Compose() }
+        let scale = State(initialValue: 1.0)
+        composeRule.setContent {
+            switch input {
+            case .binding:
+                ScopeAnimatedChild(width: width.projectedValue).androidViewScope().Compose()
+            case .stack:
+                VStack { ScopeAnimatedMarker(width: width.wrappedValue) }.Compose()
+            case .scopedValue, .unscopedValue:
+                ScopeValueParent(width: width, scale: scale, scoped: input == .scopedValue).Compose()
+            }
+        }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scope-animated-rect").assertWidthIsEqualTo(100.0.dp)
@@ -189,6 +210,17 @@ final class AndroidViewScopeTests: SkipUITestCase {
         composeRule.mainClock.advanceTimeBy(1000)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scope-animated-rect").assertWidthIsEqualTo(300.0.dp)
+
+        if input == .scopedValue {
+            // An independent child update must not replay the parent's transaction.
+            scale.wrappedValue = 0.5
+            // Let the snap coroutine run between frames, well before a 1s animation could finish.
+            for _ in 0..<8 {
+                composeRule.mainClock.advanceTimeByFrame()
+                composeRule.waitForIdle()
+            }
+            composeRule.onNodeWithTag("scope-animated-rect").assertWidthIsEqualTo(150.0.dp)
+        }
     }
 }
 
@@ -439,6 +471,40 @@ struct ScopeRow: View, Equatable {
             Text("Row \(index)")
                 .accessibilityIdentifier("scope-row-\(index)")
         }
+    }
+}
+
+// SKIP @noviewscope
+struct ScopeValueParent: View {
+    let width: State<Double>
+    let scale: State<Double>
+    let scoped: Bool
+    var body: some View {
+        if scoped {
+            ScopeValueChild(width: width.wrappedValue, scale: scale).androidViewScope()
+        } else {
+            ScopeValueChild(width: width.wrappedValue, scale: scale)
+        }
+    }
+}
+
+// SKIP @noviewscope
+struct ScopeValueChild: View, Equatable {
+    let width: Double
+    let scale: State<Double>
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.width == rhs.width && lhs.scale === rhs.scale }
+    var body: some View {
+        Color.red.frame(width: width * scale.wrappedValue, height: 50)
+            .accessibilityIdentifier("scope-animated-rect")
+    }
+}
+
+// SKIP @noviewscope
+struct ScopeAnimatedMarker: View, AndroidAutoScope {
+    let width: Double
+
+    var body: some View {
+        Color.red.frame(width: width, height: 50).accessibilityIdentifier("scope-animated-rect")
     }
 }
 

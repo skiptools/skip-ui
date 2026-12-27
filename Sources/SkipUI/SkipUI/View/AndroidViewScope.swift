@@ -1,6 +1,7 @@
 // Copyright 2026 Skip
 #if !SKIP_BRIDGE
 #if SKIP
+import SkipModel
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.currentCompositeKeyHashCode
@@ -30,10 +31,12 @@ struct AndroidViewScope: View, Renderable {
 
 /// Give Compose a stable key that compares fresh view instances using the transpiler's input
 /// comparison for automatic scopes or the view's own equality for explicit scopes.
-@Stable struct AndroidViewScopeKey: Equatable {
+@Stable final class AndroidViewScopeKey: Equatable {
     let view: any View
+    private var pendingTransaction: StateMutationTransaction?
 
-    init(view: any View) {
+    init(view: any View, transaction: StateMutationTransaction? = nil) {
+        self.pendingTransaction = transaction
         // Don't copy
         // SKIP REPLACE: this.view = view
         self.view = view
@@ -44,6 +47,14 @@ struct AndroidViewScope: View, Renderable {
     static func == (lhs: AndroidViewScopeKey, rhs: AndroidViewScopeKey) -> Bool {
         return type(of: lhs.view) == type(of: rhs.view) && androidViewInputsEqual(lhs.view, rhs.view)
     }
+
+    // A parent read belongs only to the first evaluation. If the child later invalidates
+    // itself, it must not replay the animation that brought in its current inputs.
+    func takeTransaction() -> StateMutationTransaction? {
+        let transaction = pendingTransaction
+        pendingTransaction = nil
+        return transaction
+    }
 }
 
 /// Compose can skip this top-level function when the key and context are equal. Unlike an open
@@ -52,33 +63,51 @@ struct AndroidViewScope: View, Renderable {
 @Composable func RenderAndroidViewScope(key: AndroidViewScopeKey, context: ComposeContext) {
     // Re-evaluate equal inputs when an enclosing androidEquatable override changes.
     let _ = LocalRetainedRevision.current
-    for renderable in key.view.Evaluate(context: context, options: EvaluateOptions(isScopeBody: true).value) {
+    let transaction = key.takeTransaction()
+    if let transaction {
+        // A top-level pushBody clears the read cursor. Restore the parent's read
+        // inside a body so the child's own pushBody preserves it, as in eager evaluation.
+        StateTracking.pushBody()
+        StateTracking.recordRead(transaction)
+    }
+    let renderables = key.view.Evaluate(context: context, options: EvaluateOptions(isScopeBody: true).value)
+    if transaction != nil {
+        StateTracking.popBody()
+    }
+    for renderable in renderables {
         renderable.Render(context: context)
     }
 }
 
 final class AndroidViewScopeRenderable: Renderable {
-    let view: any View
-    let render: @Composable (AndroidViewScopeKey, ComposeContext) -> Void
+    let inputs: AndroidViewScopeKey
+    let render: (@Composable (AndroidViewScopeKey, ComposeContext) -> Void)?
 
-    init(view: any View, render: @Composable (AndroidViewScopeKey, ComposeContext) -> Void) {
-        // SKIP REPLACE: this.view = view
-        self.view = view
+    init(inputs: AndroidViewScopeKey, render: (@Composable (AndroidViewScopeKey, ComposeContext) -> Void)? = nil) {
+        self.inputs = inputs
         self.render = render
     }
 
     @Composable override func Render(context: ComposeContext) {
-        render(AndroidViewScopeKey(view: view), context)
+        if let render {
+            render(inputs, context)
+        } else {
+            RenderAndroidViewScope(key: inputs, context: context)
+        }
     }
 }
 
 /// Remember content where the builder evaluates the view. Its render position can change when
 /// siblings appear or the container chooses a different layout.
 @Composable func rememberAndroidViewScope(_ view: any View, options: Int) -> Renderable {
+    // Capture before pushBody clears the cursor, including in deferred stack builders.
+    // As with animatable modifiers, this is the first animated read since the last
+    // capture. It can come from a preceding condition as well as a view argument.
+    let inputs = AndroidViewScopeKey(view: view, transaction: StateTracking.captureLastReadAndClear())
     if EvaluateOptions(options).isRetainedContent {
         // androidEquatable can skip Evaluate and forget anything remembered here. Keep
         // both explicit and automatic scopes at the retained Render call site instead.
-        return AndroidViewScope(content: view)
+        return AndroidViewScopeRenderable(inputs: inputs)
     }
     // Movable content starts its own saved-state key path. Include the original builder
     // location so siblings restore by identity even when their registration order changes.
@@ -90,7 +119,7 @@ final class AndroidViewScopeRenderable: Renderable {
             }
         }
     }
-    return AndroidViewScopeRenderable(view: view, render: render)
+    return AndroidViewScopeRenderable(inputs: inputs, render: render)
 }
 
 /// A view that the transpiler has determined can be evaluated in its own `AndroidViewScope` wherever it appears.
