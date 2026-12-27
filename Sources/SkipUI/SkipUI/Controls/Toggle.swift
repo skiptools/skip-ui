@@ -85,8 +85,11 @@ public struct Toggle : View, Renderable {
             colors = SwitchDefaults.colors()
         }
         if EnvironmentValues.shared._labelsHidden {
-            PaddingLayout(padding: EdgeInsets(top: -6.0, leading: 0.0, bottom: -6.0, trailing: 0.0), context: context) { context in
-                Switch(modifier: context.modifier, checked: isOn.wrappedValue, onCheckedChange: { isOn.wrappedValue = $0 }, enabled: EnvironmentValues.shared.isEnabled, colors: colors)
+            // The switch takes the toggle's modifiers itself, so that its accessibility label names the control
+            // TalkBack focuses. PaddingLayout would give them to the box around it.
+            let switchModifier = context.modifier
+            PaddingLayout(padding: EdgeInsets(top: -6.0, leading: 0.0, bottom: -6.0, trailing: 0.0), context: context.content()) { _ in
+                Switch(modifier: switchModifier, checked: isOn.wrappedValue, onCheckedChange: { isOn.wrappedValue = $0 }, enabled: EnvironmentValues.shared.isEnabled, colors: colors)
             }
         } else {
             let contentContext = context.content()
