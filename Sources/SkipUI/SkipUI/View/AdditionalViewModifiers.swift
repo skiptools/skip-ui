@@ -1045,20 +1045,8 @@ extension View {
         #if SKIP
         return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
             let geometry = remember { GeometryReaderState() }
-            let storage = remember { GeometryChangeValueStorage() }
-            let density = LocalDensity.current
-            let safeArea = EnvironmentValues.shared._safeArea
-
-            if geometry.isPositioned {
-                let proxy = GeometryProxy(sizePx: geometry.sizePx, globalFramePx: geometry.globalFramePx, density: density, safeArea: safeArea)
-                let newValue = transform(proxy)
-                let oldValue = storage.previousValue as? T
-                if oldValue == nil || oldValue != newValue {
-                    let effectiveOldValue = oldValue ?? newValue
-                    storage.previousValue = newValue
-                    SideEffect { action(effectiveOldValue, newValue) }
-                }
-            }
+            UpdateGeometryReaderSafeArea(geometry)
+            ObserveGeometryChange(geometry, transform: transform, action: action)
 
             var updatedContext = context
             updatedContext.modifier = context.modifier.onGloballyPositioned {
@@ -1886,12 +1874,6 @@ final class AnimatedBorderModifier: RenderModifier {
         content.Render(context: context)
     }
 }
-
-#if SKIP
-final class GeometryChangeValueStorage {
-    var previousValue: Any?
-}
-#endif
 
 #if SKIP
 final class AndroidVerticalOverscrollPullDownConnection: NestedScrollConnection {
