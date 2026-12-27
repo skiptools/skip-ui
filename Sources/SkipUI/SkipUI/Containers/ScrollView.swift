@@ -186,11 +186,11 @@ public struct ScrollView : View, Renderable {
                 Box(modifier: containerModifier) {
                     // Apply content margins as padding to the scrolling content only when this ScrollView is managing scroll
                     // (when a lazy container is the child, it manages its own scroll and will apply margins itself)
-                    let overflow = sheetScrollOverflow(isBottomAdjacent: wantsVerticalScroll && safeAreaEdges.contains(Edge.Set.bottom))
+                    let overflow = sheetOverflow(isBottomAdjacent: wantsVerticalScroll && safeAreaEdges.contains(Edge.Set.bottom))
                     let overflowPixels = with(density) { overflow.roundToPx() }
                     var finalScrollModifier = viewportModifier
                     if overflowPixels > 0 {
-                        finalScrollModifier = sheetScrollViewport(finalScrollModifier, overflowPixels: overflowPixels)
+                        finalScrollModifier = extendingSheetViewport(finalScrollModifier, overflowPixels: overflowPixels)
                     }
                     finalScrollModifier = finalScrollModifier.then(scrollModifier)
                     if scrollsContent {

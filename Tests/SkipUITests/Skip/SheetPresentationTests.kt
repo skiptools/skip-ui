@@ -119,9 +119,42 @@ class SheetPresentationTests {
             }.presentationDetents(skip.lib.setOf(detent.value))
         }
         var result: View = content
+        if (mode.value == "edgeToEdge") result = result.ignoresSafeArea(edges = Edge.Set.top)
         backgroundColor?.let { result = result.presentationBackground(it) }
         colorScheme.value?.let { result = result.preferredColorScheme(it) }
         return result
+    }
+
+    @Test fun handleMatchesSystemBarInBothColorSchemes() {
+        mode.value = "systemBar"
+        colorScheme.value = ColorScheme.dark
+        install()
+        for (scheme in listOf(ColorScheme.dark, ColorScheme.light)) {
+            rule.runOnIdle { colorScheme.value = scheme }
+            rule.waitForIdle()
+            Thread.sleep(80)
+            val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            val x = (headerBounds.left + headerBounds.width / 2).toInt()
+            val offset = with(rule.density) { 3.dp.toPx() }
+            val bar = image.getPixel(x, (headerBounds.top + offset).toInt())
+            val handleBackground = image.getPixel(x, (headerBounds.top - offset).toInt())
+            image.recycle()
+            assertEquals("The handle should match the system bar in $scheme", bar, handleBackground)
+        }
+    }
+
+    @Test fun topIgnoringHeaderExtendsBehindVisibleHandle() {
+        mode.value = "edgeToEdge"
+        install()
+        Thread.sleep(80)
+        val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val center = (headerBounds.left + headerBounds.width / 2).toInt()
+        val y = (headerBounds.top + with(rule.density) { 9.dp.toPx() }).toInt()
+        val header = image.getPixel(center + with(rule.density) { 48.dp.toPx() }.toInt(), y)
+        val handle = image.getPixel(center, y)
+        image.recycle()
+        assertEquals(android.graphics.Color.GREEN, header)
+        assertTrue("The handle should be visible over the header", handle != header)
     }
 
     @Test fun clearPresentationBackgroundRevealsPresenter() {
@@ -200,7 +233,8 @@ class SheetPresentationTests {
                 .background(if (mode.value == "background") ComposeColor.Transparent else ComposeColor.White)
                 .onGloballyPositioned { contentBounds = it.boundsInWindow() }
                 .drawWithContent { draws.incrementAndGet(); drawContent() }) {
-                Box(Modifier.fillMaxWidth().height(64.dp).background(ComposeColor.Green)
+                val headerColor = if (mode.value == "systemBar") Color.systemBarBackground.colorImpl() else ComposeColor.Green
+                Box(Modifier.fillMaxWidth().height(64.dp).background(headerColor)
                     .onGloballyPositioned { headerBounds = it.boundsInWindow() }
                     .testTag("header").clickable { clicks.incrementAndGet() }) {
                     Text("HEADER MUST STAY VISIBLE", color = ComposeColor.Black,
