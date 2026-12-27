@@ -248,7 +248,8 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                         let stateSaver = remember { ComposeStateSaver() }
                         let presentationContext = context.content(stateSaver: stateSaver)
                         // Place inside of ModalBottomSheet, which renders content async
-                        PresentationRoot(backgroundColor: presentationColor != nil ? Color.clear : Color.background, context: presentationContext, absoluteSystemBarEdges: systemBarEdges) { context in
+                        let rootBackground = showsHandle ? Color.systemBarBackground : Color.background
+                        PresentationRoot(backgroundColor: presentationColor != nil ? Color.clear : rootBackground, context: presentationContext, absoluteSystemBarEdges: systemBarEdges) { context in
                             if let presentationColor {
                                 let color = presentationColor.colorImpl()
                                 SideEffect {
@@ -277,7 +278,11 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                                     let overflow = (48 * configuration.screenHeightDp / max(48, width - 48)).dp
                                     // SKIP INSERT: val providedOverflow = LocalSheetOverflow provides overflow
                                     CompositionLocalProvider(providedOverflow) {
-                                        Box(modifier: Modifier.fillMaxSize().padding(top: handleInset), contentAlignment: androidx.compose.ui.Alignment.Center) {
+                                        var bodyModifier = Modifier.fillMaxSize().padding(top: handleInset)
+                                        if showsHandle && presentationColor == nil {
+                                            bodyModifier = bodyModifier.background(Color.background.colorImpl())
+                                        }
+                                        Box(modifier: bodyModifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
                                             RenderSheetContent(content, context: context)
                                         }
                                     }

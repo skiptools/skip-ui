@@ -125,6 +125,24 @@ class SheetPresentationTests {
         return result
     }
 
+    @Test fun handleMatchesSystemBarInBothColorSchemes() {
+        mode.value = "systemBar"
+        colorScheme.value = ColorScheme.dark
+        install()
+        for (scheme in listOf(ColorScheme.dark, ColorScheme.light)) {
+            rule.runOnIdle { colorScheme.value = scheme }
+            rule.waitForIdle()
+            Thread.sleep(80)
+            val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            val x = (headerBounds.left + headerBounds.width / 2).toInt()
+            val offset = with(rule.density) { 3.dp.toPx() }
+            val bar = image.getPixel(x, (headerBounds.top + offset).toInt())
+            val handleBackground = image.getPixel(x, (headerBounds.top - offset).toInt())
+            image.recycle()
+            assertEquals("The handle should match the system bar in $scheme", bar, handleBackground)
+        }
+    }
+
     @Test fun topIgnoringHeaderExtendsBehindVisibleHandle() {
         mode.value = "edgeToEdge"
         install()
@@ -215,7 +233,8 @@ class SheetPresentationTests {
                 .background(if (mode.value == "background") ComposeColor.Transparent else ComposeColor.White)
                 .onGloballyPositioned { contentBounds = it.boundsInWindow() }
                 .drawWithContent { draws.incrementAndGet(); drawContent() }) {
-                Box(Modifier.fillMaxWidth().height(64.dp).background(ComposeColor.Green)
+                val headerColor = if (mode.value == "systemBar") Color.systemBarBackground.colorImpl() else ComposeColor.Green
+                Box(Modifier.fillMaxWidth().height(64.dp).background(headerColor)
                     .onGloballyPositioned { headerBounds = it.boundsInWindow() }
                     .testTag("header").clickable { clicks.incrementAndGet() }) {
                     Text("HEADER MUST STAY VISIBLE", color = ComposeColor.Black,
