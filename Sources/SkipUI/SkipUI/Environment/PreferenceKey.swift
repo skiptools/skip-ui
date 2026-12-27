@@ -68,9 +68,15 @@ final class PreferenceValues {
 
     /// Update the value of the given preference, as if by calling .preference(key:value:).
     @Composable func contribute(context: ComposeContext, key: Any, value: Any?) {
+        let current = collector(key: key)
+        // Leave the effect entirely when disabled. A restored ID can belong to the live
+        // page, so a preview must neither update it nor install a disposal hook for it.
+        if current?.isEnabled?() == false {
+            return
+        }
         // Use a saveable value because the preferences themselves and their node IDs are saved
         let id = rememberSaveable(stateSaver: context.stateSaver as! Saver<Int?, Any>) { mutableStateOf<Int?>(nil) }
-        let collector = rememberUpdatedState(PreferenceValues.shared.collector(key: key))
+        let collector = rememberUpdatedState(current)
         if let collector = collector.value {
             // A side effect is required to ensure that a state change during composition causes a recomposition
             SideEffect {
@@ -90,11 +96,13 @@ struct PreferenceCollector<Value> {
     let key: Any
     let state: MutableState<Preference<Value>>
     let isErasable: Bool
+    let isEnabled: (() -> Bool)?
 
-    init(key: Any, state: MutableState<Preference<Value>>, isErasable: Bool = true) {
+    init(key: Any, state: MutableState<Preference<Value>>, isErasable: Bool = true, isEnabled: (() -> Bool)? = nil) {
         self.key = key
         self.state = state
         self.isErasable = isErasable
+        self.isEnabled = isEnabled
     }
 
     /// Contribute a value to the collected preference.
