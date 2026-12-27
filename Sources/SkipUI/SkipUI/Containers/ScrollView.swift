@@ -93,7 +93,8 @@ public struct ScrollView : View, Renderable {
         }
         let density = LocalDensity.current.density
         let driver = remember(scrollState, wantsVerticalScroll) { ScrollViewDriver(state: scrollState, isVertical: wantsVerticalScroll, density: density) }
-        var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll && lazyScrollLayout == nil, horizontal: wantsHorizontalScroll && lazyScrollLayout == nil).onSizeChanged { driver.viewportSize.value = $0 }
+        let viewportModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll && lazyScrollLayout == nil, horizontal: wantsHorizontalScroll && lazyScrollLayout == nil).onSizeChanged { driver.viewportSize.value = $0 }
+        var scrollModifier: Modifier = Modifier
         let scrollEdgeEffects = wantsVerticalScroll ? EnvironmentValues.shared._scrollEdgeEffects : nil
         let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
         var effectiveScrollAxes: Axis.Set = []
@@ -123,7 +124,6 @@ public struct ScrollView : View, Renderable {
         }
         if scrollsContent {
             // Integrate with ScrollViewReader, the scroll position, scroll geometry and scroll phases
-            scrollModifier = scrollModifier.onPlaced { driver.content = $0 }.onSizeChanged { driver.contentSize.value = $0 }
             ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
         }
 
@@ -149,8 +149,7 @@ public struct ScrollView : View, Renderable {
                 let density = LocalDensity.current
                 let isRTL = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
                 let expansionInsets = with(density) { EdgeInsets(top: Double(safeAreaExpansion.top.toDp().value), leading: Double((isRTL ? safeAreaExpansion.right : safeAreaExpansion.left).toDp().value), bottom: Double(safeAreaExpansion.bottom.toDp().value), trailing: Double((isRTL ? safeAreaExpansion.left : safeAreaExpansion.right).toDp().value)) }
-                let isManagingScroll = wantsVerticalScroll || wantsHorizontalScroll
-                if isManagingScroll {
+                if scrollsContent {
                     // The content's coordinates include this padding, which views scrolled to align clear of
                     let insets = wantsVerticalScroll ? (start: Float(expansionInsets.top) * density.density, end: Float(expansionInsets.bottom) * density.density) : (start: Float(expansionInsets.leading) * density.density, end: Float(expansionInsets.trailing) * density.density)
                     SideEffect {
@@ -187,8 +186,18 @@ public struct ScrollView : View, Renderable {
                 Box(modifier: containerModifier) {
                     // Apply content margins as padding to the scrolling content only when this ScrollView is managing scroll
                     // (when a lazy container is the child, it manages its own scroll and will apply margins itself)
-                    var finalScrollModifier = scrollModifier
-                    if isManagingScroll {
+                    let overflow = sheetScrollOverflow(isBottomAdjacent: wantsVerticalScroll && safeAreaEdges.contains(Edge.Set.bottom))
+                    let overflowPixels = with(density) { overflow.roundToPx() }
+                    var finalScrollModifier = viewportModifier
+                    if overflowPixels > 0 {
+                        finalScrollModifier = sheetScrollViewport(finalScrollModifier, overflowPixels: overflowPixels)
+                    }
+                    finalScrollModifier = finalScrollModifier.then(scrollModifier)
+                    if scrollsContent {
+                        if overflowPixels > 0 {
+                            finalScrollModifier = finalScrollModifier.padding(bottom: overflow)
+                        }
+                        finalScrollModifier = finalScrollModifier.onPlaced { driver.content = $0 }.onSizeChanged { driver.contentSize.value = $0 }
                         let safeAreaPadding = expansionInsets.asPaddingValues()
                         finalScrollModifier = finalScrollModifier.padding(lazyScrollLayout?.parentPadding(safeAreaPadding, scrollsHorizontal: wantsHorizontalScroll, scrollsVertical: wantsVerticalScroll) ?? safeAreaPadding)
                         if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
@@ -200,7 +209,7 @@ public struct ScrollView : View, Renderable {
 
                     let lazyScrollHandoff: LazyScrollHandoff? = remember(lazyScrollLayout, wantsHorizontalScroll, wantsVerticalScroll, expansionInsets) {
                         if let lazyScrollLayout {
-                            return LazyScrollHandoff(layout: lazyScrollLayout, scrollsHorizontal: wantsHorizontalScroll, scrollsVertical: wantsVerticalScroll, insets: isManagingScroll ? expansionInsets : nil)
+                            return LazyScrollHandoff(layout: lazyScrollLayout, scrollsHorizontal: wantsHorizontalScroll, scrollsVertical: wantsVerticalScroll, insets: scrollsContent ? expansionInsets : nil)
                         }
                         return nil
                     }
@@ -221,7 +230,7 @@ public struct ScrollView : View, Renderable {
                                 $0.set_registerScrollTarget { driver.targets[$0] = $1 }
                             }
                             $0.set_lazyScrollHandoff(lazyScrollHandoff)
-                            if !isManagingScroll && expansionInsets != EdgeInsets() {
+                            if !scrollsContent && expansionInsets != EdgeInsets() {
                                 // A lazy container child manages the scroll, and applies content padding itself
                                 let padding = $0._contentPadding
                                 $0.set_contentPadding(EdgeInsets(top: padding.top + expansionInsets.top, leading: padding.leading + expansionInsets.leading, bottom: padding.bottom + expansionInsets.bottom, trailing: padding.trailing + expansionInsets.trailing))

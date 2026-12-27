@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
@@ -81,8 +83,6 @@ import struct CoreGraphics.CGFloat
 
 /// Common corner radius for our overlay presentations.
 let overlayPresentationCornerRadius = 16.0
-
-let LocalSheetOverflow: ProvidableCompositionLocal<Dp> = compositionLocalOf { 0.dp }
 
 // Material3 AlertDialog padding and spacing (match AlertDialog.kt).
 private let AlertDialogPadding: PaddingValues = PaddingValues(start: 24.dp, top: 24.dp, end: 24.dp, bottom: 24.dp)
@@ -329,6 +329,33 @@ private let AlertDialogMaxWidth: Dp = 560.dp
     let renderables = ComposeBuilder.from(content).Evaluate(context: context, options: EvaluateOptions(isKeepNonModified: true).value)
     for renderable in renderables {
         renderable.Render(context: context)
+    }
+}
+
+let LocalSheetOverflow: ProvidableCompositionLocal<Dp> = compositionLocalOf { 0.dp }
+
+@Composable func sheetScrollOverflow(isBottomAdjacent: Bool) -> Dp {
+    let overflow = isBottomAdjacent ? LocalSheetOverflow.current : 0.dp
+    if overflow > 0.dp {
+        // Back dismisses the keyboard first. Only react to visibility, not each animation frame.
+        let ime = windowKeyboardInsets()
+        let density = LocalDensity.current
+        let keyboardVisible = remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+        if keyboardVisible.value {
+            return 0.dp
+        }
+    }
+    return overflow
+}
+
+func sheetScrollViewport(_ modifier: Modifier, overflowPixels: Int) -> Modifier {
+    // Draw beyond the viewport for predictive back without changing its reported height.
+    // Callers add matching bottom padding to preserve the scroll range.
+    return modifier.layout { measurable, constraints in
+        let placeable = measurable.measure(constraints.offset(vertical: overflowPixels))
+        return layout(width: placeable.width, height: placeable.height - overflowPixels) {
+            placeable.place(x: 0, y: 0)
+        }
     }
 }
 

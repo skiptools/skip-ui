@@ -56,7 +56,7 @@ class SheetPresentationTests {
     private val detent = mutableStateOf(PresentationDetent.height(260.0))
     private var headerBounds = Rect.Zero
     private var contentBounds = Rect.Zero
-    private var listGeometry: ScrollGeometry? = null
+    private var scrollGeometry: ScrollGeometry? = null
     private var bottomRow: Int? = null
     private var backgroundColor: Color? = null
     private val colorScheme = mutableStateOf<ColorScheme?>(null)
@@ -98,14 +98,22 @@ class SheetPresentationTests {
 
     // Presentation background must be a direct modifier so it is known before the modal opens.
     private fun configuredContent(): View {
-        if (mode.value == "list") {
+        if (mode.value == "list" || mode.value == "scrollView") {
             return ComposeView { context ->
                 Box(Modifier.fillMaxSize().onGloballyPositioned { contentBounds = it.boundsInWindow() }) {
-                    skip.ui.List(data = 0..99) { skip.ui.Text("Row $it") }
-                        .listStyle(ListStyle.plain)
-                        .scrollPosition(getPosition = { ScrollPosition() }, onUserScroll = { bottomRow = it as? Int },
-                            anchorX = 0.5, anchorY = 1.0)
-                        .onScrollGeometryChange(ScrollGeometry::class, { it }, { _, geometry -> listGeometry = geometry })
+                    val scroller = if (mode.value == "scrollView") {
+                        ScrollView(content = {
+                            ComposeView { child ->
+                                Box(child.modifier.fillMaxWidth().height(1200.dp))
+                            }
+                        })
+                    } else {
+                        skip.ui.List(data = 0..99) { skip.ui.Text("Row $it") }
+                            .listStyle(ListStyle.plain)
+                            .scrollPosition(getPosition = { ScrollPosition() }, onUserScroll = { bottomRow = it as? Int },
+                                anchorX = 0.5, anchorY = 1.0)
+                    }
+                    scroller.onScrollGeometryChange(ScrollGeometry::class, { it }, { _, geometry -> scrollGeometry = geometry })
                         .Compose(context)
                 }
             }.presentationDetents(skip.lib.setOf(detent.value))
@@ -359,7 +367,7 @@ class SheetPresentationTests {
         detent.value = PresentationDetent.height(400.0)
         setSheetContent(false)
         rule.waitForIdle()
-        val initial = requireNotNull(listGeometry)
+        val initial = requireNotNull(scrollGeometry)
         val height = contentBounds.height.toDouble() / rule.density.density
         assertEquals(height, initial.containerSize.height, 0.5)
         assertEquals(height, initial.visibleRect.size.height, 0.5)
@@ -367,8 +375,28 @@ class SheetPresentationTests {
 
         rule.onNode(hasScrollToIndexAction()).performScrollToIndex(99)
         rule.waitForIdle()
-        val end = requireNotNull(listGeometry)
+        val end = requireNotNull(scrollGeometry)
         assertTrue(end.contentOffset.y > initial.contentOffset.y)
+        assertEquals(end.contentSize.height + end.contentInsets.bottom, end.contentOffset.y + height, 1.0)
+    }
+
+    @Test fun predictiveBackExtendsScrollViewWithoutChangingGeometryOrScrollRange() {
+        mode.value = "scrollView"
+        detent.value = PresentationDetent.height(400.0)
+        setSheetContent(false)
+        rule.waitForIdle()
+        val scroller = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        val height = contentBounds.height.toDouble() / rule.density.density
+        val initial = requireNotNull(scrollGeometry)
+        assertTrue(scroller.fetchSemanticsNode().size.height > contentBounds.height)
+        assertEquals(height, initial.containerSize.height, 0.5)
+        assertEquals(1200.0, initial.contentSize.height, 0.5)
+
+        scroller.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) {
+            it(0f, 1200f * rule.density.density)
+        }
+        rule.waitForIdle()
+        val end = requireNotNull(scrollGeometry)
         assertEquals(end.contentSize.height + end.contentInsets.bottom, end.contentOffset.y + height, 1.0)
     }
 
@@ -378,7 +406,7 @@ class SheetPresentationTests {
         setSheetContent(false)
         rule.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp(durationMillis = 800) }
         rule.waitForIdle()
-        val geometry = requireNotNull(listGeometry)
+        val geometry = requireNotNull(scrollGeometry)
         val rowHeight = geometry.contentSize.height / 100
         val row = requireNotNull(bottomRow)
         val bottom = geometry.contentOffset.y + geometry.containerSize.height
