@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
@@ -241,18 +242,6 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                     isScaled.value = end.x - origin.x < Float(coordinates.size.width) - Float(1.0)
                 } : sheetModifier
                 Column(modifier: columnModifier) {
-                    if showsHandle {
-                        Row(modifier: Modifier.fillMaxWidth().padding(vertical: handlePadding), horizontalArrangement: Arrangement.Center) {
-                            // Honor `presentationDragIndicator(.hidden)` by suppressing the capsule while
-                            // preserving its vertical footprint so the content does not shift.
-                            if reducedDragIndicatorVisibility == Visibility.hidden {
-                                androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(handleHeight))
-                            } else {
-                                Capsule().fill(Color.primary.opacity(0.4)).frame(width: 60.0, height: Double(handleHeight.value)).Compose(context: context)
-                            }
-                        }
-                    }
-
                     let contentModifier = Modifier.weight(Float(1.0))
                     Box(modifier: interactiveDismissDisabled ? contentModifier.nestedScroll(DisableScrollToDismissConnection()) : contentModifier) {
                         // Place outside of PresentationRoot recomposes
@@ -266,7 +255,14 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                                     resolvedBackground.value = color
                                 }
                             }
+                            // Reserve the handle as a safe area so edge-to-edge backgrounds can draw beneath it.
+                            let handleInset = showsHandle ? handleSpace : 0.dp
+                            let handlePixels = with(LocalDensity.current) { handleInset.roundToPx() }
+                            let safeArea = EnvironmentValues.shared._safeArea
                             EnvironmentValues.shared.setValues {
+                                if showsHandle, let safeArea {
+                                    $0.set_safeArea(safeArea.insetting(.top, to: safeArea.safeBoundsPx.top + Float(handlePixels)))
+                                }
                                 if !isFullScreen {
                                     $0.set_sheetDepth(sheetDepth + 1)
                                 }
@@ -281,7 +277,9 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                                     let overflow = (48 * configuration.screenHeightDp / max(48, width - 48)).dp
                                     // SKIP INSERT: val providedOverflow = LocalSheetOverflow provides overflow
                                     CompositionLocalProvider(providedOverflow) {
-                                        RenderSheetContent(content, context: context)
+                                        Box(modifier: Modifier.fillMaxSize().padding(top: handleInset), contentAlignment: androidx.compose.ui.Alignment.Center) {
+                                            RenderSheetContent(content, context: context)
+                                        }
                                     }
                                 }
                             }
@@ -291,6 +289,11 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                             // effects, so the real detent and the reveal land in the same recomposition.
                             SideEffect {
                                 isFirstPassComplete.value = true
+                            }
+                        }
+                        if showsHandle && reducedDragIndicatorVisibility != Visibility.hidden {
+                            Row(modifier: Modifier.fillMaxWidth().padding(vertical: handlePadding), horizontalArrangement: Arrangement.Center) {
+                                Capsule().fill(Color.primary.opacity(0.4)).frame(width: 60.0, height: Double(handleHeight.value)).Compose(context: context)
                             }
                         }
                     }
@@ -334,7 +337,7 @@ private let AlertDialogMaxWidth: Dp = 560.dp
 
 let LocalSheetOverflow: ProvidableCompositionLocal<Dp> = compositionLocalOf { 0.dp }
 
-@Composable func sheetScrollOverflow(isBottomAdjacent: Bool) -> Dp {
+@Composable func sheetOverflow(isBottomAdjacent: Bool) -> Dp {
     let overflow = isBottomAdjacent ? LocalSheetOverflow.current : 0.dp
     if overflow > 0.dp {
         // Back dismisses the keyboard first. Only react to visibility, not each animation frame.
@@ -348,9 +351,9 @@ let LocalSheetOverflow: ProvidableCompositionLocal<Dp> = compositionLocalOf { 0.
     return overflow
 }
 
-func sheetScrollViewport(_ modifier: Modifier, overflowPixels: Int) -> Modifier {
+func extendingSheetViewport(_ modifier: Modifier, overflowPixels: Int) -> Modifier {
     // Draw beyond the viewport for predictive back without changing its reported height.
-    // Callers add matching bottom padding to preserve the scroll range.
+    // Scroll containers add matching bottom padding to preserve the scroll range.
     return modifier.layout { measurable, constraints in
         let placeable = measurable.measure(constraints.offset(vertical: overflowPixels))
         return layout(width: placeable.width, height: placeable.height - overflowPixels) {

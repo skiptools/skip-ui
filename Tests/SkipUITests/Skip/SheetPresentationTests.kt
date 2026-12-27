@@ -119,9 +119,24 @@ class SheetPresentationTests {
             }.presentationDetents(skip.lib.setOf(detent.value))
         }
         var result: View = content
+        if (mode.value == "edgeToEdge") result = result.ignoresSafeArea(edges = Edge.Set.top)
         backgroundColor?.let { result = result.presentationBackground(it) }
         colorScheme.value?.let { result = result.preferredColorScheme(it) }
         return result
+    }
+
+    @Test fun topIgnoringHeaderExtendsBehindVisibleHandle() {
+        mode.value = "edgeToEdge"
+        install()
+        Thread.sleep(80)
+        val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val center = (headerBounds.left + headerBounds.width / 2).toInt()
+        val y = (headerBounds.top + with(rule.density) { 9.dp.toPx() }).toInt()
+        val header = image.getPixel(center + with(rule.density) { 48.dp.toPx() }.toInt(), y)
+        val handle = image.getPixel(center, y)
+        image.recycle()
+        assertEquals(android.graphics.Color.GREEN, header)
+        assertTrue("The handle should be visible over the header", handle != header)
     }
 
     @Test fun clearPresentationBackgroundRevealsPresenter() {

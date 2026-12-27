@@ -295,7 +295,7 @@ public final class List : View, Renderable {
         })
         let density = LocalDensity.current.density
         let driver = remember(reorderableState.listState) { LazyScrollDriver(list: reorderableState.listState, items: itemCollector, density: density, isList: true) }
-        let overflow = sheetScrollOverflow(isBottomAdjacent: arguments.isBottomAdjacent.value)
+        let overflow = sheetOverflow(isBottomAdjacent: arguments.isBottomAdjacent.value)
         let overflowPixels = with(LocalDensity.current) { overflow.roundToPx() }
         // The header and footer reserve the space beneath any bars: views scrolled to align within it, and geometry
         // reports it as the content insets
@@ -348,7 +348,7 @@ public final class List : View, Renderable {
 
         if overflowPixels > 0 {
             contentPadding = contentPadding.adding(PaddingValues(bottom: overflow))
-            modifier = sheetScrollViewport(modifier, overflowPixels: overflowPixels)
+            modifier = extendingSheetViewport(modifier, overflowPixels: overflowPixels)
         }
 
         let listRowSpacing = EnvironmentValues.shared._listRowSpacing
