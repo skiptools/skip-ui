@@ -14,17 +14,6 @@ final class LineLimitRangeTests: SkipUITestCase {
         assertLines("closed", short: 2, long: 5)
     }
 
-    func testHalfOpenRange() throws {
-        composeRule.setContent { LineLimitRangeFixture().Compose() }
-        assertLines("half-open", short: 2, long: 4)
-    }
-
-    /// The minimum of an empty range is above its maximum, so it is lowered to the maximum.
-    func testEmptyRange() throws {
-        composeRule.setContent { LineLimitRangeFixture().Compose() }
-        assertLines("empty-range", short: 2, long: 2)
-    }
-
     /// As on iOS, a plain `lineLimit` replaces the maximum of an outer range but keeps its minimum.
     func testPlainLineLimitKeepsMinimum() throws {
         composeRule.setContent { LineLimitRangeFixture().Compose() }
@@ -55,11 +44,9 @@ struct LineLimitRangeFixture: View {
         ScrollView {
             VStack(spacing: 16) {
                 Text("Line 1\nLine 2").accessibilityIdentifier("text-lines-2")
-                Text("Line 1\nLine 2\nLine 3\nLine 4").accessibilityIdentifier("text-lines-4")
                 Text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5").accessibilityIdentifier("text-lines-5")
                 Text(Self.long).accessibilityIdentifier("text-lines-6")
                 field("Line 1\nLine 2").accessibilityIdentifier("field-lines-2")
-                field("Line 1\nLine 2\nLine 3\nLine 4").accessibilityIdentifier("field-lines-4")
                 field("Line 1\nLine 2\nLine 3\nLine 4\nLine 5").accessibilityIdentifier("field-lines-5")
                 field(Self.long).accessibilityIdentifier("field-lines-6")
             }
@@ -68,18 +55,6 @@ struct LineLimitRangeFixture: View {
                 Text(Self.long).lineLimit(2...5).accessibilityIdentifier("text-closed-long")
                 field(Self.short).lineLimit(2...5).accessibilityIdentifier("field-closed-short")
                 field(Self.long).lineLimit(2...5).accessibilityIdentifier("field-closed-long")
-            }
-            VStack(spacing: 16) {
-                Text(Self.short).lineLimit(2..<5).accessibilityIdentifier("text-half-open-short")
-                Text(Self.long).lineLimit(2..<5).accessibilityIdentifier("text-half-open-long")
-                field(Self.short).lineLimit(2..<5).accessibilityIdentifier("field-half-open-short")
-                field(Self.long).lineLimit(2..<5).accessibilityIdentifier("field-half-open-long")
-            }
-            VStack(spacing: 16) {
-                Text(Self.short).lineLimit(3..<3).accessibilityIdentifier("text-empty-range-short")
-                Text(Self.long).lineLimit(3..<3).accessibilityIdentifier("text-empty-range-long")
-                field(Self.short).lineLimit(3..<3).accessibilityIdentifier("field-empty-range-short")
-                field(Self.long).lineLimit(3..<3).accessibilityIdentifier("field-empty-range-long")
             }
             VStack(spacing: 16) {
                 Text(Self.short).lineLimit(nil).lineLimit(2...5).accessibilityIdentifier("text-nil-in-range-short")

@@ -1065,14 +1065,6 @@ extension View {
         #endif
     }
 
-    public func lineLimit(_ limit: Range<Int>) -> any View {
-        #if SKIP
-        return lineLimit(bridgedMinimum: limit.lowerBound, maximum: limit.upperBound - 1)
-        #else
-        return self
-        #endif
-    }
-
     // SKIP @bridge
     public func lineLimit(bridgedMinimum minimum: Int?, maximum: Int?) -> any View {
         #if SKIP
