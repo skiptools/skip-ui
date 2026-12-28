@@ -109,6 +109,16 @@ func updatingScrollEdgeEffects(of view: View, _ update: @escaping (ScrollEdgeEff
 /// The navigation stack updates these as its bars move, such as while a large title collapses, and scroll containers
 /// read them while drawing, so the effects follow the bars without recomposing.
 final class ScrollEdgeEffectBarBounds {
+    let bar: FloatingBar
+
+    init(bar: FloatingBar) {
+        self.bar = bar
+    }
+
+    var visibleTopBarBottomPx: Float {
+        return topBarBottomPx.value - bar.displacement(underlay: true)
+    }
+
     /// The bottom of the top bar.
     let topBarBottomPx: MutableState<Float> = mutableStateOf(Float(0.0))
     /// The top of the bottom bar, or 0 before it is placed.
@@ -320,7 +330,7 @@ extension Modifier {
                 // How far each bar covers this container
                 var topLengthPx = 0
                 if let topRegion, topVisibility.value > Float(0.0) {
-                    let barPx = barBounds.topBarBottomPx.value - containerTopPx.value
+                    let barPx = barBounds.visibleTopBarBottomPx - containerTopPx.value
                     if barPx > Float(0.0) {
                         topLengthPx = Int(min(height, barPx + topRegion.tailPx))
                     }
