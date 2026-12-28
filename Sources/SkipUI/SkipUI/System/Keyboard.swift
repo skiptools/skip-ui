@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalView
@@ -66,6 +67,32 @@ struct KeyboardDismissingNestedScrollConnection: NestedScrollConnection {
 /// - Returns: The union of system bars, display cutouts and this window's keyboard insets.
 @Composable func windowSafeDrawingInsets() -> WindowInsets {
     WindowInsets.systemBars.union(windowKeyboardInsets()).union(WindowInsets.displayCutout)
+}
+
+/// Returns the bottom safe inset remaining after layout has applied the keyboard padding.
+///
+/// - Parameter density: The current display density.
+/// - Returns: The remaining bottom inset in pixels.
+@Composable func remainingBottomInsetPx(density: Density) -> Int {
+    let safeDrawing = windowSafeDrawingInsets()
+    let keyboard = windowKeyboardInsets()
+    return remember(safeDrawing, keyboard, density) {
+        derivedStateOf { max(0, safeDrawing.getBottom(density) - keyboard.getBottom(density)) }
+    }.value
+}
+
+/// Checks whether the keyboard inset is between its hidden and target positions.
+///
+/// - Parameters:
+///   - view: The view whose window supplies the target inset.
+///   - bottom: The current bottom keyboard inset in pixels.
+/// - Returns: True if the current inset is positive and differs from the window's target inset.
+func isKeyboardAnimating(view: android.view.View, bottom: Int) -> Bool {
+    guard bottom > 0 else {
+        return false
+    }
+    // SKIP INSERT: val target = ViewCompat.getRootWindowInsets(view)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: bottom
+    return bottom != target
 }
 
 /// Retains keyboard geometry for all readers belonging to the same window.

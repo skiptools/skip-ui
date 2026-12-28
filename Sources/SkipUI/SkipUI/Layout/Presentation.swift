@@ -250,7 +250,7 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                         let presentationContext = context.content(stateSaver: stateSaver)
                         // Place inside of ModalBottomSheet, which renders content async
                         let rootBackground = showsHandle ? Color.systemBarBackground : Color.background
-                        PresentationRoot(backgroundColor: presentationColor != nil ? Color.clear : rootBackground, context: presentationContext, absoluteSystemBarEdges: systemBarEdges) { context in
+                        PresentationRootContent(backgroundColor: presentationColor != nil ? Color.clear : rootBackground, systemBarEdges: systemBarEdges, sheetTop: { minimumOffset.value }, context: presentationContext) { context in
                             if let presentationColor {
                                 let color = presentationColor.colorImpl()
                                 SideEffect {
