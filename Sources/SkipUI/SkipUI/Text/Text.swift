@@ -1065,6 +1065,16 @@ extension View {
         #endif
     }
 
+    // SwiftUI has no `Range` overload, but the transpiler types a literal like `2...5` as `Range<Int>`. Without this
+    // overload it doesn't recognize the result of `lineLimit(2...5)` as a view, and the view is never composed.
+    public func lineLimit(_ limit: Range<Int>) -> any View {
+        #if SKIP
+        return lineLimit(bridgedMinimum: limit.lowerBound, maximum: limit.upperBound - 1)
+        #else
+        return self
+        #endif
+    }
+
     // SKIP @bridge
     public func lineLimit(bridgedMinimum minimum: Int?, maximum: Int?) -> any View {
         #if SKIP
