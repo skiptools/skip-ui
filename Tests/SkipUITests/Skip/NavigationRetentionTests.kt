@@ -160,6 +160,27 @@ class NavigationRetentionTests {
         assertTrue(focused)
     }
 
+    @Test fun switchingRetentionKeepsTheCurrentRouteAndBackStack() {
+        val limit = mutableStateOf(0)
+        rule.setContent {
+            NavigationStack(path = Binding({ path.value }, { path.value = it })) {
+                screen("Root").navigationDestination(for_ = Int::class) { screen("Detail $it") }
+            }.navigationStackRetention(maxPreviousEntries = limit.value).Compose(remember { ComposeContext() })
+        }
+        change { limit.value = 2 }
+        rule.onNodeWithTag("Root").assertIsDisplayed()
+        detail(1)
+        detail(1, 2)
+        change { limit.value = 0 }
+        rule.onNodeWithTag("Detail 2").assertIsDisplayed()
+        change { limit.value = 1 }
+        rule.onNodeWithTag("Detail 2").assertIsDisplayed()
+        back()
+        rule.onNodeWithTag("Detail 1").assertIsDisplayed()
+        back()
+        rule.onNodeWithTag("Root").assertIsDisplayed()
+    }
+
     @Test fun restoredPathCanPopWithoutMountedPredecessors() {
         val restoration = StateRestorationTester(rule)
         restoration.setContent {

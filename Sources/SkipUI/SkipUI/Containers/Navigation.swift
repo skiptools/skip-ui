@@ -213,7 +213,6 @@ public struct NavigationStack : View, Renderable {
             IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges, preservesEdgesDuringScale: isInDialog, logTag: "NavigationStack") { _, adjacentEdges in
                 let entryEdges = EnvironmentValues.shared._layoutImplementationVersion >= 3 ? adjacentEdges : ignoresSafeAreaEdges
                 ComposeContainer(modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
-                    let decoratorList = listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>())
                     let entryProvider = entryProvider {
                         entry<SkipNavigationStackRootKey> { _ in
                             guard let state = navigator.value.stateForRoot() else {
@@ -268,13 +267,15 @@ public struct NavigationStack : View, Renderable {
                         }
                     }
                     let displayModifier = bounds?.observe(modifier) ?? modifier
+                    // Keep state holders separate. NavDisplay can defer disposal of movable
+                    // content until after the new host registers the same entry key.
                     if retain {
                         RetainedNavDisplay(
                             retainedPredecessors: retainedPredecessors,
                             backStack: navBackStack,
                             modifier: displayModifier,
                             onBack: { navigator.value.navigateBack() },
-                            entryDecorators: decoratorList,
+                            entryDecorators: listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>()),
                             entryProvider: entryProvider
                         )
                     } else {
@@ -293,7 +294,7 @@ public struct NavigationStack : View, Renderable {
                             predictivePopTransitionSpec: { edge in
                                 transitions.predictivePopTransitionSpec ?? defaultPredictivePopTransitionSpec<NavKey>()(edge)
                             },
-                            entryDecorators: decoratorList,
+                            entryDecorators: listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>()),
                             entryProvider: entryProvider
                         )
                     }
