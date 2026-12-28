@@ -165,7 +165,6 @@ public struct NavigationStack : View, Renderable {
         self.destinationKeyTransformer = destinationKeyTransformer
     }
 
-    #if SKIP
     private var retainedPredecessors = 0
 
     /// Keep up to `count` visited entries immediately below this stack's top
@@ -175,12 +174,14 @@ public struct NavigationStack : View, Renderable {
     /// Covered entries can recompose, but their SkipUI tasks and appearance
     /// effects stop until revealed. Android can evict them at any time.
     /// Keep durable state outside the composition.
+    // SKIP @bridge
     public func navigationStackRetention(maxPreviousEntries count: Int) -> NavigationStack {
         var stack = self
         stack.retainedPredecessors = max(0, count)
         return stack
     }
 
+    #if SKIP
     @Composable public override func Render(context: ComposeContext) {
         // Have to use rememberSaveable for e.g. a nav stack in each tab
         let destinations = rememberSaveableState(stateSaver: context.stateSaver) { Preference<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self)

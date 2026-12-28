@@ -3531,19 +3531,21 @@ Collapsed sections hide their rows and footer. Changes animate only inside `with
 
 SwiftUI has three primary forms of navigation: `TabView`, `NavigationStack`, and modal presentations. SkipUI has implemented all three, albeit with the restrictions explained below.
 
-On Android, a Skip Lite `NavigationStack` can keep recently visited pages composed to make Back faster. Apply the modifier directly to the stack. For example, this keeps at most two pages behind the current one after a transition settles.
+On Android, a `NavigationStack` can keep recently visited pages composed to make Back faster. Apply the modifier directly to the stack. For example, this keeps at most two pages behind the current one after a transition settles.
 
 ```swift
 NavigationStack(path: $path) {
-    Catalog()
-        .navigationDestination(for: Book.self) { book in
-            BookDetails(book: book)
+    GalleryPage(level: 0, retainPages: retainPages)
+        .navigationDestination(for: Int.self) { level in
+            GalleryPage(level: level, retainPages: retainPages)
         }
 }
-#if SKIP
-.navigationStackRetention(maxPreviousEntries: 2)
+#if SKIP || os(Android)
+.navigationStackRetention(maxPreviousEntries: retainPages ? 2 : 0)
 #endif
 ```
+
+In the Showcase NavigationStack playground, open the navigation gallery and navigate from Gallery to Palette to Swatch. With retention enabled, both Gallery and Palette stay composed while Swatch is visible.
 
 Omit the modifier or use zero for ordinary navigation. Custom stack transitions take precedence. Each stack has its own limit. Deep links skip unvisited intermediate pages. Covered pages stop SkipUI tasks and receive `onDisappear`, then restart tasks and receive `onAppear` when revealed. They can still recompose and use memory, and independent background work and repeating animations can continue. Android can release them when the app goes into the background or memory runs low. Keep persistent data outside the view.
 
