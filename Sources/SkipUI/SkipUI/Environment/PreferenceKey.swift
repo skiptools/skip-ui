@@ -51,13 +51,14 @@ final class PreferenceValues {
     /// Collect the values of the given preferences while composing the given content.
     // SKIP DECLARE: @Composable internal fun collectPreferences(collectors: Array<PreferenceCollector<*>>, in_: @Composable () -> Unit)
     @Composable func collectPreferences(_ collectors: [PreferenceCollector], in content: @Composable () -> Void) {
+        let entry = LocalNavigationEntryHidden.current
         let provided = collectors.map { collector in
             var compositionLocal = EnvironmentValues.shared.compositionLocals[collector.key]
             if compositionLocal == nil {
                 compositionLocal = compositionLocalOf { Unit }
                 EnvironmentValues.shared.compositionLocals[collector.key] = compositionLocal
             }
-            // SKIP INSERT: val element = compositionLocal!! provides collector
+            // SKIP INSERT: val element = compositionLocal!! provides collector.inEntry(entry)
             element
         }
         // SKIP INSERT: val kprovided = (provided.kotlin(nocopy = true) as MutableList<ProvidedValue<*>>).toTypedArray()
@@ -72,9 +73,17 @@ final class PreferenceValues {
         let id = rememberSaveable(stateSaver: context.stateSaver as! Saver<Int?, Any>) { mutableStateOf<Int?>(nil) }
         let collector = rememberUpdatedState(PreferenceValues.shared.collector(key: key))
         if let collector = collector.value {
-            // A side effect is required to ensure that a state change during composition causes a recomposition
-            SideEffect {
-                id.value = collector.contribute(value, id: id.value)
+            // Covered entries keep their local toolbar, title and scroll preferences. Only
+            // withdraw contributions to outer collectors such as TabView's tab bar.
+            if collector.isHiddenFromEntry(LocalNavigationEntryHidden.current) {
+                SideEffect {
+                    collector.erase(id: id.value)
+                    id.value = nil
+                }
+            } else {
+                SideEffect {
+                    id.value = collector.contribute(value, id: id.value)
+                }
             }
         }
         DisposableEffect(true) {
@@ -90,11 +99,13 @@ struct PreferenceCollector<Value> {
     let key: Any
     let state: MutableState<Preference<Value>>
     let isErasable: Bool
+    let entry: Any?
 
-    init(key: Any, state: MutableState<Preference<Value>>, isErasable: Bool = true) {
+    init(key: Any, state: MutableState<Preference<Value>>, isErasable: Bool = true, entry: Any? = nil) {
         self.key = key
         self.state = state
         self.isErasable = isErasable
+        self.entry = entry
     }
 
     /// Contribute a value to the collected preference.
