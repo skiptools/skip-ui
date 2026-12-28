@@ -42,6 +42,18 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.contentColorFor
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarDefaults
+import androidx.compose.material3.ShortNavigationBarArrangement
+import androidx.compose.material3.surfaceColorAtElevation
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
+import androidx.compose.material3.NavigationItemIconPosition
+import androidx.compose.material3.WideNavigationRail
+import androidx.compose.material3.WideNavigationRailItem
+import androidx.compose.material3.WideNavigationRailDefaults
+import androidx.compose.material3.WideNavigationRailValue
+import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldLayout
@@ -71,6 +83,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.Dp
@@ -275,6 +289,9 @@ public struct TabView : View, Renderable {
         /// Latest TabView-scope safe area; use inside long-lived nav entry closures so inset updates (e.g. status bar hide) propagate without relying on lexical capture of `safeArea`.
         let tabViewSafeAreaState = rememberUpdatedState(safeArea)
         let density = LocalDensity.current
+        let usesMeasuredLayout = EnvironmentValues.shared._layoutImplementationVersion >= 3
+        let bounds = usesMeasuredLayout ? remember { NavigationBounds() } : nil
+        // Versions 0–2 start with an estimated height and track the bar after placement.
         let defaultBottomBarHeight = 80.dp
         let bottomBarTopPx = remember {
             // Default our initial value to the expected value, which helps avoid visual artifacts as we measure actual values and
@@ -293,10 +310,9 @@ public struct TabView : View, Renderable {
         // tab switches
         var ignoresSafeAreaEdges: Edge.Set = [.bottom, .top]
         ignoresSafeAreaEdges.formIntersection(safeArea?.absoluteSystemBarEdges ?? [])
-        IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges, logTag: "TabView") { _, _ in
+        IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges, logTag: "TabView") { _, adjacentEdges in
             ComposeContainer(modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
-                // Don't use a Scaffold: it clips content beyond its bounds and prevents .ignoresSafeArea modifiers from working
-                Box(modifier: modifier.background(Color.background.colorImpl()).fillMaxSize()) {
+                Box(modifier: (bounds?.observe(modifier) ?? modifier).background(Color.background.colorImpl()).fillMaxSize()) {
                     let tabViewStyle = EnvironmentValues.shared._tabViewStyle
                     let layoutType: NavigationSuiteType
                     if tabViewStyle is SidebarAdaptableTabViewStyle {
@@ -305,22 +321,30 @@ public struct TabView : View, Renderable {
                         // `.automatic` (DefaultTabViewStyle), `.tabBarOnly`, and unset style all use a bottom tab bar only.
                         layoutType = NavigationSuiteType.NavigationBar
                     }
+                    let rail = layoutType != NavigationSuiteType.NavigationBar
+                    let widthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+                    let expanded = rail && widthDp >= 840.dp
                     let layoutTypeState = rememberUpdatedState(layoutType)
-                    let navigationSuiteScaffoldState = rememberNavigationSuiteScaffoldState()
-                    NavigationSuiteScaffoldLayout(
-                        navigationSuite: {
-                            // Read the tab bar preferences only here. Reading them in the scope that builds the tab
-                            // entries would rebuild them whenever the bar changes, e.g. when it hides or shows
-                            let reducedTabBarPreferences = tabBarPreferences.value.reduced
-                            guard tabs.any({ $0 != nil }) && reducedTabBarPreferences.visibility != Visibility.hidden else {
+                    let navigation: @Composable () -> Void = {
+                        // Read the tab bar preferences only here. Reading them in the scope that builds the tab
+                        // entries would rebuild them whenever the bar changes, e.g. when it hides or shows
+                        let reducedTabBarPreferences = tabBarPreferences.value.reduced
+                        guard tabs.any({ $0 != nil }) && reducedTabBarPreferences.visibility != Visibility.hidden else {
+                            if !usesMeasuredLayout {
                                 SideEffect {
                                     bottomBarTopPx.value = Float(0.0)
                                     bottomBarHeightPx.value = Float(0.0)
                                     tabNavLeadingEndPx.value = Float(0.0)
                                 }
-                                return
                             }
-                            var tabBarModifier = (layoutType == NavigationSuiteType.NavigationBar ? Modifier.fillMaxWidth() : Modifier.fillMaxHeight().wrapContentWidth())
+                            return
+                        }
+                        // ShortNavigationBar divides its maximum width among the items.
+                        // fillMaxWidth would force every item to use the full bar width.
+                        var tabBarModifier = (rail ? Modifier.fillMaxHeight().wrapContentWidth() : Modifier)
+                            .semantics { testTagsAsResourceId = true }.testTag("skip_ui_automation_tab_bar")
+                        if !usesMeasuredLayout {
+                            tabBarModifier = (rail ? tabBarModifier : tabBarModifier.fillMaxWidth())
                                 .onGloballyPositionedInWindow { bounds in
                                     let lt = layoutTypeState.value
                                     if lt == NavigationSuiteType.NavigationBar {
@@ -337,60 +361,79 @@ public struct TabView : View, Renderable {
                                         tabNavLeadingEndPx.value = Float(0.0)
                                     }
                                 }
-                                .semantics { testTagsAsResourceId = true }.testTag("skip_ui_automation_tab_bar")
-                            let tint = EnvironmentValues.shared._tint
-                            let isSystemBackground = reducedTabBarPreferences.isSystemBackground == true
-                            let showScrolledBackground = reducedTabBarPreferences.backgroundVisibility == Visibility.visible || reducedTabBarPreferences.scrollableState?.canScrollForward == true
-                            let materialColorScheme: androidx.compose.material3.ColorScheme
-                            if showScrolledBackground, let customColorScheme = reducedTabBarPreferences.colorScheme?.asMaterialTheme() {
-                                materialColorScheme = customColorScheme
+                        }
+                        let tint = EnvironmentValues.shared._tint
+                        let isSystemBackground = reducedTabBarPreferences.isSystemBackground == true
+                        let showScrolledBackground = reducedTabBarPreferences.backgroundVisibility == Visibility.visible || reducedTabBarPreferences.scrollableState?.canScrollForward == true
+                        let materialColorScheme: androidx.compose.material3.ColorScheme
+                        if showScrolledBackground, let customColorScheme = reducedTabBarPreferences.colorScheme?.asMaterialTheme() {
+                            materialColorScheme = customColorScheme
+                        } else {
+                            materialColorScheme = MaterialTheme.colorScheme
+                        }
+                        MaterialTheme(colorScheme: materialColorScheme) {
+                            let indicatorColor: androidx.compose.ui.graphics.Color
+                            if let tint {
+                                indicatorColor = tint.asComposeColor().copy(alpha: Float(0.35))
                             } else {
-                                materialColorScheme = MaterialTheme.colorScheme
+                                indicatorColor = ColorScheme.fromMaterialTheme(colorScheme: materialColorScheme) == ColorScheme.dark ? androidx.compose.ui.graphics.Color.White.copy(alpha: Float(0.1)) : androidx.compose.ui.graphics.Color.Black.copy(alpha: Float(0.1))
                             }
-                            MaterialTheme(colorScheme: materialColorScheme) {
-                                let indicatorColor: androidx.compose.ui.graphics.Color
-                                if let tint {
-                                    indicatorColor = tint.asComposeColor().copy(alpha: Float(0.35))
-                                } else {
-                                    indicatorColor = ColorScheme.fromMaterialTheme(colorScheme: materialColorScheme) == ColorScheme.dark ? androidx.compose.ui.graphics.Color.White.copy(alpha: Float(0.1)) : androidx.compose.ui.graphics.Color.Black.copy(alpha: Float(0.1))
-                                }
-                                let tabBarBackgroundColor: androidx.compose.ui.graphics.Color
-                                let unscrolledTabBarBackgroundColor: androidx.compose.ui.graphics.Color
-                                let tabBarBackgroundForBrush: ShapeStyle?
-                                let tabBarItemColors: NavigationBarItemColors
-                                if reducedTabBarPreferences.backgroundVisibility == Visibility.hidden {
-                                    tabBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
-                                    unscrolledTabBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
+                            let tabBarBackgroundColor: androidx.compose.ui.graphics.Color
+                            let unscrolledTabBarBackgroundColor: androidx.compose.ui.graphics.Color
+                            let tabBarBackgroundForBrush: ShapeStyle?
+                            let tabBarItemColors: NavigationBarItemColors
+                            if reducedTabBarPreferences.backgroundVisibility == Visibility.hidden {
+                                tabBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
+                                unscrolledTabBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
+                                tabBarBackgroundForBrush = nil
+                                tabBarItemColors = NavigationBarItemDefaults.colors(indicatorColor: indicatorColor)
+                            } else if let background = reducedTabBarPreferences.background {
+                                if let color = background.asColor(opacity: 1.0, animationContext: nil) {
+                                    tabBarBackgroundColor = color
+                                    unscrolledTabBarBackgroundColor = isSystemBackground ? Color.systemBarBackground.colorImpl() : color.copy(alpha: Float(0.0))
                                     tabBarBackgroundForBrush = nil
-                                    tabBarItemColors = NavigationBarItemDefaults.colors(indicatorColor: indicatorColor)
-                                } else if let background = reducedTabBarPreferences.background {
-                                    if let color = background.asColor(opacity: 1.0, animationContext: nil) {
-                                        tabBarBackgroundColor = color
-                                        unscrolledTabBarBackgroundColor = isSystemBackground ? Color.systemBarBackground.colorImpl() : color.copy(alpha: Float(0.0))
-                                        tabBarBackgroundForBrush = nil
-                                    } else {
-                                        unscrolledTabBarBackgroundColor = isSystemBackground ? Color.systemBarBackground.colorImpl() : androidx.compose.ui.graphics.Color.Transparent
-                                        tabBarBackgroundColor = unscrolledTabBarBackgroundColor.copy(alpha: Float(0.0))
-                                        tabBarBackgroundForBrush = background
-                                    }
-                                    tabBarItemColors = NavigationBarItemDefaults.colors(indicatorColor: indicatorColor)
                                 } else {
-                                    tabBarBackgroundColor = Color.systemBarBackground.colorImpl()
-                                    unscrolledTabBarBackgroundColor = isSystemBackground ? tabBarBackgroundColor : tabBarBackgroundColor.copy(alpha: Float(0.0))
-                                    tabBarBackgroundForBrush = nil
-                                    if tint == nil {
-                                        tabBarItemColors = NavigationBarItemDefaults.colors()
-                                    } else {
-                                        tabBarItemColors = NavigationBarItemDefaults.colors(indicatorColor: indicatorColor)
-                                    }
+                                    unscrolledTabBarBackgroundColor = isSystemBackground ? Color.systemBarBackground.colorImpl() : androidx.compose.ui.graphics.Color.Transparent
+                                    tabBarBackgroundColor = unscrolledTabBarBackgroundColor.copy(alpha: Float(0.0))
+                                    tabBarBackgroundForBrush = background
                                 }
-                                if showScrolledBackground, let tabBarBackgroundForBrush {
-                                    if let tabBarBackgroundBrush = tabBarBackgroundForBrush.asBrush(opacity: 1.0, animationContext: nil) {
-                                        tabBarModifier = tabBarModifier.background(tabBarBackgroundBrush)
-                                    }
+                                tabBarItemColors = NavigationBarItemDefaults.colors(indicatorColor: indicatorColor)
+                            } else {
+                                tabBarBackgroundColor = Color.systemBarBackground.colorImpl()
+                                unscrolledTabBarBackgroundColor = isSystemBackground ? tabBarBackgroundColor : tabBarBackgroundColor.copy(alpha: Float(0.0))
+                                tabBarBackgroundForBrush = nil
+                                if tint == nil {
+                                    tabBarItemColors = NavigationBarItemDefaults.colors()
+                                } else {
+                                    tabBarItemColors = NavigationBarItemDefaults.colors(indicatorColor: indicatorColor)
                                 }
+                            }
+                            if showScrolledBackground, let tabBarBackgroundForBrush {
+                                if let tabBarBackgroundBrush = tabBarBackgroundForBrush.asBrush(opacity: 1.0, animationContext: nil) {
+                                    tabBarModifier = tabBarModifier.background(tabBarBackgroundBrush)
+                                }
+                            }
 
-                                let currentRoute = String(describing: selectedTabIndex.value) // Note: forces recompose of this context on tab navigation
+                            let currentRoute = String(describing: selectedTabIndex.value) // Note: forces recompose of this context on tab navigation
+                            let tabsState = rememberUpdatedState(tabs)
+                            let containerColor = showScrolledBackground ? tabBarBackgroundColor : unscrolledTabBarBackgroundColor
+                            let onItemClick: (Int) -> Void = { tabIndex in
+                                let route = String(describing: tabIndex)
+                                if let selection, let tagValue = tagValue(route: route, in: tabRenderables) {
+                                    selection.wrappedValue = tagValue
+                                } else {
+                                    selectedTabIndex.value = tabIndex
+                                }
+                            }
+                            let itemIcon: @Composable (Int) -> Void = { tabIndex in
+                                let tab = tabsState.value[tabIndex]
+                                tab?.RenderImage(context: tabContext)
+                            }
+                            let itemLabel: @Composable (Int) -> Void = { tabIndex in
+                                let tab = tabsState.value[tabIndex]
+                                tab?.RenderTitle(context: tabContext)
+                            }
+                            if !usesMeasuredLayout {
                                 let bottomPadding: Dp
                                 if layoutType == NavigationSuiteType.NavigationBar {
                                     bottomPadding = with(density) { min(bottomBarHeightPx.value, Float(windowKeyboardInsets().getBottom(density))).toDp() }
@@ -398,24 +441,6 @@ public struct TabView : View, Renderable {
                                     bottomPadding = 0.dp
                                 }
                                 PaddingLayout(padding: EdgeInsets(top: 0.0, leading: 0.0, bottom: Double(-bottomPadding.value), trailing: 0.0), context: context.content()) { context in
-                                    let tabsState = rememberUpdatedState(tabs)
-                                    let containerColor = showScrolledBackground ? tabBarBackgroundColor : unscrolledTabBarBackgroundColor
-                                    let onItemClick: (Int) -> Void = { tabIndex in
-                                        let route = String(describing: tabIndex)
-                                        if let selection, let tagValue = tagValue(route: route, in: tabRenderables) {
-                                            selection.wrappedValue = tagValue
-                                        } else {
-                                            selectedTabIndex.value = tabIndex
-                                        }
-                                    }
-                                    let itemIcon: @Composable (Int) -> Void = { tabIndex in
-                                        let tab = tabsState.value[tabIndex]
-                                        tab?.RenderImage(context: tabContext)
-                                    }
-                                    let itemLabel: @Composable (Int) -> Void = { tabIndex in
-                                        let tab = tabsState.value[tabIndex]
-                                        tab?.RenderTitle(context: tabContext)
-                                    }
                                     var options = Material3NavigationBarOptions(modifier: context.modifier.then(tabBarModifier), containerColor: containerColor, contentColor: MaterialTheme.colorScheme.contentColorFor(containerColor), onItemClick: onItemClick, itemIcon: itemIcon, itemLabel: itemLabel, itemColors: tabBarItemColors)
                                     if let updateOptions = EnvironmentValues.shared._material3NavigationBar {
                                         options = updateOptions(options)
@@ -490,18 +515,70 @@ public struct TabView : View, Renderable {
                                         }
                                     }
                                 }
+                            } else {
+                                var options = Material3NavigationBarOptions(modifier: tabBarModifier, containerColor: containerColor, contentColor: MaterialTheme.colorScheme.contentColorFor(containerColor), onItemClick: onItemClick, itemIcon: itemIcon, itemLabel: itemLabel, itemColors: tabBarItemColors)
+                                if let updateOptions = EnvironmentValues.shared._material3NavigationBar {
+                                    options = updateOptions(options)
+                                }
+                                let colors = ShortNavigationBarItemDefaults.colors(
+                                    selectedIconColor: options.itemColors.selectedIconColor,
+                                    selectedTextColorTopIconPosition: options.itemColors.selectedTextColor,
+                                    selectedTextColorStartIconPosition: options.itemColors.selectedTextColor,
+                                    selectedIndicatorColor: options.itemColors.selectedIndicatorColor,
+                                    unselectedIconColor: options.itemColors.unselectedIconColor,
+                                    unselectedTextColor: options.itemColors.unselectedTextColor,
+                                    disabledIconColor: options.itemColors.disabledIconColor,
+                                    disabledTextColor: options.itemColors.disabledTextColor
+                                )
+                                let items: @Composable () -> Void = {
+                                    for index in 0..<tabRenderables.size {
+                                        guard let tab = tabs[index], !tab.isHidden else {
+                                            continue
+                                        }
+                                        let selected = String(describing: index) == currentRoute
+                                        let enabled = options.itemEnabled(index) && !tab.isDisabled
+                                        let label: (@Composable () -> Void)?
+                                        if let itemLabel = options.itemLabel, selected || options.alwaysShowItemLabels {
+                                            label = { TabItemContent(icon: false) { itemLabel(index) } }
+                                        } else {
+                                            label = nil
+                                        }
+                                        if rail {
+                                            WideNavigationRailItem(selected: selected, onClick: { options.onItemClick(index) }, icon: { TabItemContent(icon: true, hidden: label != nil && tab.hasTitle(context: tabContext)) { options.itemIcon(index) } }, label: label, railExpanded: expanded, modifier: options.itemModifier(index), enabled: enabled, colors: colors, interactionSource: options.itemInteractionSource)
+                                        } else {
+                                            let position = widthDp >= 600.dp ? NavigationItemIconPosition.Start : NavigationItemIconPosition.Top
+                                            ShortNavigationBarItem(selected: selected, onClick: { options.onItemClick(index) }, icon: { TabItemContent(icon: true, hidden: label != nil && tab.hasTitle(context: tabContext)) { options.itemIcon(index) } }, label: label, modifier: options.itemModifier(index), enabled: enabled, iconPosition: position, colors: colors, interactionSource: options.itemInteractionSource)
+                                        }
+                                    }
+                                }
+                                if rail {
+                                    let value = expanded ? WideNavigationRailValue.Expanded : WideNavigationRailValue.Collapsed
+                                    let state = rememberWideNavigationRailState(initialValue: value)
+                                    LaunchedEffect(value) { state.snapTo(value) }
+                                    let railColors = WideNavigationRailDefaults.colors(containerColor: options.containerColor, contentColor: options.contentColor)
+                                    WideNavigationRail(modifier: options.modifier, state: state, colors: railColors, arrangement: Arrangement.Center, content: items)
+                                } else {
+                                    let arrangement = widthDp >= 600.dp ? ShortNavigationBarArrangement.Centered : ShortNavigationBarArrangement.EqualWeight
+                                    let color = options.containerColor == MaterialTheme.colorScheme.surface ? MaterialTheme.colorScheme.surfaceColorAtElevation(options.tonalElevation) : options.containerColor
+                                    let insets = adjacentEdges.contains(Edge.Set.bottom) ? ShortNavigationBarDefaults.windowInsets : WindowInsets(0.dp, 0.dp, 0.dp, 0.dp)
+                                    ShortNavigationBar(modifier: options.modifier, containerColor: color, contentColor: options.contentColor, windowInsets: insets, arrangement: arrangement, content: items)
+                                }
                             }
-                        },
-                        navigationSuiteType: layoutType,
-                        state: navigationSuiteScaffoldState,
-                        primaryActionContent: {},
-                        content: {
-                            let entryContext = context.content()
-                            let activeStack = tabBackStacks[selectedTabIndex.value]
-                            let tabEntryProvider: (NavKey) -> NavEntry<NavKey> = { key in
-                                let tabKey = key as! SkipTabViewRouteKey
-                                return NavEntry(tabKey, content: { key in
-                                    let tabIndex = (key as! SkipTabViewRouteKey).index
+                        }
+                    }
+                    let tabContent: @Composable (Int, Int, Int) -> Void = { _, bottomHeight, leadingWidth in
+                        // Navigation 3 retains each tab's entry lambda. Read its current
+                        // insets inside the entry, including after a banner moves the tab.
+                        let currentEdges = rememberUpdatedState(adjacentEdges)
+                        let currentBottom = rememberUpdatedState(bottomHeight)
+                        let currentLeading = rememberUpdatedState(leadingWidth)
+                        let entryContext = context.content()
+                        let activeStack = tabBackStacks[selectedTabIndex.value]
+                        let tabEntryProvider: (NavKey) -> NavEntry<NavKey> = { key in
+                            let tabKey = key as! SkipTabViewRouteKey
+                            return NavEntry(tabKey, content: { key in
+                                let tabIndex = (key as! SkipTabViewRouteKey).index
+                                if !usesMeasuredLayout {
                                     // Inset manually where our container ignored the safe area, but we aren't showing a bar
                                     let topPadding = ignoresSafeAreaEdges.contains(.top) ? windowSafeDrawingInsets().asPaddingValues().calculateTopPadding() : 0.dp
                                     var bottomPadding = 0.dp
@@ -529,46 +606,72 @@ public struct TabView : View, Renderable {
                                             RenderEntry(with: arguments, context: entryContext)
                                         }
                                     }
-                                })
-                            }
-                            // Keep a stable SaveableStateHolder for each tab's backStack
-                            let decoratedEntrySlots = remember { arrayOfNulls<kotlin.collections.List<NavEntry<NavKey>>?>(100) }
-                            var tabIndex = 0
-                            while tabIndex < 100 {
-                                let ti = tabIndex
-                                key(ti) {
-                                    let tabDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>())
-                                    decoratedEntrySlots[ti] = rememberDecoratedNavEntries(
-                                        backStack: tabBackStacks[ti],
-                                        entryDecorators: tabDecorators,
-                                        entryProvider: tabEntryProvider
-                                    )
-                                }
-                                tabIndex += 1
-                            }
-                            let activeEntries = decoratedEntrySlots[selectedTabIndex.value]!
-                            let defaults = NavDisplayTransitionOptions.tabViewDefaults
-                            let transitions = EnvironmentValues.shared._tabViewTransitions?(defaults) ?? defaults
-                            NavDisplay(
-                                entries: activeEntries,
-                                modifier: Modifier.fillMaxSize(),
-                                onBack: {
-                                    if activeStack.size > 1 {
-                                        activeStack.removeLastOrNull()
+                                } else {
+                                    let adjacentEdges = currentEdges.value
+                                    let bottomHeight = currentBottom.value
+                                    let leadingWidth = currentLeading.value
+                                    let topPadding = adjacentEdges.contains(Edge.Set.top) ? windowSafeDrawingInsets().asPaddingValues().calculateTopPadding() : 0.dp
+                                    var bottomPadding = with(density) { bottomHeight.toDp() }
+                                    if bottomHeight == 0 && adjacentEdges.contains(Edge.Set.bottom) {
+                                        bottomPadding = max(0.dp, windowSafeDrawingInsets().asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
                                     }
-                                },
-                                transitionSpec: {
-                                    transitions.transitionSpec ?? defaultTransitionSpec<NavKey>()()
-                                },
-                                popTransitionSpec: {
-                                    transitions.popTransitionSpec ?? defaultPopTransitionSpec<NavKey>()()
-                                },
-                                predictivePopTransitionSpec: { edge in
-                                    transitions.predictivePopTransitionSpec ?? defaultPredictivePopTransitionSpec<NavKey>()(edge)
+                                    let contentModifier = Modifier.fillMaxSize().padding(start: with(density) { leadingWidth.toDp() }, top: topPadding, bottom: bottomPadding)
+                                    let contentSafeArea = tabViewSafeAreaState.value?.insettingBars(
+                                        expanded: adjacentEdges,
+                                        container: bounds,
+                                        bottom: Float(bottomHeight),
+                                        leading: Float(leadingWidth),
+                                        isRTL: LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+                                    )
+                                    let arguments = TabEntryArguments(tabIndex: tabIndex, modifier: contentModifier, safeArea: contentSafeArea)
+                                    PreferenceValues.shared.collectPreferences([tabBarPreferencesCollector]) {
+                                        RenderEntry(with: arguments, context: entryContext)
+                                    }
                                 }
-                            )
+                            })
                         }
-                    )
+                        // Keep a stable SaveableStateHolder for each tab's backStack
+                        let decoratedEntrySlots = remember { arrayOfNulls<kotlin.collections.List<NavEntry<NavKey>>?>(100) }
+                        var tabIndex = 0
+                        while tabIndex < 100 {
+                            let ti = tabIndex
+                            key(ti) {
+                                let tabDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>())
+                                decoratedEntrySlots[ti] = rememberDecoratedNavEntries(
+                                    backStack: tabBackStacks[ti],
+                                    entryDecorators: tabDecorators,
+                                    entryProvider: tabEntryProvider
+                                )
+                            }
+                            tabIndex += 1
+                        }
+                        let activeEntries = decoratedEntrySlots[selectedTabIndex.value]!
+                        let defaults = NavDisplayTransitionOptions.tabViewDefaults
+                        let transitions = EnvironmentValues.shared._tabViewTransitions?(defaults) ?? defaults
+                        NavDisplay(
+                            entries: activeEntries,
+                            modifier: Modifier.fillMaxSize(),
+                            onBack: {
+                                if activeStack.size > 1 {
+                                    activeStack.removeLastOrNull()
+                                }
+                            },
+                            transitionSpec: {
+                                transitions.transitionSpec ?? defaultTransitionSpec<NavKey>()()
+                            },
+                            popTransitionSpec: {
+                                transitions.popTransitionSpec ?? defaultPopTransitionSpec<NavKey>()()
+                            },
+                            predictivePopTransitionSpec: { edge in
+                                transitions.predictivePopTransitionSpec ?? defaultPredictivePopTransitionSpec<NavKey>()(edge)
+                            }
+                        )
+                    }
+                    if usesMeasuredLayout {
+                        NavigationLayout(modifier: Modifier.fillMaxSize(), keyboard: windowKeyboardInsets(), rail: rail, prepareTabs: true, navigation: navigation, content: tabContent)
+                    } else {
+                        NavigationSuiteScaffoldLayout(navigationSuite: navigation, navigationSuiteType: layoutType, state: rememberNavigationSuiteScaffoldState(), primaryActionContent: {}, content: { tabContent(0, 0, 0) })
+                    }
                 }
             }
         }
@@ -579,6 +682,7 @@ public struct TabView : View, Renderable {
         // multiple times for the same tab on tab change. Test after modifications
         Box(modifier: arguments.modifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
             EnvironmentValues.shared.setValues {
+                $0.set_isVerticalScrollContent(false)
                 if let safeArea = arguments.safeArea {
                     $0.set_safeArea(safeArea)
                 }
@@ -906,6 +1010,11 @@ public struct Tab : TabContent, Renderable {
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
         content.Compose(context: context)
+    }
+
+    @Composable func hasTitle(context: ComposeContext) -> Bool {
+        let view = label.Evaluate(context: context, options: 0).firstOrNull()?.strip()
+        return view is Label || view is Text
     }
 
     @Composable func RenderTitle(context: ComposeContext) {

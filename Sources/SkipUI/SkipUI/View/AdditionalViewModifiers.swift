@@ -1047,10 +1047,10 @@ extension View {
             let geometry = remember { GeometryReaderState() }
             let storage = remember { GeometryChangeValueStorage() }
             let density = LocalDensity.current
-            let safeArea = EnvironmentValues.shared._safeArea
-
+            let safeArea = geometrySafeArea()
+            let bar = geometryBar()
             if geometry.isPositioned {
-                let proxy = GeometryProxy(sizePx: geometry.sizePx, globalFramePx: geometry.globalFramePx, density: density, safeArea: safeArea)
+                let proxy = GeometryProxy(sizePx: geometry.sizePx, globalFramePx: geometry.globalFramePx, density: density, safeArea: bar == nil ? safeArea : geometry.navigationSafeArea)
                 let newValue = transform(proxy)
                 let oldValue = storage.previousValue as? T
                 if oldValue == nil || oldValue != newValue {
@@ -1062,7 +1062,7 @@ extension View {
 
             var updatedContext = context
             updatedContext.modifier = context.modifier.onGloballyPositioned {
-                geometry.update(size: $0.size, frame: $0.boundsInRoot())
+                geometry.updateNavigation($0, area: safeArea, bar: bar)
             }
             renderable.Render(context: updatedContext)
         })
