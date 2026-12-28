@@ -1051,7 +1051,7 @@ extension View {
     // SKIP @bridge
     public func lineLimit(_ number: Int?) -> any View {
         #if SKIP
-        return environment(\.lineLimit, number).environment(\._lineLimitMinimum, nil, affectsEvaluate: false)
+        return environment(\.lineLimit, number)
         #else
         return self
         #endif
