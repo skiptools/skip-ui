@@ -183,13 +183,14 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                 let reducedDetentPreferences = detentPreferences.value.reduced
                 let dragIndicatorPreferences = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferenceKey.self) }
                 let dragIndicatorPreferencesCollector = PreferenceCollector<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferences.self, state: dragIndicatorPreferences)
-                let reducedDragIndicatorVisibility = dragIndicatorPreferences.value.reduced.visibility
+                let reducedDragIndicatorPreferences = dragIndicatorPreferences.value.reduced
 
-                let showsHandle = !isFullScreen && verticalSizeClass != .compact
+                let usesSheetLayout = !isFullScreen && verticalSizeClass != .compact
+                let showsHandle = usesSheetLayout && reducedDragIndicatorPreferences.isVisible(hasMultipleDetents: reducedDetentPreferences.hasMultipleDetents)
                 let handleHeight = 4.dp
                 let handlePadding = 7.dp
                 let topInset: Dp
-                if showsHandle {
+                if usesSheetLayout {
                     systemBarEdges.remove(.top)
                     if !isEdgeToEdge {
                         systemBarEdges.remove(.bottom)
@@ -296,7 +297,7 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                                 isFirstPassComplete.value = true
                             }
                         }
-                        if showsHandle && reducedDragIndicatorVisibility != Visibility.hidden {
+                        if showsHandle {
                             Row(modifier: Modifier.fillMaxWidth().padding(vertical: handlePadding), horizontalArrangement: Arrangement.Center) {
                                 Capsule().fill(Color.primary.opacity(0.4)).frame(width: 60.0, height: Double(handleHeight.value)).Compose(context: context)
                             }
@@ -940,9 +941,11 @@ struct PresentationDetentPreferenceKey: PreferenceKey {
 
 struct PresentationDetentPreferences: Equatable {
     let detent: PresentationDetent
+    let hasMultipleDetents: Bool
 
-    init(detent: PresentationDetent? = nil) {
+    init(detent: PresentationDetent? = nil, hasMultipleDetents: Bool = false) {
         self.detent = detent ?? PresentationDetent.large
+        self.hasMultipleDetents = hasMultipleDetents
     }
 
     func reduce(_ next: PresentationDetentPreferences) -> PresentationDetentPreferences {
@@ -950,7 +953,7 @@ struct PresentationDetentPreferences: Equatable {
     }
 
     public static func ==(lhs: PresentationDetentPreferences, rhs: PresentationDetentPreferences) -> Bool {
-        return lhs.detent == rhs.detent
+        return lhs.detent == rhs.detent && lhs.hasMultipleDetents == rhs.hasMultipleDetents
     }
 }
 
@@ -967,6 +970,17 @@ struct PresentationDragIndicatorPreferences: Equatable {
 
     init(visibility: Visibility = .automatic) {
         self.visibility = visibility
+    }
+
+    func isVisible(hasMultipleDetents: Bool) -> Bool {
+        switch visibility {
+        case .automatic:
+            return hasMultipleDetents
+        case .visible:
+            return true
+        case .hidden:
+            return false
+        }
     }
 
     func reduce(_ next: PresentationDragIndicatorPreferences) -> PresentationDragIndicatorPreferences {
@@ -1316,7 +1330,7 @@ extension View {
             return self
         }
         let selectedDetent = detents.first
-        return preference(key: PresentationDetentPreferences.self, value: PresentationDetentPreferences(detent: selectedDetent))
+        return preference(key: PresentationDetentPreferences.self, value: PresentationDetentPreferences(detent: selectedDetent, hasMultipleDetents: detents.count > 1))
         #else
         return self
         #endif

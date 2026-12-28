@@ -54,6 +54,8 @@ class SheetPresentationTests {
     @get:Rule val rule = createAndroidComposeRule<SheetTestActivity>()
     private val presented = mutableStateOf(true)
     private val detent = mutableStateOf(PresentationDetent.height(260.0))
+    private val multipleDetents = mutableStateOf(false)
+    private val dragIndicator = mutableStateOf<Visibility?>(null)
     private val presentationFrames = mutableSetOf<Rect>()
     private var headerBounds = Rect.Zero
     private var contentBounds = Rect.Zero
@@ -120,6 +122,7 @@ class SheetPresentationTests {
             }.presentationDetents(skip.lib.setOf(detent.value))
         }
         var result: View = content
+        dragIndicator.value?.let { result = result.presentationDragIndicator(it) }
         if (mode.value == "edgeToEdge") result = result.ignoresSafeArea(edges = Edge.Set.top)
         backgroundColor?.let { result = result.presentationBackground(it) }
         colorScheme.value?.let { result = result.preferredColorScheme(it) }
@@ -127,6 +130,7 @@ class SheetPresentationTests {
     }
 
     @Test fun handleMatchesSystemBarInBothColorSchemes() {
+        dragIndicator.value = Visibility.visible
         mode.value = "systemBar"
         colorScheme.value = ColorScheme.dark
         install()
@@ -145,6 +149,7 @@ class SheetPresentationTests {
     }
 
     @Test fun topIgnoringHeaderExtendsBehindVisibleHandle() {
+        dragIndicator.value = Visibility.visible
         mode.value = "edgeToEdge"
         install()
         Thread.sleep(80)
@@ -172,6 +177,7 @@ class SheetPresentationTests {
     }
 
     @Test fun solidPresentationBackgroundColorsContent() {
+        dragIndicator.value = Visibility.visible
         mode.value = "background"
         backgroundColor = Color.red
         install()
@@ -273,16 +279,37 @@ class SheetPresentationTests {
                             .presentationDetents(skip.lib.setOf(PresentationDetent.height(200.0)))
                     }, null)
             }
-        }.presentationDetents(skip.lib.setOf(detent.value)).Compose(context)
+        }.presentationDetents(if (multipleDetents.value) skip.lib.setOf(detent.value, PresentationDetent.large)
+            else skip.lib.setOf(detent.value)).Compose(context)
     }
 
-    @Test fun fixedDetentSizesTheModalSurface() {
-        install()
+    private fun assertHandleSpace(expected: Int) {
+        rule.waitForIdle()
         val sheet = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle),
             useUnmergedTree = true).fetchSemanticsNode()
         val handleSpace = headerBounds.top - sheet.positionInWindow.y
-        assertEquals("Only the drag handle should precede the header", with(rule.density) { 18.dp.toPx() },
+        assertEquals("Only a visible drag handle should precede the header", with(rule.density) { expected.dp.toPx() },
             handleSpace, 2f)
+    }
+
+    @Test fun automaticHandleTracksDetentCount() {
+        install()
+        assertHandleSpace(0)
+        rule.runOnIdle { multipleDetents.value = true }
+        assertHandleSpace(18)
+        rule.runOnIdle { multipleDetents.value = false }
+        assertHandleSpace(0)
+    }
+
+    @Test fun explicitHandleVisibilityOverridesDetentCount() {
+        dragIndicator.value = Visibility.visible
+        install()
+        assertHandleSpace(18)
+        rule.runOnIdle {
+            multipleDetents.value = true
+            dragIndicator.value = Visibility.hidden
+        }
+        assertHandleSpace(0)
     }
 
     /** Inspect rendered pixels after each clock step, not just the settled semantics tree. */
