@@ -54,6 +54,7 @@ class SheetPresentationTests {
     @get:Rule val rule = createAndroidComposeRule<SheetTestActivity>()
     private val presented = mutableStateOf(true)
     private val detent = mutableStateOf(PresentationDetent.height(260.0))
+    private val presentationFrames = mutableSetOf<Rect>()
     private var headerBounds = Rect.Zero
     private var contentBounds = Rect.Zero
     private var scrollGeometry: ScrollGeometry? = null
@@ -228,7 +229,11 @@ class SheetPresentationTests {
     // Read the detent inside the sheet's content scope, not the presenting parent's scope.
     private val content = ComposeView { context ->
         ComposeView {
-            SideEffect { compositions.incrementAndGet() }
+            val frame = EnvironmentValues.shared._safeArea?.presentationBoundsPx
+            SideEffect {
+                compositions.incrementAndGet()
+                if (frame != null) presentationFrames.add(frame)
+            }
             Column(Modifier.fillMaxSize()
                 .background(if (mode.value == "background") ComposeColor.Transparent else ComposeColor.White)
                 .onGloballyPositioned { contentBounds = it.boundsInWindow() }
@@ -330,6 +335,22 @@ class SheetPresentationTests {
         install()
         checkTransitions(listOf(PresentationDetent.medium, PresentationDetent.large,
             PresentationDetent.fraction(0.4), PresentationDetent.fraction(0.8), PresentationDetent.height(260.0)))
+    }
+
+    @Test fun fullScreenCoverKeepsStableLayoutBoundsWhileOpening() {
+        presented.value = false
+        setSheetContent(fullScreen = true)
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread { presented.value = true }
+        repeat(40) {
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+        }
+        rule.mainClock.autoAdvance = true
+        rule.runOnIdle {
+            assertEquals("The opening translation must not resize the safe area: $presentationFrames",
+                1, presentationFrames.size)
+        }
     }
 
     @Test fun fullScreenCoverKeepsHeaderVisible() {
