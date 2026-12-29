@@ -315,6 +315,7 @@ internal fun RetainedNavDisplay(
             val layout = if (incoming && !warm) Modifier.onPlaced { placed.complete(Unit) } else Modifier
             val direction = if (target != null && target.depth < origin.depth) -1f else 1f
             val entry = remember { page.entry }
+            val moving = predictive && (incoming || outgoing)
             Box(semantics.then(layout).zIndex(page.depth.toFloat())
                 .onFocusChanged { focused.value = it.hasFocus }
                 .focusProperties { onEnter = { if (hidden.value) cancelFocusChange() } }
@@ -326,12 +327,12 @@ internal fun RetainedNavDisplay(
                         else -> -direction * progress.floatValue
                     }
                     translationX = x * size.width
-                    val moving = predictive && (incoming || outgoing)
                     alpha = if (moving) 1f else 1f - abs(x)
                 }, propagateMinConstraints = true) {
                 val ripple = if (target != null && outgoing) null else LocalRippleConfiguration.current
                 CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalNavigationEntryHidden provides hidden,
                     LocalNavigationEventDispatcherOwner provides dispatcher,
+                    LocalPredictiveBack provides rememberUpdatedState(moving),
                     LocalStackBack provides click, LocalRippleConfiguration provides ripple) {
                     entry.Content()
                 }

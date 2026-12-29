@@ -112,11 +112,6 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.scene.Scene
-import androidx.navigation3.ui.NavDisplay
-import androidx.navigation3.ui.defaultPopTransitionSpec
-import androidx.navigation3.ui.defaultPredictivePopTransitionSpec
-import androidx.navigation3.ui.defaultTransitionSpec
 import androidx.compose.runtime.key
 import kotlin.reflect.full.superclasses
 import kotlinx.serialization.Serializable
@@ -281,19 +276,11 @@ public struct NavigationStack : View, Renderable {
                     } else {
                         let defaults = NavDisplayTransitionOptions.navigationStackDefaults
                         let transitions = EnvironmentValues.shared._navigationStackTransitions?(defaults) ?? defaults
-                        NavDisplay(
+                        StackNavDisplay(
                             backStack: navBackStack,
                             modifier: displayModifier,
                             onBack: { navigator.value.navigateBack() },
-                            transitionSpec: {
-                                transitions.transitionSpec ?? defaultTransitionSpec<NavKey>()()
-                            },
-                            popTransitionSpec: {
-                                transitions.popTransitionSpec ?? defaultPopTransitionSpec<NavKey>()()
-                            },
-                            predictivePopTransitionSpec: { edge in
-                                transitions.predictivePopTransitionSpec ?? defaultPredictivePopTransitionSpec<NavKey>()(edge)
-                            },
+                            transitions: transitions,
                             entryDecorators: listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>()),
                             entryProvider: entryProvider
                         )
@@ -1630,6 +1617,19 @@ public struct NavigationBarItem : Hashable {
 
 // SKIP NOWARN
 extension View {
+    /// Composite this view into a temporary layer during predictive Back on Android.
+    /// Apply to expensive, mostly static content. The layer clips to the view's bounds.
+    // SKIP @bridge
+    public func navigationOffscreenCompositing(_ enabled: Bool = true) -> any View {
+        #if SKIP
+        return ModifiedContent(content: self, modifier: RenderModifier {
+            return enabled ? $0.modifier.predictiveBackLayer() : $0.modifier
+        })
+        #else
+        return self
+        #endif
+    }
+
     // SKIP @bridge
     public func navigationBarBackButtonHidden(_ hidesBackButton: Bool = true) -> any View {
         #if SKIP

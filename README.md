@@ -3548,6 +3548,24 @@ Choose the limit when creating the stack. Switching retention on or off replaces
 
 Omit the modifier or use zero for ordinary navigation. Custom stack transitions take precedence. Each stack has its own limit. Deep links skip unvisited intermediate pages. Covered pages stop SkipUI tasks and receive `onDisappear`, then restart tasks and receive `onAppear` when revealed. They can still recompose and use memory, and independent background work and repeating animations can continue. Android can release them when the app goes into the background or memory runs low. Keep persistent data outside the view.
 
+If a view is expensive to redraw during an Android Back swipe, try `.navigationOffscreenCompositing()` on that view. For example, this applies a temporary layer only to the catalog, whether it is sliding into or out of view.
+
+```swift
+NavigationStack {
+    Catalog()
+        #if SKIP
+        .navigationOffscreenCompositing()
+        #endif
+        .navigationDestination(for: Product.self) { product in
+            ProductDetail(product: product)
+        }
+}
+```
+
+Apply the modifier inside the stack. It works with or without retention. For best results, use `.navigationStackRetention(maxPreviousEntries:)` on the enclosing `NavigationStack`. In nested stacks it follows the nearest stack. It affects the modified content, so a separately rendered navigation bar and other destinations keep their usual rendering. The layer lasts through the predictive Back gesture and its completion or cancellation. Tapping the toolbar Back button does not request a layer.
+
+Use it selectively for mostly static content. For scrolling content, apply it to a bounded viewport to limit the size of the layer. Creating a layer can delay the first visible movement, and changing content still needs redrawing. A 1080 × 2340 RGBA layer alone takes about 9.6 MiB. Android can cache graphics memory after the gesture. Offscreen layers clip drawing to the view’s bounds. Test embedded video and other independently rendered surfaces separately.
+
 On Android, `TabView` uses a Material 3 short navigation bar. At window widths of 600 dp and above, the bar places icons beside their labels. With `.tabViewStyle(.sidebarAdaptable)`, the adaptive layout can replace the bar with a wide navigation rail, expanded at 840 dp and above. A `ToolbarItem` with `.bottomBar` placement appears in a horizontal floating toolbar above the tab bar.
 
 Apply `.toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)` to scrolling content inside a `NavigationStack` to slide the bar away while scrolling down. Use `.onScrollUp` for the opposite direction. When you return to the top, the large title can expand while the inline controls stay minimized. On Android, `.automatic` and `.never` keep the bar visible. Large titles can still collapse. Reversing direction restores the bar unless you specify `.toolbarMinimizationRestoration(.atScrollEdge, for: .navigationBar)` with `.onScrollDown`. In that case the bar returns at the top. To reserve the bar's space throughout the gesture, use `.toolbarMinimizationSafeAreaAdjustment(.disabled, for: .navigationBar)`.
