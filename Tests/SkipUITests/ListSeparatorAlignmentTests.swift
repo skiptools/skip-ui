@@ -55,6 +55,51 @@ final class ListSeparatorAlignmentTests: SkipUITestCase {
 
         assertSeparator(start: 64, endInset: 0)
     }
+
+    // A row without a separator guide must not query the alignment lines, which is what caused the
+    // intermittent "Asking for measurement result of unmeasured layout modifier" crash. Rows that do
+    // set a guide must still be detected.
+    func testRowWithoutGuideNeverMarksGuidesUsed() throws {
+        let guides = ListRowSeparatorGuides()
+        composeRow(guides: guides) {
+            Color.white.frame(height: 40.0)
+        }
+        XCTAssertFalse(guides.isUsed)
+    }
+
+    func testRowWithGuideMarksGuidesUsed() throws {
+        let guides = ListRowSeparatorGuides()
+        composeRow(guides: guides) {
+            Color.white.frame(height: 40.0).alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        }
+        XCTAssertTrue(guides.isUsed)
+    }
+
+    // The flag is reset on each composition, so a row can stop querying the lines once its content
+    // stops setting a guide instead of latching on forever.
+    func testGuidesFlagResetsBetweenCompositions() throws {
+        let guides = ListRowSeparatorGuides()
+        let hasGuide = mutableStateOf(true)
+        composeRule.setContent {
+            guides.isUsed = false
+            EnvironmentValues.shared.setValues({ values in
+                values.set_listRowSeparatorGuides(guides)
+                return ComposeResult.ok
+            }, in: {
+                if hasGuide.value {
+                    Color.white.frame(height: 40.0).alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }.Compose()
+                } else {
+                    Color.white.frame(height: 40.0).Compose()
+                }
+            })
+        }
+        composeRule.waitForIdle()
+        XCTAssertTrue(guides.isUsed)
+
+        // Content that drops the guide must reset the flag rather than leave it latched on.
+        composeRule.runOnIdle { hasGuide.value = false }
+        XCTAssertFalse(guides.isUsed)
+    }
 }
 
 private extension ListSeparatorAlignmentTests {
@@ -71,6 +116,22 @@ private extension ListSeparatorAlignmentTests {
                 }
             }
         }
+    }
+
+    /// Composes the given content the way a list row does, so its separator guide modifier runs and
+    /// records whether a guide is set. The pixel tests above still cover that the separator is drawn.
+    func composeRow(guides: ListRowSeparatorGuides, @ViewBuilder content: () -> some View) {
+        composeRule.setContent {
+            // Mirror what a list row does: reset the flag each composition, then render content.
+            guides.isUsed = false
+            EnvironmentValues.shared.setValues({ values in
+                values.set_listRowSeparatorGuides(guides)
+                return ComposeResult.ok
+            }, in: {
+                content().Compose()
+            })
+        }
+        composeRule.waitForIdle()
     }
 
     /// Checks the actual separator pixels rather than duplicating its inset calculation.
