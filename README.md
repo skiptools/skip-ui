@@ -3531,6 +3531,23 @@ Collapsed sections hide their rows and footer. Changes animate only inside `with
 
 SwiftUI has three primary forms of navigation: `TabView`, `NavigationStack`, and modal presentations. SkipUI has implemented all three, albeit with the restrictions explained below.
 
+On Android, a `NavigationStack` can keep recently visited pages composed to make Back faster. Apply the modifier directly to the stack. This Skip Lite example keeps up to two previous pages composed after a transition settles.
+
+```swift
+NavigationStack {
+    List {
+        NavigationLink("Image") { ImagePlayground() }
+    }
+}
+#if SKIP
+.navigationStackRetention(maxPreviousEntries: 2)
+#endif
+```
+
+Choose the limit when creating the stack. Switching retention on or off replaces the navigation host and can reset local view state and scroll positions, including on covered pages. Keep data that must survive a switch outside the stack.
+
+Omit the modifier or use zero for ordinary navigation. Custom stack transitions take precedence. Each stack has its own limit. Deep links skip unvisited intermediate pages. Covered pages stop SkipUI tasks and receive `onDisappear`, then restart tasks and receive `onAppear` when revealed. They can still recompose and use memory, and independent background work and repeating animations can continue. Android can release them when the app goes into the background or memory runs low. Keep persistent data outside the view.
+
 On Android, `TabView` uses a Material 3 short navigation bar. At window widths of 600 dp and above, the bar places icons beside their labels. With `.tabViewStyle(.sidebarAdaptable)`, the adaptive layout can replace the bar with a wide navigation rail, expanded at 840 dp and above. A `ToolbarItem` with `.bottomBar` placement appears in a horizontal floating toolbar above the tab bar.
 
 Apply `.toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)` to scrolling content inside a `NavigationStack` to slide the bar away while scrolling down. Use `.onScrollUp` for the opposite direction. When you return to the top, the large title can expand while the inline controls stay minimized. On Android, `.automatic` and `.never` keep the bar visible. Large titles can still collapse. Reversing direction restores the bar unless you specify `.toolbarMinimizationRestoration(.atScrollEdge, for: .navigationBar)` with `.onScrollDown`. In that case the bar returns at the top. To reserve the bar's space throughout the gesture, use `.toolbarMinimizationSafeAreaAdjustment(.disabled, for: .navigationBar)`.

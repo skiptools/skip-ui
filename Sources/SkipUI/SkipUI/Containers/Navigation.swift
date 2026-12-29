@@ -165,6 +165,22 @@ public struct NavigationStack : View, Renderable {
         self.destinationKeyTransformer = destinationKeyTransformer
     }
 
+    private var retainedPredecessors = 0
+
+    /// Keep up to `count` visited entries immediately below this stack's top
+    /// composed on Android. Apply directly to NavigationStack. A nonpositive
+    /// count uses ordinary navigation. Custom stack transitions take precedence.
+    ///
+    /// Covered entries can recompose, but their SkipUI tasks and appearance
+    /// effects stop until revealed. Android can evict them at any time.
+    /// Keep durable state outside the composition.
+    // SKIP @bridge
+    public func navigationStackRetention(maxPreviousEntries count: Int) -> NavigationStack {
+        var stack = self
+        stack.retainedPredecessors = max(0, count)
+        return stack
+    }
+
     #if SKIP
     @Composable public override func Render(context: ComposeContext) {
         // Have to use rememberSaveable for e.g. a nav stack in each tab
@@ -180,11 +196,13 @@ public struct NavigationStack : View, Renderable {
         let mergedDestinations = mergeNavigationDestinationsWithLayoutHints(reducedDestinations, layoutHints: reducedDestinationLayoutHints)
         let navBackStack = rememberNavBackStack(SkipNavigationStackRootKey.root)
         let navigator = rememberSaveableState(stateSaver: context.stateSaver) { Navigator(navBackStack: navBackStack, destinations: mergedDestinations, destinationKeyTransformer: destinationKeyTransformer) }
-        navigator.value.didCompose(navBackStack: navBackStack, destinations: mergedDestinations, path: path, navigationPath: navigationPath, keyboardController: LocalSoftwareKeyboardController.current, splitViewColumn: LocalNavigationSplitViewColumn.current)
+        let retain = retainedPredecessors > 0 && EnvironmentValues.shared._navigationStackTransitions == nil
+        navigator.value.didCompose(retain: retain, navBackStack: navBackStack, destinations: mergedDestinations, path: path, navigationPath: navigationPath, keyboardController: LocalSoftwareKeyboardController.current, splitViewColumn: LocalNavigationSplitViewColumn.current)
 
         // SKIP INSERT: val providedNavigator = LocalNavigator provides navigator.value
         // SKIP INSERT: val providedSplitViewColumn = LocalNavigationSplitViewColumn provides null
-        CompositionLocalProvider(providedNavigator, providedSplitViewColumn) {
+        // SKIP INSERT: val defaultStackBack = LocalStackBack provides null
+        CompositionLocalProvider(providedNavigator, providedSplitViewColumn, defaultStackBack) {
             let safeArea = EnvironmentValues.shared._safeArea
             // We have to ignore the safe area around the entire NavDisplay to prevent push/pop animation issues with the system bars.
             // When we layout, only extend into safe areas that are due to system bars, not into any app chrome
@@ -195,7 +213,6 @@ public struct NavigationStack : View, Renderable {
             IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges, preservesEdgesDuringScale: isInDialog, logTag: "NavigationStack") { _, adjacentEdges in
                 let entryEdges = EnvironmentValues.shared._layoutImplementationVersion >= 3 ? adjacentEdges : ignoresSafeAreaEdges
                 ComposeContainer(modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
-                    let decoratorList = listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>())
                     let entryProvider = entryProvider {
                         entry<SkipNavigationStackRootKey> { _ in
                             guard let state = navigator.value.stateForRoot() else {
@@ -213,7 +230,7 @@ public struct NavigationStack : View, Renderable {
                                 let arguments = NavigationEntryArguments(isRoot: true, state: state, safeArea: safeArea, bounds: bounds, ignoresSafeAreaEdges: entryEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
                                 PreferenceValues.shared.collectPreferences([titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
                                     RenderEntry(preparation: preparation, navigator: navigator, toolbarContent: toolbarContentPreferences, arguments: arguments, context: context) { context in
-                                        root.Compose(context: context)
+                                        RenderRoot(context: context)
                                     }
                                 }
                             }
@@ -249,24 +266,38 @@ public struct NavigationStack : View, Renderable {
                             }
                         }
                     }
-                    let defaults = NavDisplayTransitionOptions.navigationStackDefaults
-                    let transitions = EnvironmentValues.shared._navigationStackTransitions?(defaults) ?? defaults
-                    NavDisplay(
-                        backStack: navBackStack,
-                        modifier: bounds?.observe(modifier) ?? modifier,
-                        onBack: { navigator.value.navigateBack() },
-                        transitionSpec: {
-                            transitions.transitionSpec ?? defaultTransitionSpec<NavKey>()()
-                        },
-                        popTransitionSpec: {
-                            transitions.popTransitionSpec ?? defaultPopTransitionSpec<NavKey>()()
-                        },
-                        predictivePopTransitionSpec: { edge in
-                            transitions.predictivePopTransitionSpec ?? defaultPredictivePopTransitionSpec<NavKey>()(edge)
-                        },
-                        entryDecorators: decoratorList,
-                        entryProvider: entryProvider
-                    )
+                    let displayModifier = bounds?.observe(modifier) ?? modifier
+                    // Keep state holders separate. NavDisplay can defer disposal of movable
+                    // content until after the new host registers the same entry key.
+                    if retain {
+                        RetainedNavDisplay(
+                            retainedPredecessors: retainedPredecessors,
+                            backStack: navBackStack,
+                            modifier: displayModifier,
+                            onBack: { navigator.value.navigateBack() },
+                            entryDecorators: listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>()),
+                            entryProvider: entryProvider
+                        )
+                    } else {
+                        let defaults = NavDisplayTransitionOptions.navigationStackDefaults
+                        let transitions = EnvironmentValues.shared._navigationStackTransitions?(defaults) ?? defaults
+                        NavDisplay(
+                            backStack: navBackStack,
+                            modifier: displayModifier,
+                            onBack: { navigator.value.navigateBack() },
+                            transitionSpec: {
+                                transitions.transitionSpec ?? defaultTransitionSpec<NavKey>()()
+                            },
+                            popTransitionSpec: {
+                                transitions.popTransitionSpec ?? defaultPopTransitionSpec<NavKey>()()
+                            },
+                            predictivePopTransitionSpec: { edge in
+                                transitions.predictivePopTransitionSpec ?? defaultPredictivePopTransitionSpec<NavKey>()(edge)
+                            },
+                            entryDecorators: listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>()),
+                            entryProvider: entryProvider
+                        )
+                    }
                 }
             }
         }
@@ -508,6 +539,7 @@ public struct NavigationStack : View, Renderable {
                                 let toolbarItemContext = context.content(modifier: Modifier.padding(start: 12.dp, end: 12.dp))
                                 Row(modifier: Modifier.hiddenBarSemantics(isHidden: controlsHidden), verticalAlignment: androidx.compose.ui.Alignment.CenterVertically) {
                                     if hasBackButton {
+                                        let stackBack = LocalStackBack.current
                                         let isRTL = EnvironmentValues.shared.layoutDirection == LayoutDirection.rightToLeft
                                         let backIcon: @Composable () -> Void = {
                                             Icon(
@@ -516,17 +548,21 @@ public struct NavigationStack : View, Renderable {
                                                 tint: tint.colorImpl()
                                             )
                                         }
-                                        switch navigationIconButtonStyle {
-                                        case Material3TopAppBarNavigationIconButtonStyle.filledIconButton:
-                                            FilledIconButton(
-                                                onClick: { navigator.value.navigateBack() },
-                                                colors: navigationIconButtonColors ?? IconButtonDefaults.filledIconButtonColors()
-                                            ) { backIcon() }
-                                        case Material3TopAppBarNavigationIconButtonStyle.iconButton:
-                                            IconButton(
-                                                onClick: { navigator.value.navigateBack() },
-                                                colors: navigationIconButtonColors ?? IconButtonDefaults.iconButtonColors()
-                                            ) { backIcon() }
+                                        if let stackBack {
+                                            RetainedBackButton(filled: navigationIconButtonStyle == Material3TopAppBarNavigationIconButtonStyle.filledIconButton, colors: navigationIconButtonColors, onClick: { stackBack.value() }, content: backIcon)
+                                        } else {
+                                            switch navigationIconButtonStyle {
+                                            case Material3TopAppBarNavigationIconButtonStyle.filledIconButton:
+                                                FilledIconButton(
+                                                    onClick: { navigator.value.navigateBack() },
+                                                    colors: navigationIconButtonColors ?? IconButtonDefaults.filledIconButtonColors()
+                                                ) { backIcon() }
+                                            case Material3TopAppBarNavigationIconButtonStyle.iconButton:
+                                                IconButton(
+                                                    onClick: { navigator.value.navigateBack() },
+                                                    colors: navigationIconButtonColors ?? IconButtonDefaults.iconButtonColors()
+                                                ) { backIcon() }
+                                            }
                                         }
                                     }
                                     for renderable in topLeadingItems {
@@ -1066,6 +1102,11 @@ public struct NavigationStack : View, Renderable {
         }
     }
 
+    // Give the retained root its own restart scope, like RenderDestination.
+    @Composable private func RenderRoot(context: ComposeContext) {
+        root.Compose(context: context)
+    }
+
     @Composable private func RenderDestination(_ destination: ((Any) -> View)?, arguments: NavigationDestinationArguments, context: ComposeContext) {
         // Break out this function to give it stable arguments and avoid recomosition on push/pop
         destination?(arguments.targetValue).Compose(context: context)
@@ -1162,6 +1203,7 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
         return String(describing: destinationIndex) + "/" + valueString
     }
 
+    private var retain = false
     private var navBackStack: NavBackStack<NavKey>
     private var keyboardController: SoftwareKeyboardController?
     private var destinations: NavigationDestinations
@@ -1211,8 +1253,9 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
     }
 
     /// Call with updated state on recompose.
-    @Composable func didCompose(navBackStack: NavBackStack<NavKey>, destinations: NavigationDestinations, path: Binding<[Any]>?, navigationPath: Binding<NavigationPath>?, keyboardController: SoftwareKeyboardController?, splitViewColumn: NavigationSplitViewColumnContext?) {
+    @Composable func didCompose(retain: Bool, navBackStack: NavBackStack<NavKey>, destinations: NavigationDestinations, path: Binding<[Any]>?, navigationPath: Binding<NavigationPath>?, keyboardController: SoftwareKeyboardController?, splitViewColumn: NavigationSplitViewColumnContext?) {
         self.navBackStack = navBackStack
+        self.retain = retain
         self.splitViewColumn = splitViewColumn
         hasSplitViewColumnBackState.value = splitViewColumn?.back != nil
         self.destinations = destinations
@@ -1490,7 +1533,9 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
             return nil
         }
         let indexStr = route.substring(0, slash)
-        let identifier = route.substring(slash + 1)
+        // A route value can occur more than once. Give each retained push its own
+        // serializable key. Path reconciliation compares targetValue, not this ID.
+        let identifier = retain ? UUID().uuidString : route.substring(slash + 1)
         guard let destIndex = Int(string: indexStr) else {
             return nil
         }
@@ -1533,26 +1578,26 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
 }
 
 struct NavigationDestinationItemWrapper<D: Hashable>: View {
-    @Environment(\.dismiss) var dismiss
     let item: Binding<D?>
     let lastItem: MutableState<D>
-    let isBeingDismissedByNavigator: MutableState<Bool>
-    let navigationId: MutableState<String?>
+    let isTop: () -> Bool
+    let dismissIfPresented: () -> Void
     let destination: (D) -> any View
-    
+
     var body: some View {
         // Clearing the binding starts the pop. Keep rendering this presentation's item through exit.
         destination(item.wrappedValue ?? lastItem.value)
             .onChange(of: item.wrappedValue, initial: true) { _, newValue in
                 if let newValue {
                     lastItem.value = newValue
-                } else {
-                    if !isBeingDismissedByNavigator.value {
-                        dismiss()
-                    }
-                    navigationId.value = nil
                 }
-                isBeingDismissedByNavigator.value = false
+            }
+            // A retained item can be cleared while another entry covers it.
+            // Recheck ownership when that entry pops, even if the item stays nil.
+            .onChange(of: item.wrappedValue == nil && isTop(), initial: true) { _, dismiss in
+                if dismiss {
+                    dismissIfPresented()
+                }
             }
     }
 }
@@ -1669,7 +1714,6 @@ extension View {
         #if SKIP
         return ModifiedContent(content: self, modifier: SideEffectModifier { context in
             let id = rememberSaveable(stateSaver: context.stateSaver as! Saver<String?, Any>) { mutableStateOf<String?>(nil) }
-            let isBeingDismissedByNavigator = remember { mutableStateOf(false) }
             guard let navigator = LocalNavigator.current else {
                 return ComposeResult.ok
             }
@@ -1677,22 +1721,28 @@ extension View {
             if let itemValue = item.wrappedValue {
                 let isPresented = id.value != nil ? navigator.isViewPresented(id: id.value!) : false
                 if id.value == nil || !isPresented {
-                    var consumed = false
+                    var presentationID: String? = nil
                     let binding = Binding<Bool>(
                         get: { item.wrappedValue != nil },
-                        set: {
-                            if !$0 {
-                                if !consumed {
-                                    consumed = true
-                                    isBeingDismissedByNavigator.value = true
-                                    item.wrappedValue = nil
-                                }
+                        set: { presented in
+                            if !presented && id.value == presentationID {
+                                id.value = nil
+                                item.wrappedValue = nil
                             }
                         }
                     )
-                    let destinationView = NavigationDestinationItemWrapper(item: item, lastItem: mutableStateOf(itemValue), isBeingDismissedByNavigator: isBeingDismissedByNavigator, navigationId: id, destination: destination)
-                    let newId = navigator.navigateToView(destinationView, binding: binding)
-                    id.value = newId
+                    // Both the source and wrapper can observe a cleared item when the source
+                    // is retained. Only the entry that owns this presentation may pop.
+                    let destinationView = NavigationDestinationItemWrapper(item: item, lastItem: mutableStateOf(itemValue), isTop: {
+                        guard let currentID = presentationID else { return false }
+                        return navigator.isViewPresented(id: currentID, asTop: true)
+                    }, dismissIfPresented: {
+                        if let currentID = presentationID, navigator.isViewPresented(id: currentID, asTop: true) {
+                            navigator.navigateBack()
+                        }
+                    }, destination: destination)
+                    presentationID = navigator.navigateToView(destinationView, binding: binding)
+                    id.value = presentationID
                 }
             } else {
                 if let idValue = id.value, navigator.isViewPresented(id: idValue, asTop: true) {

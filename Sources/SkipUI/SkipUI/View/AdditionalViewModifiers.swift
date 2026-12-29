@@ -904,11 +904,7 @@ extension View {
         #if SKIP
         // TODO: would it be better to use the (new) onFirstVisible and onVisibilityChanged APIs here?
         return ModifiedContent(content: self, modifier: SideEffectModifier { _ in
-            let hasAppeared = remember { mutableStateOf(false) }
-            if !hasAppeared.value {
-                hasAppeared.value = true
-                SideEffect { action?() }
-            }
+            OnAppearEffect(action: action)
             return ComposeResult.ok
         })
         #else
@@ -1003,12 +999,7 @@ extension View {
     public func onDisappear(perform action: (() -> Void)? = nil) -> any View {
         #if SKIP
         return ModifiedContent(content: self, modifier: SideEffectModifier { _ in
-            let disposeAction = rememberUpdatedState(action)
-            DisposableEffect(true) {
-                onDispose {
-                    disposeAction.value?()
-                }
-            }
+            OnDisappearEffect(action: action)
             return ComposeResult.ok
         })
         #else
@@ -1518,13 +1509,11 @@ extension View {
         #if SKIP
         return ModifiedContent(content: self, modifier: SideEffectModifier { _ in
             let handler = rememberUpdatedState(action)
-            DisposableEffect(value) {
+            VisibleTaskEffect(key: value) {
                 let task = Task(priority: priority) {
                     handler.value()
                 }
-                onDispose {
-                    task.cancel()
-                }
+                return { task.cancel() }
             }
             return ComposeResult.ok
         })
@@ -1540,14 +1529,14 @@ extension View {
         #if SKIP
         return ModifiedContent(content: self, modifier: SideEffectModifier { _ in
             let actionState = rememberUpdatedState(bridgedAction)
-            DisposableEffect(value) {
+            VisibleTaskEffect(key: value) {
                 // The bridge starts its own Swift Task. A second, suspended Skip Task
                 // would not forward cooperative cancellation to a Kotlin continuation.
                 // Effect setup and disposal are serialized, so the callback is installed
                 // before disposal can request cancellation, even for immediate removal.
                 let completionHandler = CompletionHandler({})
                 actionState.value(completionHandler)
-                onDispose {
+                return {
                     let onCancel = completionHandler.onCancel
                     completionHandler.onCancel = nil
                     onCancel?()
