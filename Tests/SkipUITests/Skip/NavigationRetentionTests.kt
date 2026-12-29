@@ -8,12 +8,16 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
@@ -205,11 +209,17 @@ class NavigationRetentionTests {
 
     private fun checkNestedBack(innerLimit: Int) {
         val inner = mutableStateOf(NavigationPath())
+        lateinit var innerMoving: State<Boolean>
+        fun nested() = ComposeView { ctx ->
+            val moving = checkNotNull(LocalPredictiveBack.current)
+            SideEffect { innerMoving = moving }
+            screen("Nested").Compose(ctx)
+        }.navigationOffscreenCompositing()
         rule.setContent {
             val stack = remember {
                 NavigationStack(path = Binding({ path.value }, { path.value = it })) {
                     NavigationStack(path = Binding({ inner.value }, { inner.value = it })) {
-                        screen("Root").navigationDestination(for_ = String::class) { screen("Nested") }
+                        screen("Root").navigationDestination(for_ = String::class) { nested() }
                     }.navigationStackRetention(maxPreviousEntries = innerLimit)
                         .navigationDestination(for_ = Int::class) { screen("Outer") }
                 }.navigationStackRetention(maxPreviousEntries = 1)
@@ -220,10 +230,16 @@ class NavigationRetentionTests {
         change { inner.value = NavigationPath().apply { append("nested") } }
         detail(1)
         assertEquals(setOf("Outer"), active)
+        change { input.backStarted(event(0f)) }
+        change { input.backProgressed(event(.35f)) }
+        assertFalse(innerMoving.value)
         change { input.backCompleted() }
         assertEquals(0, path.value.count)
         assertEquals(1, inner.value.count)
         assertEquals(setOf("Nested"), active)
+        change { input.backStarted(event(0f)) }
+        change { input.backProgressed(event(.35f)) }
+        assertTrue(innerMoving.value)
         change { input.backCompleted() }
         assertEquals(0, inner.value.count)
         assertEquals(setOf("Root"), active)
@@ -480,6 +496,105 @@ class NavigationRetentionTests {
         checkMotion { rule.runOnUiThread { path.value = NavigationPath().apply { append(1) } } }
         checkMotion { rule.onNodeWithContentDescription("Back").performClick() }
         rule.onNodeWithTag("Root").assertIsDisplayed()
+    }
+
+    @Test fun retainedBackClipsOnlyTheSelectedDetail() = checkLayer(true)
+
+    @Test fun retainedBackAllowsOverflowOnUnselectedDetail() = checkLayer(false)
+
+    private fun checkLayer(selectDetail: Boolean) {
+        rule.setContent {
+            NavigationStack(path = Binding({ path.value }, { path.value = it })) {
+                screen("Root").navigationOffscreenCompositing(!selectDetail).navigationDestination(for_ = Int::class) {
+                    ComposeView { ctx ->
+                        Box(ctx.modifier.fillMaxSize().drawBehind {
+                            // Overflow reaches the revealed page unless this view has a layer.
+                            drawRect(ComposeColor.Blue, topLeft = Offset(-size.width / 4, 0f))
+                        }.testTag("Detail"))
+                    }.navigationOffscreenCompositing(selectDetail)
+                }
+            }.navigationStackRetention(maxPreviousEntries = 1).Compose(remember { ComposeContext() })
+        }
+        rule.runOnUiThread { rule.activity.navigationEventDispatcher.addInput(input) }
+        detail(1)
+        change { input.backStarted(event(0f)) }
+        change { input.backProgressed(event(.5f)) }
+        val edge = rule.onNodeWithTag("Detail").fetchSemanticsNode().positionInRoot.x.toInt()
+        val pixels = rule.onRoot().captureToImage().toPixelMap()
+        assertTrue("Detail must be partway through the slide: $edge", edge in pixels.width / 4 until pixels.width)
+        val pixel = pixels[edge - pixels.width / 8, pixels.height / 2]
+        assertEquals("Detail edge at $edge of ${pixels.width}", if (selectDetail) ComposeColor.Red else ComposeColor.Blue, pixel)
+        change { input.backCancelled() }
+        rule.onNodeWithTag("Detail").assertIsDisplayed()
+        change { input.backStarted(event(0f)) }
+        change { input.backProgressed(event(.35f)) }
+        change { input.backCompleted() }
+        rule.onNodeWithTag("Root").assertIsDisplayed()
+        assertEquals(0, path.value.count)
+    }
+
+    @Test fun stockLayerTracksBothPagesThroughRelease() = checkLayerLifetime(0)
+
+    @Test fun retainedLayerTracksBothPagesThroughRelease() = checkLayerLifetime(1)
+
+    private fun checkLayerLifetime(limit: Int) {
+        val pages = mutableMapOf<String, State<Boolean>>()
+        val renders = mutableMapOf<String, Int>()
+        fun page(name: String): View = ComposeView { ctx ->
+            val moving = checkNotNull(LocalPredictiveBack.current)
+            DisposableEffect(moving) {
+                pages[name] = moving
+                onDispose { pages.remove(name) }
+            }
+            SideEffect { renders[name] = (renders[name] ?: 0) + 1 }
+            Box(ctx.modifier.fillMaxSize().testTag(name))
+        }.navigationOffscreenCompositing()
+        rule.setContent {
+            NavigationStack(path = Binding({ path.value }, { path.value = it })) {
+                page("Root").navigationDestination(for_ = Int::class) { page("Detail") }
+            }.navigationStackRetention(maxPreviousEntries = limit).Compose(remember { ComposeContext() })
+        }
+        rule.runOnUiThread { rule.activity.navigationEventDispatcher.addInput(input) }
+        fun ordinaryTransition(action: () -> Unit) {
+            rule.mainClock.autoAdvance = false
+            action()
+            repeat(6) {
+                rule.mainClock.advanceTimeByFrame()
+                rule.waitForIdle()
+            }
+            assertEquals(setOf("Root", "Detail"), pages.keys)
+            assertTrue(pages.values.none { it.value })
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+        }
+        ordinaryTransition { rule.runOnUiThread { path.value = NavigationPath().apply { append(1) } } }
+        ordinaryTransition { rule.onNodeWithContentDescription("Back").performClick() }
+        detail(1)
+        fun assertMoving() {
+            assertEquals(setOf("Root", "Detail"), pages.keys)
+            assertTrue(pages.values.all { it.value })
+        }
+        for (commit in listOf(false, true)) {
+            assertTrue(pages.values.none { it.value })
+            change { input.backStarted(event(0f)) }
+            change { input.backProgressed(event(.3f)) }
+            assertMoving()
+            val before = renders.toMap()
+            change { input.backProgressed(event(.4f)) }
+            change { input.backProgressed(event(.25f)) }
+            assertMoving()
+            assertEquals(before, renders)
+            rule.mainClock.autoAdvance = false
+            rule.runOnUiThread { if (commit) input.backCompleted() else input.backCancelled() }
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+            assertMoving()
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+            assertTrue(pages.values.none { it.value })
+            rule.onNodeWithTag(if (commit) "Root" else "Detail").assertIsDisplayed()
+        }
+        assertEquals(0, path.value.count)
     }
 
     @Test fun warmBoundedDragAppliesTheLatestSampleInOneFrame() {
