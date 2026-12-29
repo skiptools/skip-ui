@@ -257,11 +257,13 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
                 return
             }
             if preservesEdgesDuringScale {
-                // A predictive back gesture scales the dialog's drawing without changing its layout.
+                // A predictive back gesture scales a dialog's or split view column's drawing without changing its layout.
                 let origin = coordinates.localToWindow(Offset.Zero)
                 let height = Float(coordinates.size.height)
                 let bottom = coordinates.localToWindow(Offset(x: Float(0.0), y: height))
-                guard abs(bottom.y - origin.y - height) <= Float(0.5) else {
+                // Its first frames scale by so little that our height barely changes, yet our edges can already move by more
+                // than the 0.1 px that adjacency allows. So go by how far the scale could move an edge in the window
+                guard abs(bottom.y - origin.y - height) * presentation.height <= Float(0.05) * height else {
                     return
                 }
             }

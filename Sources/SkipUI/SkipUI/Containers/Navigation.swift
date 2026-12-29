@@ -180,6 +180,8 @@ public struct NavigationStack : View, Renderable {
         let navigator = rememberSaveableState(stateSaver: context.stateSaver) { Navigator(navBackStack: navBackStack, destinations: mergedDestinations, destinationKeyTransformer: destinationKeyTransformer) }
         navigator.value.didCompose(navBackStack: navBackStack, destinations: mergedDestinations, path: path, navigationPath: navigationPath, keyboardController: LocalSoftwareKeyboardController.current, splitViewColumn: LocalNavigationSplitViewColumn.current)
 
+        // Read before we clear it for our content
+        let isSplitViewColumn = LocalNavigationSplitViewColumn.current != nil
         // SKIP INSERT: val providedNavigator = LocalNavigator provides navigator.value
         // SKIP INSERT: val providedSplitViewColumn = LocalNavigationSplitViewColumn provides null
         CompositionLocalProvider(providedNavigator, providedSplitViewColumn) {
@@ -189,7 +191,8 @@ public struct NavigationStack : View, Renderable {
             var ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
             ignoresSafeAreaEdges.formIntersection(safeArea?.absoluteSystemBarEdges ?? [])
             let isInDialog = LocalView.current.parent is DialogWindowProvider
-            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges, preservesEdgesDuringScale: isInDialog, logTag: "NavigationStack") { _, _ in
+            // A predictive back gesture scales a dialog, and the columns of a split view
+            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges, preservesEdgesDuringScale: isInDialog || isSplitViewColumn, logTag: "NavigationStack") { _, _ in
                 ComposeContainer(modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
                     let decoratorList = listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>())
                     let entryProvider = entryProvider {
