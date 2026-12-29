@@ -519,13 +519,18 @@ public struct Image : View, Renderable, Equatable {
         case "person.crop.circle": return "Icons.Outlined.AccountCircle" //􀉭
         case "plus.circle.fill": return "Icons.Outlined.AddCircle" //􀁍
         case "plus": return "Icons.Outlined.Add" //􀅼
+        case "archivebox": return "Icons.Outlined.Archive" //􀈭
         case "arrow.left": return "Icons.Outlined.ArrowBack" //􀄪
+        case "arrow.down": return "Icons.Outlined.ArrowDownward" //􀄩
         case "arrowtriangle.down.fill": return "Icons.Outlined.ArrowDropDown" //􀄥
         case "arrow.forward": return "Icons.Outlined.ArrowForward" //􀰑
+        case "arrow.up": return "Icons.Outlined.ArrowUpward" //􀄨
         case "person.text.rectangle": return "Icons.Outlined.Badge"
         case "barcode": return "Icons.Outlined.Badge"
         case "chart.bar.xaxis": return "Icons.Outlined.BarChart"
+        case "nosign": return "Icons.Outlined.Block"
         case "bookmark": return "Icons.Outlined.BookmarkBorder" //􀉞
+        case "photo.badge.exclamationmark": return "Icons.Outlined.BrokenImage"
         case "wrench": return "Icons.Outlined.Build" //􀎕
         case "phone": return "Icons.Outlined.Call" //􀌾
         case "bubble": return "Icons.Outlined.ChatBubbleOutline" //􀌪
@@ -544,8 +549,11 @@ public struct Image : View, Renderable, Equatable {
         case "heart": return "Icons.Outlined.FavoriteBorder" //􀊴
         case "heart.fill": return "Icons.Outlined.Favorite" //􀊵
         case "exclamationmark.bubble": return "Icons.Outlined.Feedback" //􀌬
+        case "line.3.horizontal.decrease.circle": return "Icons.Outlined.FilterList" //􀌈
+        case "folder": return "Icons.Outlined.Folder"
         case "rectangle.grid.2x2": return "Icons.Outlined.GridView" //􀇷
         case "house": return "Icons.Outlined.Home" //􀎞
+        case "tray": return "Icons.Outlined.Inbox" //􀈣
         case "info.circle": return "Icons.Outlined.Info" //􀅴
         case "chevron.down": return "Icons.Outlined.KeyboardArrowDown" //􀆈
         case "chevron.left": return "Icons.Outlined.KeyboardArrowLeft" //􀆉
@@ -555,15 +563,23 @@ public struct Image : View, Renderable, Equatable {
         case "location": return "Icons.Outlined.LocationOn" //􀋑
         case "lock": return "Icons.Outlined.Lock" //􀎠
         case "line.3.horizontal": return "Icons.Outlined.Menu" //􀌇
+        case "book": return "Icons.Outlined.MenuBook" //􀉚
         case "ellipsis": return "Icons.Outlined.MoreVert" //􀍠
         case "bell": return "Icons.Outlined.Notifications" //􀋙
         case "person": return "Icons.Outlined.Person" //􀉩
         case "mappin.circle": return "Icons.Outlined.Place" //􀎪
         case "play": return "Icons.Outlined.PlayArrow" //􀊃
         case "camera.viewfinder": return "Icons.Outlined.QrCodeScanner"
+        case "network.slash": return "Icons.Outlined.PublicOff"
         case "arrow.clockwise.circle": return "Icons.Outlined.Refresh" //􀚁
+        case "arrow.clockwise": return "Icons.Outlined.Refresh" //􀅈
+        case "arrow.trianglehead.clockwise.rotate.90": return "Icons.Outlined.Refresh" //􂝔
+        case "minus.circle": return "Icons.Outlined.RemoveCircleOutline"
+        case "arrowshape.turn.up.left": return "Icons.Outlined.Reply" //􀉌
         case "square.and.arrow.down": return "Icons.Outlined.SaveAlt" //􀈄
+        case "clock.badge.exclamationmark": return "Icons.Outlined.Schedule"
         case "magnifyingglass": return "Icons.Outlined.Search" //􀊫
+        case "tag": return "Icons.Outlined.Sell" //􀋡
         case "paperplane": return "Icons.Outlined.Send" //􀈟
         case "gearshape": return "Icons.Outlined.Settings" //􀣋
         case "square.and.arrow.up": return "Icons.Outlined.Share" //􀈂
@@ -574,20 +590,26 @@ public struct Image : View, Renderable, Equatable {
         case "hand.thumbsup": return "Icons.Outlined.ThumbUp" //􀉿
         case "slider.horizontal.3": return "Icons.Outlined.Tune" //􀌆
         case "exclamationmark.triangle": return "Icons.Outlined.Warning" //􀇿
+        case "wifi.slash": return "Icons.Outlined.WifiOff" //􀙈
 
         case "person.crop.square.fill": return "Icons.Filled.AccountBox" //􀉺
         case "person.crop.circle.fill": return "Icons.Filled.AccountCircle" //􀉮
         case "bookmark.fill": return "Icons.Filled.Bookmark" //􀉟
         case "wrench.fill": return "Icons.Filled.Build" //􀎖
+        case "xmark.circle.fill": return "Icons.Filled.Cancel" //􀁑
         case "phone.fill": return "Icons.Filled.Call" //􀌿
         case "checkmark.circle.fill": return "Icons.Filled.CheckCircle" //􀁣
         case "trash.fill": return "Icons.Filled.Delete" //􀈒
         case "envelope.fill": return "Icons.Filled.Email" //􀍖
+        case "line.3.horizontal.decrease.circle.fill": return "Icons.Filled.FilterList" //􀌉
         case "house.fill": return "Icons.Filled.Home" //􀎟
         case "info.circle.fill": return "Icons.Filled.Info" //􀅵
         case "location.fill": return "Icons.Filled.LocationOn" //􀋒
         case "lock.fill": return "Icons.Filled.Lock" //􀎡
+        case "message.badge.fill": return "Icons.Filled.MarkChatUnread"
         case "bell.fill": return "Icons.Filled.Notifications" //􀋚
+        case "pause.fill": return "Icons.Filled.Pause" //􀊆
+        case "person.2.fill": return "Icons.Filled.People" //􀉬
         case "person.fill": return "Icons.Filled.Person" //􀉪
         case "mappin.circle.fill": return "Icons.Filled.Place" //􀜈
         case "play.fill": return "Icons.Filled.PlayArrow" //􀊄
@@ -612,12 +634,17 @@ public struct Image : View, Renderable, Equatable {
         case "Icons.Outlined.AccountCircle": return Icons.Outlined.AccountCircle
         case "Icons.Outlined.AddCircle": return Icons.Outlined.AddCircle
         case "Icons.Outlined.Add": return Icons.Outlined.Add
+        case "Icons.Outlined.Archive": return Icons.Outlined.Archive
         case "Icons.Outlined.ArrowBack": return Icons.Outlined.ArrowBack // Compose 1.6 TODO: Icons.AutoMirrored.Outlined.ArrowBack
+        case "Icons.Outlined.ArrowDownward": return Icons.Outlined.ArrowDownward
         case "Icons.Outlined.ArrowDropDown": return Icons.Outlined.ArrowDropDown
         case "Icons.Outlined.ArrowForward": return Icons.Outlined.ArrowForward // Compose 1.6 TODO: Icons.AutoMirrored.Outlined.ArrowForward
+        case "Icons.Outlined.ArrowUpward": return Icons.Outlined.ArrowUpward
         case "Icons.Outlined.Badge": return Icons.Outlined.Badge
         case "Icons.Outlined.BarChart": return Icons.Outlined.BarChart
+        case "Icons.Outlined.Block": return Icons.Outlined.Block
         case "Icons.Outlined.BookmarkBorder": return Icons.Outlined.BookmarkBorder
+        case "Icons.Outlined.BrokenImage": return Icons.Outlined.BrokenImage
         case "Icons.Outlined.Build": return Icons.Outlined.Build
         case "Icons.Outlined.Call": return Icons.Outlined.Call
         case "Icons.Outlined.ChatBubbleOutline": return Icons.Outlined.ChatBubbleOutline
@@ -639,8 +666,11 @@ public struct Image : View, Renderable, Equatable {
         case "Icons.Outlined.FavoriteBorder": return Icons.Outlined.FavoriteBorder
         case "Icons.Outlined.Favorite": return Icons.Outlined.Favorite
         case "Icons.Outlined.Feedback": return Icons.Outlined.Feedback
+        case "Icons.Outlined.FilterList": return Icons.Outlined.FilterList
+        case "Icons.Outlined.Folder": return Icons.Outlined.Folder
         case "Icons.Outlined.GridView": return Icons.Outlined.GridView
         case "Icons.Outlined.Home": return Icons.Outlined.Home
+        case "Icons.Outlined.Inbox": return Icons.Outlined.Inbox
         case "Icons.Outlined.Info": return Icons.Outlined.Info
         case "Icons.Outlined.KeyboardArrowDown": return Icons.Outlined.KeyboardArrowDown
         case "Icons.Outlined.KeyboardArrowLeft": return Icons.Outlined.KeyboardArrowLeft // Compose 1.6 TODO: Icons.AutoMirrored.Outlined.KeyboardArrowLeft
@@ -651,16 +681,22 @@ public struct Image : View, Renderable, Equatable {
         case "Icons.Outlined.Lock": return Icons.Outlined.Lock
         case "Icons.Outlined.MailOutline": return Icons.Outlined.MailOutline
         case "Icons.Outlined.Menu": return Icons.Outlined.Menu
+        case "Icons.Outlined.MenuBook": return Icons.Outlined.MenuBook // Compose 1.6 TODO: Icons.AutoMirrored.Outlined.MenuBook
         case "Icons.Outlined.MoreVert": return Icons.Outlined.MoreVert
         case "Icons.Outlined.Notifications": return Icons.Outlined.Notifications
         case "Icons.Outlined.Person": return Icons.Outlined.Person
         case "Icons.Outlined.Phone": return Icons.Outlined.Phone
         case "Icons.Outlined.Place": return Icons.Outlined.Place
         case "Icons.Outlined.PlayArrow": return Icons.Outlined.PlayArrow
+        case "Icons.Outlined.PublicOff": return Icons.Outlined.PublicOff
         case "Icons.Outlined.QrCodeScanner": return Icons.Outlined.QrCodeScanner
         case "Icons.Outlined.Refresh": return Icons.Outlined.Refresh
+        case "Icons.Outlined.RemoveCircleOutline": return Icons.Outlined.RemoveCircleOutline
+        case "Icons.Outlined.Reply": return Icons.Outlined.Reply // Compose 1.6 TODO: Icons.AutoMirrored.Outlined.Reply
         case "Icons.Outlined.SaveAlt": return Icons.Outlined.SaveAlt
+        case "Icons.Outlined.Schedule": return Icons.Outlined.Schedule
         case "Icons.Outlined.Search": return Icons.Outlined.Search
+        case "Icons.Outlined.Sell": return Icons.Outlined.Sell
         case "Icons.Outlined.Send": return Icons.Outlined.Send // Compose 1.6 TODO: Icons.AutoMirrored.Outlined.Send
         case "Icons.Outlined.Settings": return Icons.Outlined.Settings
         case "Icons.Outlined.Share": return Icons.Outlined.Share
@@ -670,6 +706,7 @@ public struct Image : View, Renderable, Equatable {
         case "Icons.Outlined.ThumbUp": return Icons.Outlined.ThumbUp
         case "Icons.Outlined.Tune": return Icons.Outlined.Tune
         case "Icons.Outlined.Warning": return Icons.Outlined.Warning
+        case "Icons.Outlined.WifiOff": return Icons.Outlined.WifiOff
 
         case "Icons.Filled.AccountBox": return Icons.Filled.AccountBox
         case "Icons.Filled.AccountCircle": return Icons.Filled.AccountCircle
@@ -681,6 +718,7 @@ public struct Image : View, Renderable, Equatable {
         case "Icons.Filled.Bookmark": return Icons.Filled.Bookmark
         case "Icons.Filled.Build": return Icons.Filled.Build
         case "Icons.Filled.Call": return Icons.Filled.Call
+        case "Icons.Filled.Cancel": return Icons.Filled.Cancel
         case "Icons.Filled.CheckCircle": return Icons.Filled.CheckCircle
         case "Icons.Filled.Check": return Icons.Filled.Check
         case "Icons.Filled.Clear": return Icons.Filled.Clear
@@ -695,6 +733,7 @@ public struct Image : View, Renderable, Equatable {
         case "Icons.Filled.Face": return Icons.Filled.Face
         case "Icons.Filled.FavoriteBorder": return Icons.Filled.FavoriteBorder
         case "Icons.Filled.Favorite": return Icons.Filled.Favorite
+        case "Icons.Filled.FilterList": return Icons.Filled.FilterList
         case "Icons.Filled.Home": return Icons.Filled.Home
         case "Icons.Filled.Info": return Icons.Filled.Info
         case "Icons.Filled.KeyboardArrowDown": return Icons.Filled.KeyboardArrowDown
@@ -705,9 +744,12 @@ public struct Image : View, Renderable, Equatable {
         case "Icons.Filled.LocationOn": return Icons.Filled.LocationOn
         case "Icons.Filled.Lock": return Icons.Filled.Lock
         case "Icons.Filled.MailOutline": return Icons.Filled.MailOutline
+        case "Icons.Filled.MarkChatUnread": return Icons.Filled.MarkChatUnread
         case "Icons.Filled.Menu": return Icons.Filled.Menu
         case "Icons.Filled.MoreVert": return Icons.Filled.MoreVert
         case "Icons.Filled.Notifications": return Icons.Filled.Notifications
+        case "Icons.Filled.Pause": return Icons.Filled.Pause
+        case "Icons.Filled.People": return Icons.Filled.People
         case "Icons.Filled.Person": return Icons.Filled.Person
         case "Icons.Filled.Phone": return Icons.Filled.Phone
         case "Icons.Filled.Place": return Icons.Filled.Place

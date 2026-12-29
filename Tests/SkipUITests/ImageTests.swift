@@ -188,6 +188,20 @@ final class ImageTests: XCSnapshotTestCase {
         #endif
     }
 
+    func testSymbolsMapToMaterialIcons() throws {
+        #if !SKIP
+        throw XCTSkip("Symbol names are only mapped to Material icons on Android")
+        #else
+        for name in ["archivebox", "arrow.clockwise", "arrow.down", "arrow.trianglehead.clockwise.rotate.90", "arrow.up",
+                     "arrowshape.turn.up.left", "book", "clock.badge.exclamationmark", "folder", "line.3.horizontal.decrease.circle",
+                     "line.3.horizontal.decrease.circle.fill", "message.badge.fill", "minus.circle", "network.slash", "nosign",
+                     "pause.fill", "person.2.fill", "photo.badge.exclamationmark", "tag", "tray",
+                     "wifi.slash", "xmark.circle.fill"] {
+            XCTAssertNotNil(Image.composeImageVector(named: name), name)
+        }
+        #endif
+    }
+
     func testRenderPNGImageData() throws {
         func save(_ base64EncodedImage: String) throws -> URL {
             let uri = URL(fileURLWithPath: NSTemporaryDirectory() + "/testRenderImageData-\(UUID().uuidString).png")
