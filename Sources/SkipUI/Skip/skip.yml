@@ -23,6 +23,8 @@ settings:
                 - 'version("androidx-work", "2.11.1")'
                 - 'version("androidx-graphics-path", "1.1.0")'
                 - 'version("androidx-espresso", "3.7.0")'
+                # For window-testing, which requires exactly its own version of androidx.window: match the one that Compose resolves to
+                - 'version("androidx-window", "1.5.0")'
 
                 # the version for these libraries is derived from the kotlin-bom declared is skip-model/Sources/SkipModel/Skip/skip.yml
                 - 'library("androidx-core-ktx", "androidx.core", "core-ktx").withoutVersion()'
@@ -61,6 +63,7 @@ settings:
                 - 'library("androidx-compose-ui-test-junit4", "androidx.compose.ui", "ui-test-junit4").withoutVersion()'
                 - 'library("androidx-compose-ui-test-manifest", "androidx.compose.ui", "ui-test-manifest").withoutVersion()'
                 - 'library("androidx-espresso-core", "androidx.test.espresso", "espresso-core").versionRef("androidx-espresso")'
+                - 'library("androidx-window-testing", "androidx.window", "window-testing").versionRef("androidx-window")'
 
 # the blocks to add to the build.gradle.kts
 build:
@@ -116,3 +119,5 @@ build:
         - 'androidTestImplementation(libs.androidx.espresso.core)'
         - 'testImplementation(libs.androidx.compose.ui.test.manifest)'
         - 'androidTestImplementation(libs.androidx.compose.ui.test.manifest)'
+        - 'testImplementation(libs.androidx.window.testing)'
+        - 'androidTestImplementation(libs.androidx.window.testing)'

@@ -41,9 +41,14 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.window.layout.FoldingFeature.Orientation
+import androidx.window.testing.layout.FoldingFeature
+import androidx.window.testing.layout.TestWindowLayoutInfo
+import androidx.window.testing.layout.WindowLayoutInfoPublisherRule
 
 final class NavigationSplitViewTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createComposeRule()
+    // SKIP INSERT: @get:org.junit.Rule val windowLayoutRule = WindowLayoutInfoPublisherRule()
 
     func testCompactShowsSidebarThenPushesLinkedDetail() throws {
         install(widthDp: 400, heightDp: 800, LinkedSplitView(preferredCompactColumn: nil))
@@ -329,6 +334,61 @@ final class NavigationSplitViewTests: SkipUITestCase {
         XCTAssertEqual(500.0, Double(bounds.bottom.value), accuracy: 0.5)
     }
 
+    func testCollapsedSplitSpansSeparatingFold() throws {
+        // A foldable half open like a book, too narrow to split: the one column spans the fold, as a navigation stack does
+        installFolded(widthDp: 400, foldDp: 200)
+        let sidebar = composeRule.onNodeWithTag("sidebar").getBoundsInRoot()
+        XCTAssertEqual(400.0, Double(sidebar.right.value), accuracy: 0.5)
+    }
+
+    func testCollapsedSplitAvoidsOccludingHinge() throws {
+        // The hinge between two screens hides what's beneath it: the one column stops at its edge
+        installFolded(widthDp: 400, foldDp: 200, hingeDp: 80)
+        let sidebar = composeRule.onNodeWithTag("sidebar").getBoundsInRoot()
+        XCTAssertEqual(160.0, Double(sidebar.right.value), accuracy: 0.5)
+    }
+
+    func testCollapsedSplitSpansFlatFold() throws {
+        // Fully open, a fold doesn't separate the window, even one that reports a width
+        installFolded(widthDp: 400, foldDp: 200, hingeDp: 80, isFlat: true)
+        let sidebar = composeRule.onNodeWithTag("sidebar").getBoundsInRoot()
+        XCTAssertEqual(400.0, Double(sidebar.right.value), accuracy: 0.5)
+    }
+
+    func testDetailOnlySpansSeparatingFold() throws {
+        installFolded(widthDp: 1000, foldDp: 400, columnVisibility: .detailOnly)
+        let detail = composeRule.onNodeWithTag("detail").getBoundsInRoot()
+        XCTAssertEqual(0.0, Double(detail.left.value), accuracy: 0.5)
+        XCTAssertEqual(1000.0, Double(detail.right.value), accuracy: 0.5)
+    }
+
+    func testColumnsSideBySideMeetAtSeparatingFold() throws {
+        installFolded(widthDp: 1000, foldDp: 400)
+        let sidebar = composeRule.onNodeWithTag("sidebar").getBoundsInRoot()
+        XCTAssertEqual(400.0, Double(sidebar.right.value), accuracy: 0.5)
+        let detail = composeRule.onNodeWithTag("detail").getBoundsInRoot()
+        XCTAssertEqual(400.0, Double(detail.left.value), accuracy: 0.5)
+    }
+
+    /// Render in a window half open at a vertical fold, centered `foldDp` from its left edge. A hinge with a width occludes.
+    private func installFolded(widthDp: Int, foldDp: Int, hingeDp: Int = 0, isFlat: Bool = false, columnVisibility: NavigationSplitViewVisibility = .all) {
+        // At density 0.25 the window fits the test's own, on Robolectric and on a device
+        let windowBounds = android.graphics.Rect(0, 0, widthDp / 4, 125)
+        composeRule.setContent {
+            let windowInfo = FixedWindowInfo(containerSize: IntSize(windowBounds.width(), windowBounds.height()))
+            CompositionLocalProvider(LocalDensity.provides(Density(Float(0.25))), LocalWindowInfo.provides(windowInfo)) {
+                Box(modifier: Modifier.size(widthDp.dp, 500.dp)) {
+                    FillingSplitView(columnVisibility: columnVisibility).Compose()
+                }
+            }
+        }
+        // The rule doesn't replay, so publish once the split view is listening
+        composeRule.waitForIdle()
+        let fold = FoldingFeature(windowBounds: windowBounds, center: foldDp / 4, size: hingeDp / 4, orientation: Orientation.VERTICAL)
+        windowLayoutRule.overrideWindowLayoutInfo(TestWindowLayoutInfo(listOf(isFlat ? FlatFold(fold) : fold)))
+        composeRule.waitForIdle()
+    }
+
     private func install(widthDp: Int, heightDp: Int, _ view: any View) {
         composeRule.setContent {
             let windowInfo = FixedWindowInfo(containerSize: IntSize(widthDp * 2, heightDp * 2))
@@ -371,6 +431,23 @@ final class NavigationSplitViewTests: SkipUITestCase {
 
 // SKIP INSERT: private class FixedWindowInfo(override val containerSize: IntSize) : WindowInfo { override val isWindowFocused: Boolean = true }
 // SKIP INSERT: class ResizableWindowInfo(val widthDp: MutableState<Int>, val heightDp: Int) : WindowInfo { override val containerSize: IntSize get() = IntSize(widthDp.value * 2, heightDp * 2); override val isWindowFocused: Boolean = true }
+// SKIP INSERT: private class FlatFold(fold: androidx.window.layout.FoldingFeature) : androidx.window.layout.FoldingFeature by fold { override val isSeparating = false; override val state = androidx.window.layout.FoldingFeature.State.FLAT }
+
+private struct FillingSplitView: View {
+    let columnVisibility: NavigationSplitViewVisibility
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: .constant(columnVisibility)) {
+            Color.red
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("sidebar")
+        } detail: {
+            Color.blue
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("detail")
+        }
+    }
+}
 
 private struct UnderChromeSplitView: View {
     var body: some View {
