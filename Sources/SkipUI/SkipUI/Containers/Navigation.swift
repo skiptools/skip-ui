@@ -1622,9 +1622,8 @@ extension View {
     // SKIP @bridge
     public func navigationOffscreenCompositing(_ enabled: Bool = true) -> any View {
         #if SKIP
-        guard enabled else { return self }
         return ModifiedContent(content: self, modifier: RenderModifier {
-            return $0.modifier.predictiveBackLayer()
+            return enabled ? $0.modifier.predictiveBackLayer() : $0.modifier
         })
         #else
         return self

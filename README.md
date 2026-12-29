@@ -3562,7 +3562,7 @@ NavigationStack {
 }
 ```
 
-Apply the modifier inside the stack. It works with or without retention. It affects the modified content, so a separately rendered navigation bar and other destinations keep their usual rendering. The layer lasts through the predictive Back gesture and its completion or cancellation. Tapping the toolbar Back button does not request a layer.
+Apply the modifier inside the stack. It works with or without retention. In nested stacks it follows the nearest stack. It affects the modified content, so a separately rendered navigation bar and other destinations keep their usual rendering. The layer lasts through the predictive Back gesture and its completion or cancellation. Tapping the toolbar Back button does not request a layer.
 
 Use it selectively for mostly static content. For scrolling content, apply it to a bounded viewport to limit the size of the layer. Creating a layer can delay the first visible movement, and changing content still needs redrawing. A 1080 × 2340 RGBA layer alone takes about 9.6 MiB. Android can cache graphics memory after the gesture. Offscreen layers clip drawing to the view’s bounds. Test embedded video and other independently rendered surfaces separately.
 

@@ -498,6 +498,23 @@ class NavigationRetentionTests {
         rule.onNodeWithTag("Root").assertIsDisplayed()
     }
 
+    @Test fun changingLayerSelectionPreservesContentState() {
+        val enabled = mutableStateOf(false)
+        var creations = 0
+        rule.setContent {
+            NavigationStack {
+                ComposeView { ctx ->
+                    val serial = remember { ++creations }
+                    Box(ctx.modifier.fillMaxSize().testTag("Page $serial"))
+                }.navigationOffscreenCompositing(enabled.value)
+            }.Compose(remember { ComposeContext() })
+        }
+        change { enabled.value = true }
+        rule.onNodeWithTag("Page 1").assertIsDisplayed()
+        change { enabled.value = false }
+        rule.onNodeWithTag("Page 1").assertIsDisplayed()
+    }
+
     @Test fun retainedBackClipsOnlyTheSelectedDetail() = checkLayer(true)
 
     @Test fun retainedBackAllowsOverflowOnUnselectedDetail() = checkLayer(false)
