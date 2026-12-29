@@ -1,4 +1,61 @@
 // Copyright 2023–2026 Skip
+#if !SKIP_BRIDGE
+import Foundation
+#if SKIP
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
+#endif
+
+/// Content redrawn at each date of a schedule.
+///
+/// Skip Fuse's `TimelineView` renders through this view. `nextDate` answers the schedule's
+/// first date after the given one, or `nil` when the schedule has no more dates; a change of
+/// `scheduleKey`, which describes the schedule, restarts the timeline from now.
+// SKIP @bridge
+public struct TimelineView : View, Renderable {
+    let nextDate: (Date) -> Date?
+    let scheduleKey: String
+    let content: (Date) -> any View
+
+    // SKIP @bridge
+    public init(bridgedNextDate: @escaping (Date) -> Date?, bridgedScheduleKey: String, bridgedContent: @escaping (Date) -> any View) {
+        self.nextDate = bridgedNextDate
+        self.scheduleKey = bridgedScheduleKey
+        self.content = bridgedContent
+    }
+
+    #if SKIP
+    @Composable override func Render(context: ComposeContext) {
+        let date = remember { mutableStateOf(Date()) }
+        let currentNextDate = rememberUpdatedState(nextDate)
+        LaunchedEffect(scheduleKey) {
+            var entry = date.value
+            // Ask from the later of the last entry and now, so dates missed while the
+            // app was suspended are skipped rather than drawn one after another.
+            while let next = currentNextDate.value(entry.timeIntervalSinceNow > 0.0 ? entry : Date()) {
+                let delayMillis = Int64(next.timeIntervalSinceNow * 1000.0)
+                if delayMillis > 0 {
+                    delay(delayMillis)
+                }
+                entry = next
+                date.value = next
+            }
+        }
+        content(date.value).Compose(context)
+    }
+    #else
+    public var body: some View {
+        stubView()
+    }
+    #endif
+}
+
+#endif
+
 /*
 import struct Foundation.Date
 import typealias Foundation.TimeInterval
