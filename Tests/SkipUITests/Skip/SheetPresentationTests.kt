@@ -279,7 +279,8 @@ class SheetPresentationTests {
                             .presentationDetents(skip.lib.setOf(PresentationDetent.height(200.0)))
                     }, null)
             }
-        }.presentationDetents(if (multipleDetents.value) skip.lib.setOf(detent.value, PresentationDetent.large)
+        // `.large` goes first so that the set's iteration order can't pick the opening detent.
+        }.presentationDetents(if (multipleDetents.value) skip.lib.setOf(PresentationDetent.large, detent.value)
             else skip.lib.setOf(detent.value)).Compose(context)
     }
 
@@ -310,6 +311,25 @@ class SheetPresentationTests {
             dragIndicator.value = Visibility.hidden
         }
         assertHandleSpace(0)
+    }
+
+    /** SwiftUI opens a sheet with several detents at its smallest one, whatever the set's order. */
+    @Test fun multipleDetentsOpenAtSmallestDetent() {
+        install()
+        for ((name, smallest) in listOf("medium" to PresentationDetent.medium, "fraction(0.3)" to PresentationDetent.fraction(0.3),
+            "height(260)" to PresentationDetent.height(260.0))) {
+            rule.runOnIdle {
+                multipleDetents.value = false
+                detent.value = smallest
+            }
+            rule.waitForIdle()
+            Thread.sleep(80)
+            val singleTop = headerBounds.top
+            rule.runOnIdle { multipleDetents.value = true }
+            rule.waitForIdle()
+            Thread.sleep(80)
+            assertEquals("[.$name, .large] must open at .$name", singleTop, headerBounds.top, 2f)
+        }
     }
 
     /** Inspect rendered pixels after each clock step, not just the settled semantics tree. */

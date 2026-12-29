@@ -197,26 +197,32 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                     }
 
                     // TODO: add custom cases
-                    // Add inset depending on the presentation detent
+                    // Add inset depending on the presentation detent. Like SwiftUI, a sheet with several
+                    // detents opens at its smallest one, which is the one leaving the largest inset above it
                     let screenHeight = LocalConfiguration.current.screenHeightDp.dp
-                    let detent: PresentationDetent = reducedDetentPreferences.detent
-                    switch detent {
-                    case .medium:
-                        topInset = screenHeight / 2
-                    case let .height(h):
-                        // A fixed detent describes usable content height, excluding system bars.
-                        // The bottom inset is consumed by PresentationRoot or the spacer below it.
-                        let bottomBarHeight = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
-                        let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
-                        topInset = max(topBarHeight + (24 * sheetDepth).dp + 44.dp, screenHeight - h.dp - bottomBarHeight)
-                    case let .fraction(f):
-                        topInset = screenHeight * Float(1 - f)
-                    default:
-                        // We have to delay access to WindowInsets until inside the ModalBottomSheet composable to get accurate values
-                        let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
-                        // Add 44 for draggable area in case content is not draggable
-                        topInset = topBarHeight + (24 * sheetDepth).dp + 44.dp
+                    var smallestDetentInset = 0.dp
+                    for detent: PresentationDetent in reducedDetentPreferences.detents {
+                        let detentInset: Dp
+                        switch detent {
+                        case .medium:
+                            detentInset = screenHeight / 2
+                        case let .height(h):
+                            // A fixed detent describes usable content height, excluding system bars.
+                            // The bottom inset is consumed by PresentationRoot or the spacer below it.
+                            let bottomBarHeight = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
+                            let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
+                            detentInset = max(topBarHeight + (24 * sheetDepth).dp + 44.dp, screenHeight - h.dp - bottomBarHeight)
+                        case let .fraction(f):
+                            detentInset = screenHeight * Float(1 - f)
+                        default:
+                            // We have to delay access to WindowInsets until inside the ModalBottomSheet composable to get accurate values
+                            let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
+                            // Add 44 for draggable area in case content is not draggable
+                            detentInset = topBarHeight + (24 * sheetDepth).dp + 44.dp
+                        }
+                        smallestDetentInset = max(smallestDetentInset, detentInset)
                     }
+                    topInset = smallestDetentInset
                 } else if !isEdgeToEdge {
                     systemBarEdges.remove(.top)
                     systemBarEdges.remove(.bottom)
@@ -940,12 +946,14 @@ struct PresentationDetentPreferenceKey: PreferenceKey {
 }
 
 struct PresentationDetentPreferences: Equatable {
-    let detent: PresentationDetent
-    let hasMultipleDetents: Bool
+    let detents: Set<PresentationDetent>
 
-    init(detent: PresentationDetent? = nil, hasMultipleDetents: Bool = false) {
-        self.detent = detent ?? PresentationDetent.large
-        self.hasMultipleDetents = hasMultipleDetents
+    init(detents: Set<PresentationDetent> = [PresentationDetent.large]) {
+        self.detents = detents.isEmpty ? [PresentationDetent.large] : detents
+    }
+
+    var hasMultipleDetents: Bool {
+        return detents.count > 1
     }
 
     func reduce(_ next: PresentationDetentPreferences) -> PresentationDetentPreferences {
@@ -953,7 +961,7 @@ struct PresentationDetentPreferences: Equatable {
     }
 
     public static func ==(lhs: PresentationDetentPreferences, rhs: PresentationDetentPreferences) -> Bool {
-        return lhs.detent == rhs.detent && lhs.hasMultipleDetents == rhs.hasMultipleDetents
+        return lhs.detents == rhs.detents
     }
 }
 
@@ -1325,12 +1333,10 @@ extension View {
 
     public func presentationDetents(_ detents: Set<PresentationDetent>) -> any View {
         #if SKIP
-        // TODO: Add support for multiple detents
         if detents.count == 0 {
             return self
         }
-        let selectedDetent = detents.first
-        return preference(key: PresentationDetentPreferences.self, value: PresentationDetentPreferences(detent: selectedDetent, hasMultipleDetents: detents.count > 1))
+        return preference(key: PresentationDetentPreferences.self, value: PresentationDetentPreferences(detents: detents))
         #else
         return self
         #endif
