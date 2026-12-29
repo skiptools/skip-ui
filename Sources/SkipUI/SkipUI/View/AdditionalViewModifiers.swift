@@ -1769,9 +1769,13 @@ final class TagModifier: RenderModifier {
             self.stateSaver = stateSaver
             var context = context
             context.stateSaver = stateSaver
+            // AnimatedContent can render the same identified child in both the outgoing
+            // and incoming layouts. Keep its state here, outside those temporary copies.
+            var contentOptions = EvaluateOptions(options)
+            contentOptions.isEagerUserViews = true
             // Use key() to reset remembered values that do not use the state saver
             return androidx.compose.runtime.key(value ?? Self.defaultIdValue) {
-                return super.Evaluate(content: content, context: context, options: options)
+                return super.Evaluate(content: content, context: context, options: contentOptions.value)
             }
         } else {
             self.stateSaver = nil

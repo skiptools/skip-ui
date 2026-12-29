@@ -2,6 +2,10 @@
 #if !SKIP_BRIDGE
 #if SKIP
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 #endif
 
@@ -26,6 +30,23 @@ public struct EquatableView : View {
 }
 
 #if SKIP
+// Nested containers evaluate children with fresh options. Propagate explicit androidEquatable
+// refreshes to their scopes without resetting their state.
+let LocalRetainedRevision: ProvidableCompositionLocal<Int> = compositionLocalOf { 0 }
+
+@Composable func RenderRetainedContent(_ content: kotlin.collections.List<Renderable>, _ revision: Int, _ context: ComposeContext) {
+    // SKIP INSERT: val provided = LocalRetainedRevision provides revision
+    CompositionLocalProvider(provided) {
+        // A retained ForEach is flattened here. Key the loop itself so Compose can
+        // move a row's scope between positions when the elements are reordered.
+        for index in 0..<content.size {
+            let renderable = content[index]
+            let identity = ForEachIdentityModifier.key(for: renderable) ?? index
+            key(identity) { renderable.Render(context: context) }
+        }
+    }
+}
+
 /// Retains evaluated Android child content while a caller-provided render identity remains equal.
 struct AndroidEquatableView<RecomposeOverride: Equatable>: View, Renderable {
     let content: any View
@@ -42,14 +63,13 @@ struct AndroidEquatableView<RecomposeOverride: Equatable>: View, Renderable {
                 areEqual: { lhs, rhs in lhs == rhs }
             )
         }
-        for renderable in storage.renderables(
+        let renderables = storage.renderables(
             recomposeOverride: recomposeOverride,
             contentFactory: { content },
             context: context,
             options: 0
-        ) {
-            renderable.Render(context: context)
-        }
+        )
+        RenderRetainedContent(renderables, storage.revision, context)
     }
 }
 
@@ -81,19 +101,19 @@ public struct AndroidEquatableContent: View, Renderable {
                 areEqual: { lhs, rhs in lhs.equals(other: rhs) }
             )
         }
-        for renderable in storage.renderables(
+        let renderables = storage.renderables(
             recomposeOverride: recomposeOverride,
             contentFactory: content,
             context: context,
             options: 0
-        ) {
-            renderable.Render(context: context)
-        }
+        )
+        RenderRetainedContent(renderables, storage.revision, context)
     }
 }
 
 private final class AndroidEquatableStorage<RecomposeOverride> {
     var recomposeOverride: RecomposeOverride
+    var revision = 0
     var renderables: kotlin.collections.List<Renderable>?
     let areEqual: (RecomposeOverride, RecomposeOverride) -> Bool
 
@@ -112,8 +132,12 @@ private final class AndroidEquatableStorage<RecomposeOverride> {
         options: Int
     ) -> kotlin.collections.List<Renderable> {
         if renderables == nil || !areEqual(self.recomposeOverride, recomposeOverride) {
+            revision += 1
             self.recomposeOverride = recomposeOverride
-            self.renderables = contentFactory().Evaluate(context: context, options: options)
+            // Retained scopes must keep their state at the unconditional Render call site.
+            var contentOptions = EvaluateOptions(options)
+            contentOptions.isRetainedContent = true
+            self.renderables = contentFactory().Evaluate(context: context, options: contentOptions.value)
         }
         return renderables ?? listOf()
     }
