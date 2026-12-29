@@ -1777,7 +1777,7 @@ extension View {
     
     public func listRowSeparator(_ visibility: Visibility, edges: VerticalEdge.Set = .all) -> some View {
         #if SKIP
-        return ModifiedContent(content: self, modifier: ListItemModifier(separator: visibility))
+        return edges.contains(.bottom) ? ModifiedContent(content: self, modifier: ListItemModifier(separator: visibility)) : self
         #else
         return self
         #endif

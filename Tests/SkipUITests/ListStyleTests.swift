@@ -102,6 +102,12 @@ final class ListStyleTests: SkipUITestCase {
         install(ListStyleFixture(style: .plain, insets: EdgeInsets(), contentHeight: 10.0, hasBackground: true))
         assertBounds(of: "row-background", left: 0, top: 0, right: Self.viewportWidth, height: 49)
     }
+
+    func testHidingTheTopSeparatorKeepsTheBottomOne() throws {
+        // 48 minimum row height + 1 separator
+        install(ListStyleFixture(style: .plain, insets: EdgeInsets(), contentHeight: 10.0, hasBackground: true, separator: .hidden, separatorEdges: .top))
+        assertBounds(of: "row-background", left: 0, top: 0, right: Self.viewportWidth, height: 49)
+    }
 }
 
 private extension ListStyleTests {
@@ -137,6 +143,7 @@ struct ListStyleFixture: View {
     var contentHeight = 40.0
     var hasBackground = false
     var separator: Visibility? = nil
+    var separatorEdges: VerticalEdge.Set = .all
 
     var body: some View {
         List {
@@ -154,7 +161,7 @@ struct ListStyleFixture: View {
             content = content.listRowInsets(outerInsets)
         }
         if let separator {
-            content = content.listRowSeparator(separator)
+            content = content.listRowSeparator(separator, edges: separatorEdges)
         }
         if hasBackground {
             content = content.listRowBackground(Color.red.accessibilityIdentifier("row-background"))
