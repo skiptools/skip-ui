@@ -211,6 +211,75 @@ final class AnimationTests: SkipUITestCase {
         #endif
     }
 
+    func testSpringNeverMovesAwayFromItsTarget() throws {
+        #if !SKIP
+        throw XCTSkip("Compose mainClock animation testing is Android-only")
+        #else
+        animateSize(with: .spring)
+        for _ in 0..<20 {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("animated-rect").assertWidthIsAtLeast(100.0.dp)
+        }
+        composeRule.mainClock.advanceTimeBy(2000)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("animated-rect").assertWidthIsEqualTo(300.0.dp)
+        #endif
+    }
+
+    func testSpringParametersMatchSwiftUI() throws {
+        #if !SKIP
+        throw XCTSkip("Compose animation specs are Android-only")
+        #else
+        // Read from SwiftUI's `Spring.stiffness` and `dampingRatio`
+        for (spring, stiffness, dampingRatio) in [(Spring.smooth, 157.91, 1.0), (Spring.snappy, 157.91, 0.85), (Spring.bouncy, 157.91, 0.7), (Spring(bounce: -0.3), 486.63, 1.4286), (Spring(bounce: 1.1), 157.91, 0.0), (Spring(settlingDuration: 1.0, dampingRatio: 0.7), 96.82, 0.7), (Spring(settlingDuration: 1.0, dampingRatio: 2.0), 85.26, 1.0)] {
+            let spec = spring.asAnimationSpec() as! androidx.compose.animation.core.SpringSpec<Any>
+            XCTAssertEqual(Double(spec.stiffness), stiffness, accuracy: 0.01)
+            XCTAssertEqual(Double(spec.dampingRatio), dampingRatio, accuracy: 0.0001)
+        }
+        #endif
+    }
+
+    func testSpringWaitsForItsDelay() throws {
+        #if !SKIP
+        throw XCTSkip("Compose mainClock animation testing is Android-only")
+        #else
+        animateSize(with: .spring.delay(1.0))
+        composeRule.mainClock.advanceTimeBy(800)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("animated-rect").assertWidthIsEqualTo(100.0.dp)
+        composeRule.mainClock.advanceTimeBy(2000)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("animated-rect").assertWidthIsEqualTo(300.0.dp)
+        #endif
+    }
+
+    func testRepeatedSpringRepeats() throws {
+        #if !SKIP
+        throw XCTSkip("Compose animation specs are Android-only")
+        #else
+        XCTAssertTrue(Animation.spring.repeatForever().isInfinite)
+        XCTAssertTrue(Animation.spring.delay(1.0).repeatForever().isInfinite)
+        #endif
+    }
+
+    #if SKIP
+    private func animateSize(with animation: Animation) {
+        composeRule.mainClock.autoAdvance = false
+        let sizeState = State(initialValue: 100.0)
+        composeRule.setContent {
+            ResizableRectangle(size: sizeState).Compose()
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        withAnimation(animation) {
+            sizeState.wrappedValue = 300.0
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+    }
+    #endif
+
     /// Without `withAnimation` the same state change must snap — the frame width has no
     /// captured transaction and no environment animation, so it should land at the new value
     /// without interpolation. We leave `autoAdvance = true` here so the snap-related coroutine

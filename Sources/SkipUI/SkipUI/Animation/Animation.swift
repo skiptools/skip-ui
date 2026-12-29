@@ -11,9 +11,11 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.AnimationVector4D
 import androidx.compose.animation.core.DurationBasedAnimationSpec
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.InfiniteRepeatableSpec
 import androidx.compose.animation.core.RepeatableSpec
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.StartOffsetType
 import androidx.compose.animation.core.TweenSpec
@@ -562,6 +564,8 @@ public struct Animation : Hashable {
             return Animation(spec: RepeatableSpec(repeatableSpec.iterations, repeatableSpec.animation, repeatableSpec.repeatMode, StartOffset(Int(delay * 1000.0), StartOffsetType.Delay)))
         } else if let repeatableSpec = spec as? InfiniteRepeatableSpec<Any> {
             return Animation(spec: InfiniteRepeatableSpec(repeatableSpec.animation, repeatableSpec.repeatMode, StartOffset(Int(delay * 1000.0), StartOffsetType.Delay)))
+        } else if let springSpec = spec as? SpringSpec<Any> {
+            return Animation(spec: DelayedAnimationSpec(Int(delay * 1000.0), springSpec))
         } else {
             return self // Cannot delay
         }
@@ -581,6 +585,10 @@ public struct Animation : Hashable {
         } else if let repeatableSpec = spec as? InfiniteRepeatableSpec<Any>, let tweenSpec = repeatableSpec.animation as? TweenSpec<Any> {
             let speedSpec = TweenSpec<Any>(Int(tweenSpec.durationMillis / speed), tweenSpec.delay, tweenSpec.easing)
             return Animation(spec: InfiniteRepeatableSpec(speedSpec, repeatableSpec.repeatMode, repeatableSpec.initialStartOffset))
+        } else if let springSpec = spec as? SpringSpec<Any> {
+            return Animation(spec: Self.speedSpring(springSpec, speed))
+        } else if let delayedSpec = spec as? DelayedAnimationSpec<Any> {
+            return Animation(spec: DelayedAnimationSpec(delayedSpec.delayMillis, Self.speedSpring(delayedSpec.animation, speed)))
         } else {
             return self // Cannot delay
         }
@@ -589,10 +597,24 @@ public struct Animation : Hashable {
         #endif
     }
 
+    #if SKIP
+    private var durationBasedSpec: DurationBasedAnimationSpec<Any>? {
+        let delayedSpec = spec as? DelayedAnimationSpec<Any>
+        guard let springSpec = delayedSpec?.animation ?? (spec as? SpringSpec<Any>) else {
+            return spec as? DurationBasedAnimationSpec<Any>
+        }
+        return TweenSpec(Int(2000.0 * Double.pi / sqrt(Double(springSpec.stiffness))), delayedSpec?.delayMillis ?? 0, EaseInOut)
+    }
+
+    private static func speedSpring(_ springSpec: SpringSpec<Any>, _ speed: Double) -> SpringSpec<Any> {
+        return SpringSpec(springSpec.dampingRatio, springSpec.stiffness * Float(speed * speed), springSpec.visibilityThreshold)
+    }
+    #endif
+
     // SKIP @bridge
     public func repeatCount(_ repeatCount: Int, autoreverses: Bool = true) -> Animation {
         #if SKIP
-        if let durationBasedSpec = spec as? DurationBasedAnimationSpec<Any> {
+        if let durationBasedSpec {
             return Animation(spec: RepeatableSpec(iterations: repeatCount, animation: durationBasedSpec, repeatMode: autoreverses ? RepeatMode.Reverse : RepeatMode.Restart))
         } else {
             return self
@@ -605,7 +627,7 @@ public struct Animation : Hashable {
     // SKIP @bridge
     public func repeatForever(autoreverses: Bool = true) -> Animation {
         #if SKIP
-        if let durationBasedSpec = spec as? DurationBasedAnimationSpec<Any> {
+        if let durationBasedSpec {
             return Animation(spec: InfiniteRepeatableSpec(animation: durationBasedSpec, repeatMode: autoreverses ? RepeatMode.Reverse : RepeatMode.Restart))
         } else {
             return self
