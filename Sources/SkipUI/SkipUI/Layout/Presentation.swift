@@ -55,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -162,7 +161,7 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         let onDismissRequest = {
             isPresented.set(false)
         }
-        let usesLightSystemBars = MaterialTheme.colorScheme.background.luminance() >= 0.5
+        let usesLightSystemBars = ColorScheme.fromMaterialTheme() == ColorScheme.light
         let properties = ModalBottomSheetProperties(
             isAppearanceLightStatusBars: usesLightSystemBars,
             isAppearanceLightNavigationBars: usesLightSystemBars,
