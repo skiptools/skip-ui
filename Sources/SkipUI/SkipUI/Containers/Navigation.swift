@@ -1973,7 +1973,8 @@ public struct NavigationLink : View, Renderable {
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
         let isEnabled = (value != nil || destination != nil) && EnvironmentValues.shared.isEnabled
-        Button.RenderButton(label: label, context: context, isEnabled: isEnabled, action: navigationAction())
+        let press = rememberNavigationPress(isEnabled && LocalNavigator.current != nil)
+        Button.RenderButton(label: label, context: context, isEnabled: isEnabled, navigationPress: press, action: navigationAction(press: press))
     }
 
     @Composable override func shouldRenderListItem(context: ComposeContext) -> (Bool, (() -> Void)?) {
@@ -2009,7 +2010,7 @@ public struct NavigationLink : View, Renderable {
         Icon(imageVector: isRTL ? Icons.Outlined.KeyboardArrowLeft : Icons.Outlined.KeyboardArrowRight, contentDescription: nil, tint: MaterialTheme.colorScheme.outlineVariant)
     }
 
-    @Composable internal func navigationAction() -> () -> Void {
+    @Composable internal func navigationAction(press: NavigationPress? = nil) -> () -> Void {
         let navigator = LocalNavigator.current
         return {
             // Hack to prevent multiple quick taps from pushing duplicate entries
@@ -2023,6 +2024,7 @@ public struct NavigationLink : View, Renderable {
             if navigator?.navigateInSplitView(to: value, destination: destination) == true {
                 return
             }
+            press?.stop()
             if let value {
                 navigator?.navigate(to: value)
             } else if let destination {

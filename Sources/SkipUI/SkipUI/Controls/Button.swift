@@ -141,7 +141,7 @@ public struct Button : View, Renderable {
     }
 
     /// Render a button in the current style.
-    @Composable static func RenderButton(label: View, context: ComposeContext, role: ButtonRole? = nil, isEnabled: Bool = EnvironmentValues.shared.isEnabled, action: () -> Void) {
+    @Composable static func RenderButton(label: View, context: ComposeContext, role: ButtonRole? = nil, isEnabled: Bool = EnvironmentValues.shared.isEnabled, navigationPress: NavigationPress? = nil, action: () -> Void) {
         let stackedStyle = EnvironmentValues.shared._buttonStyle
         let isHitTestingEnabled = EnvironmentValues.shared._isHitTestingEnabled
         if let stackedStyle, !stackedStyle.isBuiltin {
@@ -201,6 +201,8 @@ public struct Button : View, Renderable {
                 var options = Material3ButtonOptions(onClick: action, modifier: modifier, enabled: isEnabled && isHitTestingEnabled, shape: ButtonDefaults.shape, colors: colors, elevation: ButtonDefaults.buttonElevation())
                 if let updateOptions = EnvironmentValues.shared._material3Button {
                     options = updateOptions(options)
+                } else if let navigationPress {
+                    options = navigationPress.button(options)
                 }
                 let placement = EnvironmentValues.shared._placement
                 let contentContext = context.content()
@@ -217,7 +219,7 @@ public struct Button : View, Renderable {
             case is M3TextButtonStyle:
                 RenderM3TextButton(label: label, context: context.content(modifier: modifier), role: role, isPlain: false, isEnabled: isEnabled, action: action)
             default:
-                RenderTextButton(label: label, context: context.content(modifier: modifier), role: role, isEnabled: isEnabled, action: action)
+                RenderTextButton(label: label, context: context.content(modifier: modifier), role: role, isEnabled: isEnabled, navigationPress: navigationPress, action: action)
             }
         }
     }
@@ -274,7 +276,7 @@ public struct Button : View, Renderable {
     ///
     /// - Parameters:
     ///   - action: Pass nil if the given modifier already includes `clickable`
-    @Composable static func RenderTextButton(label: View, context: ComposeContext, role: ButtonRole? = nil, isPlain: Bool = false, isEnabled: Bool = EnvironmentValues.shared.isEnabled, action: (() -> Void)? = nil) {
+    @Composable static func RenderTextButton(label: View, context: ComposeContext, role: ButtonRole? = nil, isPlain: Bool = false, isEnabled: Bool = EnvironmentValues.shared.isEnabled, navigationPress: NavigationPress? = nil, action: (() -> Void)? = nil) {
         let isHitTestingEnabled = EnvironmentValues.shared._isHitTestingEnabled
         var foregroundStyle: ShapeStyle
         if role == .destructive {
@@ -289,7 +291,11 @@ public struct Button : View, Renderable {
 
         var modifier = context.modifier
         if let action, isHitTestingEnabled {
-            modifier = modifier.clickable(onClick: action, enabled: isEnabled, role: androidx.compose.ui.semantics.Role.Button)
+            if let navigationPress {
+                modifier = navigationPress.clickable(modifier, action)
+            } else {
+                modifier = modifier.clickable(onClick: action, enabled: isEnabled, role: androidx.compose.ui.semantics.Role.Button)
+            }
         }
         let contentContext = context.content(modifier: modifier)
 
