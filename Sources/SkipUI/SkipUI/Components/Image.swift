@@ -519,7 +519,6 @@ public struct Image : View, Renderable, Equatable {
         case "person.crop.circle": return "Icons.Outlined.AccountCircle" //􀉭
         case "plus.circle.fill": return "Icons.Outlined.AddCircle" //􀁍
         case "plus": return "Icons.Outlined.Add" //􀅼
-        case "archivebox": return "Icons.Outlined.Archive" //􀈭
         case "arrow.left": return "Icons.Outlined.ArrowBack" //􀄪
         case "arrow.down": return "Icons.Outlined.ArrowDownward" //􀄩
         case "arrowtriangle.down.fill": return "Icons.Outlined.ArrowDropDown" //􀄥
@@ -555,6 +554,7 @@ public struct Image : View, Renderable, Equatable {
         case "house": return "Icons.Outlined.Home" //􀎞
         case "tray": return "Icons.Outlined.Inbox" //􀈣
         case "info.circle": return "Icons.Outlined.Info" //􀅴
+        case "archivebox": return "Icons.Outlined.Inventory2" //􀈭
         case "chevron.down": return "Icons.Outlined.KeyboardArrowDown" //􀆈
         case "chevron.left": return "Icons.Outlined.KeyboardArrowLeft" //􀆉
         case "chevron.right": return "Icons.Outlined.KeyboardArrowRight" //􀆊
@@ -634,7 +634,6 @@ public struct Image : View, Renderable, Equatable {
         case "Icons.Outlined.AccountCircle": return Icons.Outlined.AccountCircle
         case "Icons.Outlined.AddCircle": return Icons.Outlined.AddCircle
         case "Icons.Outlined.Add": return Icons.Outlined.Add
-        case "Icons.Outlined.Archive": return Icons.Outlined.Archive
         case "Icons.Outlined.ArrowBack": return Icons.Outlined.ArrowBack // Compose 1.6 TODO: Icons.AutoMirrored.Outlined.ArrowBack
         case "Icons.Outlined.ArrowDownward": return Icons.Outlined.ArrowDownward
         case "Icons.Outlined.ArrowDropDown": return Icons.Outlined.ArrowDropDown
@@ -672,6 +671,7 @@ public struct Image : View, Renderable, Equatable {
         case "Icons.Outlined.Home": return Icons.Outlined.Home
         case "Icons.Outlined.Inbox": return Icons.Outlined.Inbox
         case "Icons.Outlined.Info": return Icons.Outlined.Info
+        case "Icons.Outlined.Inventory2": return Icons.Outlined.Inventory2
         case "Icons.Outlined.KeyboardArrowDown": return Icons.Outlined.KeyboardArrowDown
         case "Icons.Outlined.KeyboardArrowLeft": return Icons.Outlined.KeyboardArrowLeft // Compose 1.6 TODO: Icons.AutoMirrored.Outlined.KeyboardArrowLeft
         case "Icons.Outlined.KeyboardArrowRight": return Icons.Outlined.KeyboardArrowRight // Compose 1.6 TODO: Icons.AutoMirrored.Outlined.KeyboardArrowRight
