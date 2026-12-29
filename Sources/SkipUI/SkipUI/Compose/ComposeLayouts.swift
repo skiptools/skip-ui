@@ -245,7 +245,8 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     let expandedTopPx = safeArea.safeBoundsPx.top - Float(expansionTop)
     EnvironmentValues.shared.setValues {
         $0.set_safeArea(contentSafeArea)
-        if expansionTop > 0 {
+        // Adding a new provider invalidates the entire subtree. Only clear a bar we inherited.
+        if floatingTopBar != nil {
             // Our content no longer moves with the bar
             $0.set_floatingTopBar(nil)
         }
