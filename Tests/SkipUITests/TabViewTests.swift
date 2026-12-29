@@ -5,6 +5,8 @@ import XCTest
 #if SKIP
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -14,9 +16,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -67,6 +72,28 @@ final class TabViewTests: SkipUITestCase {
         composeRule.onNodeWithText("Other content").assertIsDisplayed()
         tap("Main")
         composeRule.onNodeWithText("Count: 1").assertIsDisplayed()
+    }
+
+    /// Material draws a badge's count in `onError`, which is dark over the dark scheme's light `error`.
+    func testBadgeCountContrastsInDarkMode() throws {
+        composeRule.setContent {
+            MaterialTheme(colorScheme: darkColorScheme()) {
+                TabView {
+                    Text("Home content")
+                        .tabItem { Label("Home", systemImage: "house") }
+                        .badge(8)
+                }
+                .Compose()
+            }
+        }
+        let pixels = composeRule.onNodeWithText("8", useUnmergedTree: true).captureToImage().toPixelMap()
+        var darkest = Float(1.0)
+        for x in 0..<pixels.width {
+            for y in 0..<pixels.height {
+                darkest = min(darkest, pixels[x, y].luminance())
+            }
+        }
+        XCTAssertLessThan(darkest, Float(0.2))
     }
 
     /// A bar is wider than tall; a rail is taller than wide.
