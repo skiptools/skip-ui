@@ -490,6 +490,64 @@ class NavigationRetentionTests {
         checkFirstDragFrame(evict = true)
     }
 
+    @Test fun commitContinuesOnTheFrameAfterTheLastDrag() {
+        checkRelease(commit = true)
+    }
+
+    @Test fun cancelContinuesOnTheFrameAfterAReversal() {
+        checkRelease(commit = false)
+    }
+
+    @Test fun oneStationaryFrameEndsTheDragHandoff() {
+        checkRelease(commit = true, heldFrames = 1)
+    }
+
+    @Test fun releasingAfterAHoldDoesNotCountThePauseAsAnimationTime() {
+        checkRelease(commit = true, heldFrames = 32)
+    }
+
+    @Test fun finalSampleBeforeReleaseGetsItsOwnFrame() {
+        checkRelease(commit = true, finalSample = .48f)
+    }
+
+    private fun checkRelease(commit: Boolean, heldFrames: Int = 0, finalSample: Float? = null) {
+        show()
+        detail(1)
+        val detail = rule.onNodeWithTag("Detail 1")
+        val width = detail.fetchSemanticsNode().size.width.toFloat()
+        fun position() = detail.fetchSemanticsNode().positionInRoot.x / width
+        change { input.backStarted(event(0f)) }
+        rule.mainClock.autoAdvance = false
+        fun send(action: () -> Unit) {
+            rule.runOnUiThread {
+                action()
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+        }
+        fun frame(action: () -> Unit) {
+            send(action)
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+        }
+        frame { input.backProgressed(event(if (commit) .35f else .45f)) }
+        frame { input.backProgressed(event(.4f)) }
+        assertEquals(.4f, position(), .005f)
+        repeat(heldFrames) { rule.mainClock.advanceTimeByFrame() }
+        assertEquals(.4f, position(), .005f)
+        if (finalSample != null) send { input.backProgressed(event(finalSample)) }
+        frame { if (commit) input.backCompleted() else input.backCancelled() }
+        val delta = (position() - .4f) * (if (commit) 1 else -1)
+        when {
+            finalSample != null -> assertEquals(finalSample, position(), .005f)
+            heldFrames > 0 -> assertTrue("Jump after hold: $delta", delta in 0f..0.1f)
+            else -> assertTrue("Expected one step toward the endpoint, got $delta", delta in 0.01f..0.1f)
+        }
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertEquals(if (commit) 0 else 1, path.value.count)
+        rule.onNodeWithTag(if (commit) "Root" else "Detail 1").assertIsDisplayed()
+    }
+
     private fun event(progress: Float) = NavigationEvent(
         touchX = 10f + 600f * progress, touchY = 600f,
         progress = progress, swipeEdge = NavigationEvent.EDGE_LEFT

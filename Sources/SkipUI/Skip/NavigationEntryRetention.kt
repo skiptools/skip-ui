@@ -4,8 +4,10 @@ package skip.ui
 
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
+import androidx.compose.animation.core.AnimationConstants.UnspecifiedTime
+import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -193,11 +195,18 @@ internal fun RetainedNavDisplay(
     LaunchedEffect(progress) {
         if (target == null) return@LaunchedEffect
         if (!warm) placed.await()
+        var dragFrame = UnspecifiedTime
         suspend fun slideTo(goal: Float) {
             val start = progress.floatValue
+            val startFrame = dragFrame
+            dragFrame = UnspecifiedTime
             if (goal != start) {
                 val spec = tween<Float>((280 * abs(goal - start)).toInt(), easing = slide)
-                animate(start, goal, animationSpec = spec) { value, _ -> progress.floatValue = value }
+                // Continue from a moving drag without replaying its last position for a frame.
+                val motion = AnimationState(initialValue = start, lastFrameTimeNanos = startFrame)
+                motion.animateTo(goal, spec, sequentialAnimation = startFrame != UnspecifiedTime) {
+                    progress.floatValue = value
+                }
             }
         }
         suspend fun settle(goal: Float) {
@@ -231,7 +240,17 @@ internal fun RetainedNavDisplay(
                 BackPhase.Tracking -> {
                     if (warm) {
                         snapshotFlow { (events.transitionState as? InProgress)?.latestEvent?.progress }
-                            .collect { sample -> if (sample != null) progress.floatValue = sample }
+                            .collectLatest { sample ->
+                                // Idle arrives with release. Leave its timestamp for slideTo.
+                                if (sample != null && sample != progress.floatValue) {
+                                    progress.floatValue = sample
+                                    // Only continue from a sample that reached a frame. A
+                                    // stationary frame (a hold) starts a fresh clock on release.
+                                    dragFrame = UnspecifiedTime
+                                    withFrameNanos { dragFrame = it }
+                                    withFrameNanos { dragFrame = UnspecifiedTime }
+                                }
+                            }
                         return@collectLatest
                     }
                     // Catch up in either direction after a costly first layout. Sleep at a held position.
