@@ -2,7 +2,9 @@
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.liveRegion
@@ -500,9 +502,28 @@ extension View {
         return self
     }
 
-    @available(*, unavailable)
-    public func accessibilityElement(children: AccessibilityChildBehavior = .ignore) -> some View {
+    public func accessibilityElement(children: AccessibilityChildBehavior = .ignore) -> any View {
+        #if SKIP
+        // Accessibility modifiers applied after this one come earlier in the Compose modifier chain, so they
+        // describe the new element: clearing semantics only removes what the content itself provides
+        return ModifiedContent(content: self, modifier: RenderModifier(role: .accessibility) {
+            switch children {
+            case .ignore:
+                return $0.modifier.clearAndSetSemantics { }
+            case .combine:
+                return $0.modifier.semantics(mergeDescendants: true) { }
+            case .contain:
+                return $0.modifier.semantics { isTraversalGroup = true }
+            }
+        })
+        #else
         return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func accessibilityElement(bridgedChildren: Int) -> any View {
+        return accessibilityElement(children: AccessibilityChildBehavior(rawValue: bridgedChildren) ?? .ignore)
     }
 
     @available(*, unavailable)
@@ -528,8 +549,10 @@ public enum AccessibilityAdjustmentDirection : Hashable {
     case decrement
 }
 
-public enum AccessibilityChildBehavior : Hashable {
-    case ignore, contain, combine
+public enum AccessibilityChildBehavior : Int, Hashable {
+    case ignore = 0 // For bridging
+    case contain = 1 // For bridging
+    case combine = 2 // For bridging
 }
 
 public struct AccessibilityCustomContentKey : Equatable {
