@@ -85,8 +85,11 @@ public struct Toggle : View, Renderable {
             colors = SwitchDefaults.colors()
         }
         if EnvironmentValues.shared._labelsHidden {
-            PaddingLayout(padding: EdgeInsets(top: -6.0, leading: 0.0, bottom: -6.0, trailing: 0.0), context: context) { context in
-                Switch(modifier: context.modifier, checked: isOn.wrappedValue, onCheckedChange: { isOn.wrappedValue = $0 }, enabled: EnvironmentValues.shared.isEnabled, colors: colors)
+            // The switch takes the toggle's modifiers itself, so that its accessibility label names the control
+            // TalkBack focuses. PaddingLayout would give them to the box around it.
+            let switchModifier = context.modifier
+            PaddingLayout(padding: EdgeInsets(top: -6.0, leading: 0.0, bottom: -6.0, trailing: 0.0), context: context.content()) { _ in
+                Switch(modifier: switchModifier, checked: isOn.wrappedValue, onCheckedChange: { isOn.wrappedValue = $0 }, enabled: EnvironmentValues.shared.isEnabled, colors: colors)
             }
         } else {
             let contentContext = context.content()
@@ -283,7 +286,7 @@ extension View {
 
 #if SKIP
 /// A toggle style set in the environment, along with the style that it overrides.
-final class StackedToggleStyle {
+final class StackedToggleStyle: Equatable {
     let style: Any
     let parent: StackedToggleStyle?
     let source: ToggleStyleModifier
@@ -292,6 +295,14 @@ final class StackedToggleStyle {
         self.style = style
         self.parent = parent
         self.source = source
+    }
+
+    static func ==(lhs: StackedToggleStyle, rhs: StackedToggleStyle) -> Bool {
+        return lhs.source === rhs.source && lhs.parent == rhs.parent
+    }
+
+    override func hashCode() -> Int {
+        return System.identityHashCode(source) * 31 + (parent?.hashCode() ?? 0)
     }
 
     /// Whether this is a built-in style, which renders natively rather than through `makeBody`.
@@ -307,7 +318,7 @@ final class ToggleStyleModifier: EnvironmentModifier {
         self.style = style
         super.init()
         self.action = { environment in
-            let parent = environment._toggleStyleToStackOn()
+            let parent = environment._toggleStyle
             // Re-applying this modifier within its own scope must not make the style its own parent
             if parent?.source !== self {
                 environment.set_toggleStyle(StackedToggleStyle(style: style, parent: parent, source: self))

@@ -84,11 +84,11 @@ extension Modifier {
     /// For internal use.
     func applyNonExpandingFlexibleWidth(ideal: Float? = nil, min: Float? = nil, max: Float? = nil) -> Modifier {
         if let min, min! > Float(0), let max, max! >= Float(0) {
-            return requiredWidthIn(min: min!.dp, max: max!.dp)
+            return cappedSizeIn(min: min!, max: max!, vertical: false)
         } else if let min, min! > Float(0) {
             return requiredWidthIn(min: min!.dp)
         } else if let max, max! >= Float(0) {
-            return requiredWidthIn(max: max!.dp)
+            return cappedSizeIn(min: nil, max: max!, vertical: false)
         } else {
             return self
         }
@@ -97,11 +97,11 @@ extension Modifier {
     /// For internal use.
     func applyNonExpandingFlexibleHeight(ideal: Float? = nil, min: Float? = nil, max: Float? = nil) -> Modifier {
         if let min, min! > Float(0), let max, max! >= Float(0) {
-            return requiredHeightIn(min: min!.dp, max: max!.dp)
+            return cappedSizeIn(min: min!, max: max!, vertical: true)
         } else if let min, min! > Float(0) {
             return requiredHeightIn(min: min!.dp)
         } else if let max, max! >= Float(0) {
-            return requiredHeightIn(max: max!.dp)
+            return cappedSizeIn(min: nil, max: max!, vertical: true)
         } else {
             return self
         }

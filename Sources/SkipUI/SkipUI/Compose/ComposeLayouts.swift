@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /// Compose a view with the given frame.
 @Composable func FrameLayout(content: Renderable, context: ComposeContext, width: CGFloat?, height: CGFloat?, alignment: Alignment) {
@@ -148,8 +149,12 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
 /// Layout the given view to ignore the given safe areas.
 @Composable func IgnoresSafeAreaLayout(content: Renderable, context: ComposeContext, expandInto: Edge.Set, logTag: String = "") {
     ComposeContainer(modifier: context.modifier) { modifier in
-        IgnoresSafeAreaLayout(expandInto: expandInto, checkEdges: expandInto, modifier: modifier, logTag: logTag) { _, _ in
-            content.Render(context.content())
+        let extendsBackground = content is Color && expandInto.contains(Edge.Set.bottom)
+        IgnoresSafeAreaLayout(expandInto: expandInto, checkEdges: expandInto, modifier: modifier, preservesEdgesDuringScale: extendsBackground || expandInto.contains(Edge.Set.top), logTag: logTag) { _, edges in
+            let overflow = sheetOverflow(isBottomAdjacent: extendsBackground && edges.contains(Edge.Set.bottom))
+            let pixels = with(LocalDensity.current) { overflow.roundToPx() }
+            let backgroundModifier = pixels > 0 ? extendingSheetViewport(Modifier, overflowPixels: pixels) : Modifier
+            content.Render(context: context.content(modifier: backgroundModifier))
         }
     }
 }
@@ -233,9 +238,18 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     let contentSafeBounds = Rect(top: safeTop, left: safeLeft, bottom: safeBottom, right: safeRight)
     // Content may no longer scroll beneath any part of the safe area that we expanded into
     let contentScrollableBounds = Rect(top: min(scrollable.top, safeTop), left: min(scrollable.left, safeLeft), bottom: max(scrollable.bottom, safeBottom), right: max(scrollable.right, safeRight))
-    let contentSafeArea = SafeArea(presentation: safeArea.presentationBoundsPx, safe: contentSafeBounds, absoluteSystemBars: safeArea.absoluteSystemBarEdges, scrollable: contentScrollableBounds)
+    let contentSafeArea = SafeArea(presentation: safeArea.presentationBoundsPx, safe: contentSafeBounds, absoluteSystemBars: safeArea.absoluteSystemBarEdges, scrollable: contentScrollableBounds, presentationLayout: safeArea.presentationLayout, rootRelativeEdges: safeArea.rootRelativeEdges)
+    // While a floating top bar slides away, the content beneath it moves up to take back its space. Reaching beneath
+    // the bar, we undo that move as we lay out, so that we stay in place and what we expand into never moves
+    let floatingTopBar = expansionTop > 0 ? EnvironmentValues.shared._floatingTopBar : nil
+    let expandedTopPx = safeArea.safeBoundsPx.top - Float(expansionTop)
     EnvironmentValues.shared.setValues {
         $0.set_safeArea(contentSafeArea)
+        // Adding a new provider invalidates the entire subtree. Only clear a bar we inherited.
+        if floatingTopBar != nil {
+            // Our content no longer moves with the bar
+            $0.set_floatingTopBar(nil)
+        }
         return ComposeResult.ok
     } in: {
         Layout(modifier: modifier.onGloballyPositioned { coordinates in
@@ -253,7 +267,8 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
                 }
             }
             let probeEdges = expandInto.union(checkEdges).union(scrollInto)
-            let newEdges = adjacentSafeAreaEdges(bounds: bounds, safeArea: safeArea, isRTL: isRTL, checkEdges: probeEdges, bottomTolerancePx: effectiveBottomAdjacencyTolerancePx)
+            // Our bounds are from this layout pass, so compare them with the safe area as of this pass too
+            let newEdges = adjacentSafeAreaEdges(bounds: bounds, safeBounds: safeArea.currentSafeBoundsPx(), isRTL: isRTL, checkEdges: probeEdges, bottomTolerancePx: effectiveBottomAdjacencyTolerancePx)
             if !logTag.isEmpty {
                 let previous = edgesState.value
                 if newEdges != previous {
@@ -273,6 +288,11 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
             // maxHeight == Constraints.Infinity, and adding the expansion overflows Int to a
             // negative value, crashing Constraints.copy. Preserve Infinity and never go below
             // the min constraints
+            var floatingTopBarSlide = 0
+            if let floatingTopBar, expandedTopPx < floatingTopBar.safeTopPx.value - Float(0.5) {
+                floatingTopBarSlide = min(expansionTop, floatingTopBar.slidePx.roundToInt())
+            }
+            let expansionTop = expansionTop - floatingTopBarSlide
             let updatedConstraints = constraints.copy(maxWidth: constraint(constraints.maxWidth, adding: expansionLeft + expansionRight, atLeast: constraints.minWidth), maxHeight: constraint(constraints.maxHeight, adding: expansionTop + expansionBottom, atLeast: constraints.minHeight))
             let targetPlaceables = measurables.map { $0.measure(updatedConstraints) }
             // Report our unexpanded size and draw the target beyond our bounds. Reporting the expanded size relies on the
@@ -289,26 +309,26 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     }
 }
 
-private func adjacentSafeAreaEdges(bounds: Rect, safeArea: SafeArea, isRTL: Bool, checkEdges: Edge.Set, bottomTolerancePx: Float = Float(0.1)) -> Edge.Set {
+private func adjacentSafeAreaEdges(bounds: Rect, safeBounds: Rect, isRTL: Bool, checkEdges: Edge.Set, bottomTolerancePx: Float = Float(0.1)) -> Edge.Set {
     var edges: Edge.Set = []
-    if checkEdges.contains(Edge.Set.top), bounds.top <= safeArea.safeBoundsPx.top + 0.1 {
+    if checkEdges.contains(Edge.Set.top), bounds.top <= safeBounds.top + 0.1 {
         edges.insert(Edge.Set.top)
     }
-    if checkEdges.contains(Edge.Set.bottom), bounds.bottom >= safeArea.safeBoundsPx.bottom - bottomTolerancePx {
+    if checkEdges.contains(Edge.Set.bottom), bounds.bottom >= safeBounds.bottom - bottomTolerancePx {
         edges.insert(Edge.Set.bottom)
     }
     if isRTL {
-        if checkEdges.contains(Edge.Set.leading), bounds.right >= safeArea.safeBoundsPx.right - 0.1 {
+        if checkEdges.contains(Edge.Set.leading), bounds.right >= safeBounds.right - 0.1 {
             edges.insert(Edge.Set.leading)
         }
-        if checkEdges.contains(Edge.Set.trailing), bounds.left <= safeArea.safeBoundsPx.left + 0.1 {
+        if checkEdges.contains(Edge.Set.trailing), bounds.left <= safeBounds.left + 0.1 {
             edges.insert(Edge.Set.trailing)
         }
     } else {
-        if checkEdges.contains(Edge.Set.leading), bounds.left <= safeArea.safeBoundsPx.left + 0.1 {
+        if checkEdges.contains(Edge.Set.leading), bounds.left <= safeBounds.left + 0.1 {
             edges.insert(Edge.Set.leading)
         }
-        if checkEdges.contains(Edge.Set.trailing), bounds.right >= safeArea.safeBoundsPx.right - 0.1 {
+        if checkEdges.contains(Edge.Set.trailing), bounds.right >= safeBounds.right - 0.1 {
             edges.insert(Edge.Set.trailing)
         }
     }
