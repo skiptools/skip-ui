@@ -1,6 +1,7 @@
 // Copyright 2023–2026 Skip
 #if !SKIP_BRIDGE
 #if SKIP
+import Foundation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -10,13 +11,8 @@ import androidx.compose.runtime.ProvidedValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlin.reflect.full.companionObjectInstance
 import kotlinx.coroutines.flow.collect
@@ -68,29 +64,26 @@ final class PreferenceValues {
 
     /// Update the value of the given preference, as if by calling .preference(key:value:).
     @Composable func contribute(context: ComposeContext, key: Any, value: Any?) {
-        let current = collector(key: key)
-        // Leave the effect entirely when disabled. A restored ID can belong to the live
-        // page, so a preview must neither update it nor install a disposal hook for it.
-        if current?.isEnabled?() == false {
+        guard let collector = PreferenceValues.shared.collector(key: key) else {
+            return
+        }
+        // A preview must neither contribute nor install a disposal hook.
+        if collector.isEnabled?() == false {
             return
         }
         // Match the lifetime of the collector. TabView rebuilds its nodes on restore.
-        let id: MutableState<Int?>
+        let id: String
         if key == TabBarPreferenceKey.self {
-            id = remember { mutableStateOf<Int?>(nil) }
+            id = remember { UUID().uuidString }
         } else {
-            id = rememberSaveable(stateSaver: context.stateSaver as! Saver<Int?, Any>) { mutableStateOf<Int?>(nil) }
+            id = rememberSaveable { UUID().uuidString }
         }
-        let collector = rememberUpdatedState(current)
-        if let collector = collector.value {
-            // A side effect is required to ensure that a state change during composition causes a recomposition
-            SideEffect {
-                id.value = collector.contribute(value, id: id.value)
-            }
+        SideEffect {
+            collector.contribute(value, id: id)
         }
-        DisposableEffect(true) {
+        DisposableEffect(collector.state) {
             onDispose {
-                collector.value?.erase(id: id.value)
+                collector.erase(id: id)
             }
         }
     }
@@ -110,33 +103,25 @@ struct PreferenceCollector<Value> {
         self.isEnabled = isEnabled
     }
 
-    /// Contribute a value to the collected preference.
-    ///
-    /// - Parameter id: The id of this value in the value chain, or nil if no id has been assigned.
-    /// - Returns: The id to use for future contributions.
-    func contribute(_ value: Value, id: Int?) -> Int {
+    /// Update a restored or existing node in place to preserve reduction order.
+    func contribute(_ value: Value, id: String) {
         var preference = state.value
-        guard let id, let index = preference.nodes.firstIndex(where: { $0.id == id }) else {
-            let maxID = preference.nodes.reduce(-1) { result, node in
-                return max(result, node.id)
-            }
-            let nextID = maxID + 1
-            preference.nodes.append(PreferenceNode(id: nextID, value: value))
-            state.value = preference
-            return nextID
+        let node = PreferenceNode(id: id, value: value)
+        if let index = preference.nodes.firstIndex(where: { $0.id == id }) {
+            preference.nodes[index] = node
+        } else {
+            preference.nodes.append(node)
         }
-        preference.nodes[index] = PreferenceNode(id: id, value: value)
         state.value = preference
-        return id
     }
 
     /// Remove the contribution by the given id.
-    func erase(id: Int?) {
+    func erase(id: String) {
         guard isErasable else {
             return
         }
         var preference = state.value
-        if let id, let index = preference.nodes.firstIndex(where: { $0.id == id }) {
+        if let index = preference.nodes.firstIndex(where: { $0.id == id }) {
             preference.nodes.remove(at: index)
             state.value = preference
         }
@@ -179,7 +164,7 @@ struct PreferenceCollector<Value> {
 }
 
 struct PreferenceNode<Value>: Equatable {
-    let id: Int
+    let id: String
     let value: Value
 
     public static func ==(lhs: PreferenceNode<Value>, rhs: PreferenceNode<Value>) -> Bool {

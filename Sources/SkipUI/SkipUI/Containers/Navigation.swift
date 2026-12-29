@@ -1385,27 +1385,25 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
 struct NavigationDestinationItemWrapper<D: Hashable>: View {
     @Environment(\.dismiss) var dismiss
     let item: Binding<D?>
+    let lastItem: MutableState<D>
     let isBeingDismissedByNavigator: MutableState<Bool>
     let navigationId: MutableState<String?>
     let destination: (D) -> any View
     
     var body: some View {
-        Group {
-            if let itemValue = item.wrappedValue {
-                destination(itemValue)
-            } else {
-                EmptyView()
-            }
-        }
-        .onChange(of: item.wrappedValue, initial: true) { oldValue, newValue in
-            if newValue == nil {
-                if !isBeingDismissedByNavigator.value {
-                    dismiss()
+        // Clearing the binding starts the pop. Keep rendering this presentation's item through exit.
+        destination(item.wrappedValue ?? lastItem.value)
+            .onChange(of: item.wrappedValue, initial: true) { _, newValue in
+                if let newValue {
+                    lastItem.value = newValue
+                } else {
+                    if !isBeingDismissedByNavigator.value {
+                        dismiss()
+                    }
+                    navigationId.value = nil
                 }
-                navigationId.value = nil
+                isBeingDismissedByNavigator.value = false
             }
-            isBeingDismissedByNavigator.value = false
-        }
     }
 }
 
@@ -1542,7 +1540,7 @@ extension View {
                             }
                         }
                     )
-                    let destinationView = NavigationDestinationItemWrapper(item: item, isBeingDismissedByNavigator: isBeingDismissedByNavigator, navigationId: id, destination: destination)
+                    let destinationView = NavigationDestinationItemWrapper(item: item, lastItem: mutableStateOf(itemValue), isBeingDismissedByNavigator: isBeingDismissedByNavigator, navigationId: id, destination: destination)
                     let newId = navigator.navigateToView(destinationView, binding: binding)
                     id.value = newId
                 }
@@ -2321,7 +2319,8 @@ public struct NavigationSplitView : View, Renderable {
 
     /// Render a column inside a navigation stack: its own, or an implicit one that sends its links to the next column.
     @Composable private func RenderColumn(_ builder: ComposeBuilder, columnContext: NavigationSplitViewColumnContext, context: ComposeContext) {
-        let renderables = builder.Evaluate(context: context, options: 0)
+        // We check whether the column is a NavigationStack, so don't hide it in a scope
+        let renderables = builder.Evaluate(context: context, options: EvaluateOptions(isEagerUserViews: true).value)
         let hasOwnStack = renderables.size == 1 && renderables[0].strip() is NavigationStack
         // SKIP INSERT: val providedColumn = LocalNavigationSplitViewColumn provides (if (hasOwnStack) NavigationSplitViewColumnContext(back = columnContext.back, forward = null) else columnContext)
         CompositionLocalProvider(providedColumn) {

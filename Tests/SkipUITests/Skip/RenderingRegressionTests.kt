@@ -3,18 +3,26 @@ package skip.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -408,6 +416,79 @@ class RenderingRegressionTests {
         assertTrue("Rows must have scrolled into view", compositions.containsKey(25))
         val recomposed = compositions.filterValues { it > 1 }
         assertTrue("Visible rows must not recompose when the first visible index changes: $recomposed", recomposed.isEmpty())
+    }
+
+    /** The list expands under the status bar after placement. The header must absorb the offset immediately. */
+    @Test fun initialListHeaderExpansionKeepsRowsStationary() {
+        val positions = mutableListOf<Float>()
+        var evaluations = 0
+        val row = object : View, Renderable {
+            @Composable override fun Render(context: ComposeContext) {
+                Box(Modifier.size(20.dp).onGloballyPositioned { positions.add(it.positionInRoot().y) })
+            }
+        }
+        val list = List(content = {
+            ForEach(skip.lib.arrayOf(0), id = { it }) { _ ->
+                object : View {
+                    override fun body(): View {
+                        evaluations++
+                        return row
+                    }
+                }
+            }
+        })
+        rule.setContent {
+            // Match PresentationRoot with both system bars and a list filling the safe area.
+            val bottom = with(LocalDensity.current) { 300.dp.roundToPx().toFloat() }
+            val area = SafeArea(Rect(0f, 0f, 600f, bottom + 20f), Rect(0f, 48f, 600f, bottom), Edge.Set.vertical)
+            EnvironmentValues.shared.setValues({
+                it.set_safeArea(area)
+                it.set_floatingTopBar(null)
+                ComposeResult.ok
+            }) {
+                Box(Modifier.size(200.dp, 300.dp).padding(top = with(LocalDensity.current) { 48.toDp() })) {
+                    list.Compose()
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertTrue("Row positions during header expansion: $positions", positions.size >= 2 && positions.max() - positions.min() <= 1f)
+        assertTrue("Expected one displayed row and at most one ForEach probe, got $evaluations", evaluations in 1..2)
+    }
+
+    @Test fun gainingWindowFocusWithoutKeyboardDoesNotRecomposeListRows() {
+        val focused = mutableStateOf(false)
+        val compositions = mutableMapOf<Int, Int>()
+        rule.setContent {
+            val original = LocalWindowInfo.current
+            val window = remember {
+                object : WindowInfo by original {
+                    override val isWindowFocused get() = focused.value
+                }
+            }
+            CompositionLocalProvider(LocalWindowInfo provides window) {
+                List(data = 0 until 1, id = { it }) { index ->
+                    LazyRowCompositionProbe(index, compositions)
+                }.Compose()
+            }
+        }
+        rule.runOnIdle { focused.value = true }
+        rule.waitForIdle()
+        assertEquals(mapOf(0 to 1), compositions)
+    }
+
+    @Test fun initialListPlacementDoesNotRecomposeVisibleRows() {
+        val compositions = mutableMapOf<Int, Int>()
+        rule.setContent {
+            Box(Modifier.size(200.dp, 300.dp)) {
+                List(data = 0 until 100, id = { it }) { index ->
+                    LazyRowCompositionProbe(index, compositions)
+                }.Compose()
+            }
+        }
+        rule.waitForIdle()
+        assertTrue("Expected several visible rows", compositions.size >= 3)
+        assertTrue("First placement recomposed rows: $compositions", compositions.values.all { it == 1 })
     }
 
     /** Laying out row content before the row is placed crashes Compose ("LayoutNode N not found in RectList"). */

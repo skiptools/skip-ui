@@ -1932,13 +1932,17 @@ Support levels:
        </td>
     </tr>
     <tr>
-      <td>🟢</td>
+      <td>✅</td>
       <td>
           <details>
               <summary><code>.lineLimit</code></summary>
               <ul>
                   <li>func lineLimit(_ number: Int?) -> some View</li>
                   <li>func lineLimit(_ number: Int, reservesSpace: Bool) -> some View</li>
+                  <li>func lineLimit(_ limit: ClosedRange<Int>) -> some View</li>
+                  <li>func lineLimit(_ limit: Range<Int>) -> some View (Skip Lite only, not in SwiftUI)</li>
+                  <li>func lineLimit(_ limit: PartialRangeFrom<Int>) -> some View (SkipFuse only)</li>
+                  <li>func lineLimit(_ limit: PartialRangeThrough<Int>) -> some View (SkipFuse only)</li>
               </ul>
           </details>      
        </td>
@@ -3403,7 +3407,6 @@ SkipUI fully supports SwiftUI's various layout mechanisms, including `HStack`, `
 
 - Skip never places content in an implicit `VStack`, like SwiftUI sometimes does. Always place multiple views in an explicit stack of the desired type.
 - Expanding elements such as `Spacer` or `.frame(maxWidth: .infinity)` within nested `HStacks` or `VStacks` may measure differently. Try un-nesting stacks to get more SwiftUI-like layout.
-- Views with `.frame(maxWidth:)` or `.frame(maxHeight:)` set to explicit values larger than the parent's actual size may expand beyond the parent container's bounds on Android. To work around this, use a `GeometryReader` to compute the parent's size and set an explicit `.frame(width:)` or `.frame(height:)` instead of `maxWidth` or `maxHeight`. See [Issue #339](https://github.com/skiptools/skip-ui/issues/339).
 
 Note: if your app was developed under an earlier version of Skip and it relies on nuances of older layout behavior, you can apply the Android-only `.layoutImplementationVersion()` modifier. Set this modifier on a `View` hierarchy to simulate the previous behavior:
 
