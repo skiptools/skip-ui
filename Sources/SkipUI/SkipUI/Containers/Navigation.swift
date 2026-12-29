@@ -206,7 +206,7 @@ public struct NavigationStack : View, Renderable {
                             let toolbarContentPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
                             let toolbarContentPreferencesCollector = PreferenceCollector<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self, state: toolbarContentPreferences)
                             let arguments = NavigationEntryArguments(isRoot: true, state: state, safeArea: safeArea, ignoresSafeAreaEdges: ignoresSafeAreaEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
-                            PreferenceValues.shared.collectPreferences([titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
+                            collectEntryPreferences(navigator.value, state: state, collectors: [titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
                                 RenderEntry(navigator: navigator, toolbarContent: toolbarContentPreferences, arguments: arguments, context: context) { context in
                                     root.Compose(context: context)
                                 }
@@ -232,7 +232,7 @@ public struct NavigationStack : View, Renderable {
                                 return ComposeResult.ok
                             } in: {
                                 let arguments = NavigationEntryArguments(isRoot: false, state: state, safeArea: safeArea, ignoresSafeAreaEdges: ignoresSafeAreaEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
-                                PreferenceValues.shared.collectPreferences([titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
+                                collectEntryPreferences(navigator.value, state: state, collectors: [titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
                                     RenderEntry(navigator: navigator, toolbarContent: toolbarContentPreferences, arguments: arguments, context: context) { context in
                                         let destinationArguments = NavigationDestinationArguments(targetValue: targetValue)
                                         RenderDestination(state.destination, arguments: destinationArguments, context: context)
@@ -262,6 +262,23 @@ public struct NavigationStack : View, Renderable {
                 }
             }
         }
+    }
+
+    // NavDisplay composes the previous entry before a predictive pop commits. Keep its
+    // own toolbar and title live, but only let the committed top affect an enclosing tab bar.
+    // Read the stack in the contributor so a push doesn't re-evaluate the root view.
+    // SKIP DECLARE: @Composable private fun collectEntryPreferences(navigator: Navigator, state: Navigator.BackStackState, collectors: Array<PreferenceCollector<*>>, in_: @Composable () -> Unit)
+    @Composable private func collectEntryPreferences(_ navigator: Navigator, state: Navigator.BackStackState, collectors: [PreferenceCollector], in content: @Composable () -> Void) {
+        var scoped = collectors
+        if let parent = PreferenceValues.shared.collector(key: TabBarPreferenceKey.self) {
+            let tabBar = remember(parent, state.id) {
+                PreferenceCollector<Any?>(key: parent.key, state: parent.state, isEnabled: {
+                    parent.isEnabled?() != false && navigator.isViewPresented(id: state.id, asTop: true)
+                })
+            }
+            scoped.append(tabBar)
+        }
+        PreferenceValues.shared.collectPreferences(scoped, in: content)
     }
 
     @Composable private func RenderEntry(navigator: MutableState<Navigator>, toolbarContent: MutableState<Preference<ToolbarContentPreferences>>, arguments: NavigationEntryArguments, context: ComposeContext, content: @Composable (ComposeContext) -> Void) {

@@ -11,6 +11,7 @@ import androidx.compose.runtime.ProvidedValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,17 +65,26 @@ final class PreferenceValues {
 
     /// Update the value of the given preference, as if by calling .preference(key:value:).
     @Composable func contribute(context: ComposeContext, key: Any, value: Any?) {
-        // A saved contributor can outlive its node. Give it an identity independent of the live
-        // nodes so it can reclaim a restored node without overwriting a newer contributor.
-        let id = rememberSaveable { UUID().uuidString }
-        if let collector = PreferenceValues.shared.collector(key: key) {
-            SideEffect {
-                collector.contribute(value, id: id)
-            }
-            DisposableEffect(collector.state) {
-                onDispose {
-                    collector.erase(id: id)
-                }
+        guard let collector = PreferenceValues.shared.collector(key: key) else {
+            return
+        }
+        // A preview must neither contribute nor install a disposal hook.
+        if collector.isEnabled?() == false {
+            return
+        }
+        // Match the lifetime of the collector. TabView rebuilds its nodes on restore.
+        let id: String
+        if key == TabBarPreferenceKey.self {
+            id = remember { UUID().uuidString }
+        } else {
+            id = rememberSaveable { UUID().uuidString }
+        }
+        SideEffect {
+            collector.contribute(value, id: id)
+        }
+        DisposableEffect(collector.state) {
+            onDispose {
+                collector.erase(id: id)
             }
         }
     }
@@ -85,11 +95,13 @@ struct PreferenceCollector<Value> {
     let key: Any
     let state: MutableState<Preference<Value>>
     let isErasable: Bool
+    let isEnabled: (() -> Bool)?
 
-    init(key: Any, state: MutableState<Preference<Value>>, isErasable: Bool = true) {
+    init(key: Any, state: MutableState<Preference<Value>>, isErasable: Bool = true, isEnabled: (() -> Bool)? = nil) {
         self.key = key
         self.state = state
         self.isErasable = isErasable
+        self.isEnabled = isEnabled
     }
 
     /// Update a restored or existing node in place to preserve reduction order.
