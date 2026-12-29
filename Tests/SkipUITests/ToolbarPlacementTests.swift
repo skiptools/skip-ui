@@ -29,5 +29,25 @@ final class ToolbarPlacementTests: SkipUITestCase {
         let cartLeft = Double(composeRule.onNodeWithTag("cart", useUnmergedTree: true).getUnclippedBoundsInRoot().left.value)
         XCTAssertLessThan(menuLeft, cartLeft)
     }
+
+    func testPrimaryActionFollowsRegularItems() {
+        composeRule.setContent {
+            NavigationStack {
+                Text("Product")
+                    .toolbar {
+                        ToolbarItem(placement: .primaryAction) {
+                            Text("Add").accessibilityIdentifier("add")
+                        }
+                        ToolbarItem {
+                            Text("Edit").accessibilityIdentifier("edit")
+                        }
+                    }
+            }
+            .Compose()
+        }
+        let editLeft = Double(composeRule.onNodeWithTag("edit", useUnmergedTree: true).getUnclippedBoundsInRoot().left.value)
+        let addLeft = Double(composeRule.onNodeWithTag("add", useUnmergedTree: true).getUnclippedBoundsInRoot().left.value)
+        XCTAssertLessThan(editLeft, addLeft)
+    }
 }
 #endif
