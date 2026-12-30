@@ -367,6 +367,27 @@ class SheetPresentationTests {
         assertFalse("Dragging down from half height must dismiss the sheet", presented.value)
     }
 
+    /** Like SwiftUI, typing in a `[.medium, .large]` sheet resting at half height expands it to `.large`. */
+    @Test fun keyboardExpandsMediumAndLargeSheet() {
+        mode.value = "input"
+        detent.value = PresentationDetent.large
+        install()
+        Thread.sleep(80)
+        val largeTop = headerBounds.top
+        rule.runOnIdle {
+            detent.value = PresentationDetent.medium
+            multipleDetents.value = true
+        }
+        rule.waitForIdle()
+        Thread.sleep(80)
+        assertTrue("The sheet must rest below .large", headerBounds.top > largeTop + 100f)
+        rule.onNodeWithTag("input").performClick().performTextInput("typed text")
+        rule.waitForIdle()
+        Thread.sleep(400)
+        assertEquals("typed text", query.value)
+        assertEquals("The keyboard must expand the sheet to .large", largeTop, headerBounds.top, 2f)
+    }
+
     /** Inspect rendered pixels after each clock step, not just the settled semantics tree. */
     @Test fun changingHeightKeepsHeaderVisibleEveryFrame() {
         install()

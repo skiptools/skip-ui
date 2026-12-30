@@ -40,6 +40,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -76,6 +77,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
+import kotlinx.coroutines.flow.collectLatest
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
 #endif
@@ -187,6 +189,19 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                 let detentPreferences = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PresentationDetentPreferences>(key: PresentationDetentPreferenceKey.self) }
                 let detentPreferencesCollector = PreferenceCollector<PresentationDetentPreferences>(key: PresentationDetentPreferences.self, state: detentPreferences)
                 let reducedDetentPreferences = detentPreferences.value.reduced
+                if sheetDragsBetweenDetents {
+                    // Like SwiftUI, a sheet resting at half height expands when the keyboard appears, so that the
+                    // field being typed into and its results keep room above the keyboard
+                    let sheetIme = WindowInsets.ime
+                    let sheetDensity = LocalDensity.current
+                    LaunchedEffect(sheetState) {
+                        snapshotFlow { sheetIme.getBottom(sheetDensity) > 0 }.collectLatest { keyboardVisible in
+                            if keyboardVisible && sheetState.currentValue == SheetValue.PartiallyExpanded {
+                                sheetState.expand()
+                            }
+                        }
+                    }
+                }
                 let dragIndicatorPreferences = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferenceKey.self) }
                 let dragIndicatorPreferencesCollector = PreferenceCollector<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferences.self, state: dragIndicatorPreferences)
                 let reducedDragIndicatorPreferences = dragIndicatorPreferences.value.reduced
