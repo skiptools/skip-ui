@@ -316,7 +316,7 @@ class SheetPresentationTests {
     /** SwiftUI opens a sheet with several detents at its smallest one, whatever the set's order. */
     @Test fun multipleDetentsOpenAtSmallestDetent() {
         install()
-        for ((name, smallest) in listOf("medium" to PresentationDetent.medium, "fraction(0.3)" to PresentationDetent.fraction(0.3),
+        for ((name, smallest) in listOf("fraction(0.3)" to PresentationDetent.fraction(0.3),
             "height(260)" to PresentationDetent.height(260.0))) {
             rule.runOnIdle {
                 multipleDetents.value = false
@@ -330,6 +330,41 @@ class SheetPresentationTests {
             Thread.sleep(80)
             assertEquals("[.$name, .large] must open at .$name", singleTop, headerBounds.top, 2f)
         }
+    }
+
+    /** `[.medium, .large]` rests at half height, drags up to `.large`, back down to half height, and away. */
+    @Test fun mediumAndLargeDragBetweenDetents() {
+        detent.value = PresentationDetent.large
+        install()
+        Thread.sleep(80)
+        val largeTop = headerBounds.top
+        rule.runOnIdle {
+            detent.value = PresentationDetent.medium
+            multipleDetents.value = true
+        }
+        rule.waitForIdle()
+        Thread.sleep(80)
+        val windowHeight = rule.onAllNodes(isRoot()).fetchSemanticsNodes().maxOf { it.size.height }
+        val handleSpace = with(rule.density) { 18.dp.toPx() }
+        val restingTop = headerBounds.top
+        assertEquals("[.medium, .large] must rest at half height", windowHeight / 2f + handleSpace, restingTop, 2f)
+
+        rule.onNodeWithTag("header").performTouchInput { swipeUp(startY = centerY, endY = centerY - restingTop, durationMillis = 600) }
+        rule.waitForIdle()
+        Thread.sleep(80)
+        assertEquals("Dragging up must reach .large", largeTop, headerBounds.top, 2f)
+
+        rule.onNodeWithTag("header").performTouchInput { swipeDown(startY = centerY, endY = centerY + (restingTop - largeTop), durationMillis = 600) }
+        rule.waitForIdle()
+        Thread.sleep(80)
+        assertEquals("Dragging down must return to half height", restingTop, headerBounds.top, 2f)
+        assertTrue("The sheet must stay presented at half height", presented.value)
+
+        rule.onNodeWithTag("header").performTouchInput {
+            swipe(center, center + androidx.compose.ui.geometry.Offset(0f, 1000f), 300)
+        }
+        rule.waitForIdle()
+        assertFalse("Dragging down from half height must dismiss the sheet", presented.value)
     }
 
     /** Inspect rendered pixels after each clock step, not just the settled semantics tree. */

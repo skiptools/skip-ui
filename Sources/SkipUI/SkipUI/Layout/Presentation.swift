@@ -100,7 +100,13 @@ private let AlertDialogMaxWidth: Dp = 560.dp
     let interactiveDismissDisabledPreference = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Bool>(key: InteractiveDismissDisabledPreferenceKey.self) }
     let interactiveDismissDisabledCollector = PreferenceCollector<Bool>(key: InteractiveDismissDisabledPreferenceKey.self, state: interactiveDismissDisabledPreference)
 
-    let sheetState = rememberModalBottomSheetState(skipPartiallyExpanded: true)
+    // A sheet offering `.medium` and `.large` rests at Material's half-height anchor and drags between the two.
+    // Its detents arrive from the content after the sheet state exists, so the state is made again, while the
+    // sheet is still transparent, when they ask for the other kind. A sheet presented again keeps the kind its
+    // content asked for last.
+    let dragsBetweenDetents = remember { mutableStateOf(false) }
+    let sheetDragsBetweenDetents = dragsBetweenDetents.value
+    let sheetState = rememberModalBottomSheetState(skipPartiallyExpanded: !sheetDragsBetweenDetents)
     let isPresentedValue = isPresented.get()
     let presentingKeyboardController = LocalSoftwareKeyboardController.current
     let restoreKeyboard = remember { mutableStateOf(false) }
@@ -198,10 +204,13 @@ private let AlertDialogMaxWidth: Dp = 560.dp
 
                     // TODO: add custom cases
                     // Add inset depending on the presentation detent. Like SwiftUI, a sheet with several
-                    // detents opens at its smallest one, which is the one leaving the largest inset above it
+                    // detents opens at its smallest one, which is the one leaving the largest inset above it.
+                    // A sheet that drags between `.medium` and `.large` is laid out at `.large`: Material
+                    // rests it at half height and drags it up to there
                     let screenHeight = LocalConfiguration.current.screenHeightDp.dp
+                    let insetDetents: Set<PresentationDetent> = sheetDragsBetweenDetents ? [PresentationDetent.large] : reducedDetentPreferences.detents
                     var smallestDetentInset = 0.dp
-                    for detent: PresentationDetent in reducedDetentPreferences.detents {
+                    for detent: PresentationDetent in insetDetents {
                         let detentInset: Dp
                         switch detent {
                         case .medium:
@@ -298,9 +307,15 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                             // PresentationRoot only renders its content once the presentation has been laid out, so
                             // the content - and the detent preference it contributes in a SideEffect - arrives
                             // some frames after the sheet itself. This effect is positioned after the content's
-                            // effects, so the real detent and the reveal land in the same recomposition.
+                            // effects, so the real detent and the reveal land in the same recomposition. A sheet
+                            // whose detents need the other kind of sheet state stays hidden until it has it.
                             SideEffect {
-                                isFirstPassComplete.value = true
+                                let dragsBetween = usesSheetLayout && detentPreferences.value.reduced.dragsBetweenMediumAndLarge
+                                if dragsBetween != sheetDragsBetweenDetents {
+                                    dragsBetweenDetents.value = dragsBetween
+                                } else {
+                                    isFirstPassComplete.value = true
+                                }
                             }
                         }
                         if showsHandle {
@@ -954,6 +969,12 @@ struct PresentationDetentPreferences: Equatable {
 
     var hasMultipleDetents: Bool {
         return detents.count > 1
+    }
+
+    /// Whether these are the two detents Material's sheet can rest at and drag between: its half-height anchor
+    /// and its expanded one.
+    var dragsBetweenMediumAndLarge: Bool {
+        return detents.count == 2 && detents.contains(PresentationDetent.medium) && detents.contains(PresentationDetent.large)
     }
 
     func reduce(_ next: PresentationDetentPreferences) -> PresentationDetentPreferences {
