@@ -288,7 +288,8 @@ public final class ForEach : View, Renderable, LazyItemFactory {
         }
 
         let taggedRenderable: Renderable
-        if TagModifier.on(content: renderable, role: .tag) == nil {
+        // A nested ForEach applies its modifiers to its own rows, where this tag would hide theirs.
+        if TagModifier.on(content: renderable, role: .tag) == nil && !(renderable.strip() is ForEach) {
             taggedRenderable = ModifiedContent(content: renderable, modifier: TagModifier(value: defaultTag, role: .tag))
         } else {
             taggedRenderable = renderable
