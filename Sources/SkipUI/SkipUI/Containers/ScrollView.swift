@@ -64,8 +64,12 @@ public struct ScrollView : View, Renderable {
         let builtinScrollAxisSet = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self) }
         let builtinScrollAxisSetCollector = PreferenceCollector<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self, state: builtinScrollAxisSet)
 
+        let hasSiblings = contentViews.filter { !$0.isSwiftUIEmptyView }.size > 1
         var builtinScrollAxes = builtinScrollAxisSet.value.reduced
         for view in contentViews {
+            if hasSiblings {
+                break
+            }
             switch view.strip() {
             case is LazyHStack, is LazyHGrid:
                 builtinScrollAxes.formUnion(Axis.Set.horizontal)
@@ -223,6 +227,7 @@ public struct ScrollView : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_scrollViewAxes(axes)
+                            $0.set_isScrollViewShared(hasSiblings)
                             if scrollsContent {
                                 $0.clearScrollContainerValues()
                                 // The edge effects belong to this ScrollView, not to scroll containers inside it

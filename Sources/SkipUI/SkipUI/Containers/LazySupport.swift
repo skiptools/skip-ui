@@ -34,6 +34,13 @@ final class LazyScrollHandoff {
 }
 
 extension EnvironmentValues {
+    /// Whether a lazy container lays out all of its items and leaves the scrolling to the enclosing `ScrollView`.
+    ///
+    /// A lazy container that is all of a `ScrollView`'s content scrolls in its place. One with siblings can't: they have to scroll too.
+    @Composable func isLazyContentShared(vertical: Bool) -> Bool {
+        return _isScrollViewShared && _scrollViewAxes.contains(vertical ? Axis.Set.vertical : Axis.Set.horizontal)
+    }
+
     @Composable func lazyScrollHandoff(vertical: Bool) -> LazyScrollHandoff? {
         guard let handoff = _lazyScrollHandoff, handoff.layout.accepts(vertical: vertical) else {
             return nil
@@ -41,9 +48,10 @@ extension EnvironmentValues {
         return handoff
     }
 
-    @Composable func lazyContentPadding(handoff: LazyScrollHandoff?, barPadding: PaddingValues? = nil) -> PaddingValues {
+    @Composable func lazyContentPadding(handoff: LazyScrollHandoff?, isShared: Bool, barPadding: PaddingValues? = nil) -> PaddingValues {
         var padding = _contentPadding.asPaddingValues()
-        if let contentMargins = _contentMargins?.asComposePaddingValues(for: .automatic) {
+        // The enclosing ScrollView already applies the margins to all of its content if it scrolls
+        if !isShared, let contentMargins = _contentMargins?.asComposePaddingValues(for: .automatic) {
             padding = padding.adding(contentMargins)
         }
         if let barPadding {
@@ -320,6 +328,8 @@ public final class LazyItemCollector {
     private var currentSectionLastItemIndex: Int? = nil
     private var sectionLastItemIndices: Set<Int> = []
     private var startItemIndex = 0
+    /// Whether `ForEach` items register as targets of the enclosing `ScrollView`, which scrolls in place of the container.
+    private(set) var registersScrollTargets = false
     private var collectedItemCount = 0
     private var containsBindingItems = false
 
@@ -410,6 +420,7 @@ public final class LazyItemCollector {
     /// keeps item indices stable. Otherwise the collector leaves out the items and footer of collapsed sections.
     func initialize(
         startItemIndex: Int,
+        registersScrollTargets: Bool = false,
         item: (Renderable, Int) -> Void,
         indexedItems: (Range<Int>, LazyItemKeys?, Int, ((IndexSet) -> Void)?, ((IndexSet, Int) -> Void)?, Int, @Composable (Int, ComposeContext) -> Renderable) -> Void,
         objectItems: (RandomAccessCollection<Any>, LazyItemKeys, Int, ((IndexSet) -> Void)?, ((IndexSet, Int) -> Void)?, Int, @Composable (Any, ComposeContext) -> Renderable) -> Void,
@@ -419,6 +430,7 @@ public final class LazyItemCollector {
         keepsCollapsedSections: Bool = false
     ) {
         self.startItemIndex = startItemIndex
+        self.registersScrollTargets = registersScrollTargets
         self.keepsCollapsedSections = keepsCollapsedSections
         enclosingSections = []
 

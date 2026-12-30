@@ -51,10 +51,13 @@ public struct LazyVGrid: View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.vertical)
-        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: true)
+        let isShared = EnvironmentValues.shared.isLazyContentShared(vertical: true)
+        if !isShared {
+            PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.vertical)
+        }
+        let handoff = isShared ? nil : EnvironmentValues.shared.lazyScrollHandoff(vertical: true)
         // A matching ScrollView can bound this container during the first measure pass.
-        guard handoff?.scrollsVertical == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.vertical) else {
+        guard isShared || handoff?.scrollsVertical == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.vertical) else {
             return
         }
 
@@ -62,12 +65,12 @@ public struct LazyVGrid: View, Renderable {
         let boxAlignment = cellAlignment?.asComposeAlignment() ?? androidx.compose.ui.Alignment.Center
         let horizontalArrangement = Arrangement.spacedBy((horizontalSpacing ?? 8.0).dp, alignment: alignment.asComposeAlignment())
         let verticalArrangement = Arrangement.spacedBy((spacing ?? 8.0).dp)
-        let isScrollEnabled = EnvironmentValues.shared._scrollViewAxes.contains(.vertical)
+        let isScrollEnabled = !isShared && EnvironmentValues.shared._scrollViewAxes.contains(.vertical)
         let scrollAxes: Axis.Set = isScrollEnabled ? Axis.Set.vertical : []
         let scrollTargetBehavior = EnvironmentValues.shared._scrollTargetBehavior
 
         let searchableState = EnvironmentValues.shared._searchableState
-        let isSearchable = searchableState?.isOnNavigationStack == false
+        let isSearchable = !isShared && searchableState?.isOnNavigationStack == false
 
         let renderables = content.EvaluateLazyItems(level: 0, context: context)
         let itemCollector = remember { mutableStateOf(LazyItemCollector()) }
@@ -86,19 +89,25 @@ public struct LazyVGrid: View, Renderable {
                 let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
                 contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 // Integrate with our scroll-to-top and ScrollViewReader
-                PreferenceValues.shared.contribute(context: context, key: ScrollToTopPreferenceKey.self, value: ScrollToTopAction(key: gridState) {
-                    coroutineScope.launch {
-                        gridState.animateScrollToItem(0)
-                    }
-                })
-                let density = LocalDensity.current.density
-                let driver = remember(gridState) { LazyScrollDriver(grid: gridState, items: itemCollector, density: density) }
-                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
+                if !isShared {
+                    PreferenceValues.shared.contribute(context: context, key: ScrollToTopPreferenceKey.self, value: ScrollToTopAction(key: gridState) {
+                        coroutineScope.launch {
+                            gridState.animateScrollToItem(0)
+                        }
+                    })
+                }
+                let registerScrollTarget = isShared ? EnvironmentValues.shared._registerScrollTarget : nil
+                if !isShared {
+                    let density = LocalDensity.current.density
+                    let driver = remember(gridState) { LazyScrollDriver(grid: gridState, items: itemCollector, density: density) }
+                    ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
+                }
 
                 // When scrolling, the edge effects belong to this container, not to scroll containers in its items
                 EnvironmentValues.shared.setValues {
                     $0.set_scrollTargetBehavior(nil)
                     $0.clearScrollContainerValues()
+                    $0.set_registerScrollTarget(registerScrollTarget)
                     if isScrollEnabled {
                         $0.set_scrollEdgeEffects(nil)
                     }
@@ -109,14 +118,15 @@ public struct LazyVGrid: View, Renderable {
                     let barPadding: PaddingValues? = safeAreaExpansion.top > 0 || safeAreaExpansion.bottom > 0
                         ? PaddingValues(top: with(layoutDensity) { safeAreaExpansion.top.toDp() }, bottom: with(layoutDensity) { safeAreaExpansion.bottom.toDp() })
                         : nil
-                    let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff, barPadding: barPadding)
+                    let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff, isShared: isShared, barPadding: barPadding)
                     EnvironmentValues.shared.setValues {
                         $0.set_contentPadding(EdgeInsets())
                         return ComposeResult.ok
                     } in: {
-                    LazyVerticalGrid(state: gridState, modifier: Modifier.fillMaxWidth().markLazyScrollContent(owner: handoff?.layout, vertical: true).scrollEdgeEffects(scrollEdgeEffects, state: gridState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()), columns: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                    LazyVerticalGrid(state: gridState, modifier: Modifier.fillMaxWidth().markLazyScrollContent(owner: handoff?.layout, vertical: true).measureAllLazyItems(isShared, vertical: true).scrollEdgeEffects(scrollEdgeEffects, state: gridState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()), columns: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                         itemCollector.value.initialize(
                             startItemIndex: isSearchable ? 1 : 0,
+                            registersScrollTargets: isShared,
                             item: { renderable, _ in
                                 item {
                                     Box(contentAlignment: boxAlignment) {

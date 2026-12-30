@@ -3062,14 +3062,14 @@ SwiftUI automatically applies a mask to shapes and paths so that touches outside
 SkipUI renders SwiftUI grid views using native Compose grids. This provides maximum performance and a native feel on Android. The different capabilities of SwiftUI and Compose grids, however, imposes restrictions on SwiftUI grid support in Android:
 
 - Pinned headers and footers are not supported.
-- When you place a `LazyHGrid` or `LazyVGrid` in a `ScrollView`, it must be the only child of that view. (This is because Compose grids implement their own internal scroll containers.) To simulate having other non-grid items in your `ScrollView`, put your non-grid content in the `header`s of empty `Section` containers inside the grid.
+- A `LazyHGrid` or `LazyVGrid` that shares its `ScrollView` with other views lays out all of its items at once, as Compose grids can't scroll together with other views. If your grid has very many items, make it the only child of the `ScrollView`, and put your non-grid content in the `header`s of empty `Section` containers inside the grid.
     ```swift
     ScrollView {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 80))]) {
             Section {} header: {
                 Text("Insert non-grid content here")
             }
-            ForEach(0..<50) { index in
+            ForEach(0..<5000) { index in
                 Text("Grid Cell \(index)")
             }
             Section {} header: {
@@ -3806,7 +3806,7 @@ With these updates in place, your app should extend below the system bars. If yo
 - `ScrollViewProxy` and `.scrollPosition` scroll to views identified by `ForEach` or `.id` in a `ScrollView`, and to `ForEach` items in `List` and lazy containers.
 - As on iOS, the user's scrolling writes the ID of the view at the position's anchor (the top leading corner by default) back to the `.scrollPosition` binding.
 - In `List` and lazy containers, scrolling to an offset or an item that isn't laid out yet estimates the size of unmeasured items from the visible ones.
-- If you place a lazy container in a `ScrollView`, it must be the **only** content of that `ScrollView`.
+- A lazy container that is the only content of a `ScrollView` creates its items as they scroll into view. If the `ScrollView` has other content too, the lazy container creates all of its items at once.
 - The content of any `ScrollView` with the `.scrollTargetBehavior` modifier applied must be a single lazy container with the `.scrollTargetLayout` modifier applied, as in the following example:
 
 ```swift

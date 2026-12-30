@@ -113,6 +113,9 @@ public struct VStack : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_flexibleHeightModifier(flexibleHeightModifier)
+                            if renderables.size > 1 {
+                                $0.set_isScrollViewShared(true)
+                            }
                             return ComposeResult.ok
                         } in: {
                             var lastBottomWasText: Bool? = nil
@@ -134,6 +137,9 @@ public struct VStack : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_flexibleHeightModifier(flexibleHeightModifier)
+                            if renderables.size > 1 {
+                                $0.set_isScrollViewShared(true)
+                            }
                             return ComposeResult.ok
                         } in: {
                             var lastBottomWasText: Bool? = nil
@@ -191,6 +197,9 @@ public struct VStack : View, Renderable {
                     }
                     EnvironmentValues.shared.setValues {
                         $0.set_flexibleHeightModifier(flexibleHeightModifier)
+                        if state.size > 1 {
+                            $0.set_isScrollViewShared(true)
+                        }
                         return ComposeResult.ok
                     } in: {
                         var lastBottomWasText: Bool? = nil
@@ -217,6 +226,9 @@ public struct VStack : View, Renderable {
                     }
                     EnvironmentValues.shared.setValues {
                         $0.set_flexibleHeightModifier(flexibleHeightModifier)
+                        if state.size > 1 {
+                            $0.set_isScrollViewShared(true)
+                        }
                         return ComposeResult.ok
                     } in: {
                         var lastBottomWasText: Bool? = nil

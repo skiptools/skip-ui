@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.plus
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
@@ -219,6 +222,37 @@ private class ConditionalPadding(
 
 internal fun Modifier.markLazyScrollContent(owner: LazyScrollLayout?, vertical: Boolean): Modifier =
     then(LazyContentElement(owner, vertical))
+
+/// Gives a lazy container the room for all of its items, if it has to lay out all of them.
+internal fun Modifier.measureAllLazyItems(isAll: Boolean, vertical: Boolean): Modifier =
+    if (isAll) then(AllLazyItemsElement(vertical)) else this
+
+private data class AllLazyItemsElement(val vertical: Boolean) : ModifierNodeElement<AllLazyItemsNode>() {
+    override fun create() = AllLazyItemsNode(vertical)
+    override fun update(node: AllLazyItemsNode) { node.vertical = vertical }
+}
+
+/// Lazy containers can't tell their ideal size, and crash when a stack with a `Spacer` asks for it.
+/// This answers with the size of the last measurement. A new size makes the stack ask again.
+private class AllLazyItemsNode(var vertical: Boolean) : Modifier.Node(), LayoutModifierNode {
+    private var size by mutableStateOf(IntSize.Zero)
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(
+            if (vertical) constraints.copy(minHeight = 0, maxHeight = MAX_LAZY_EXTENT) else constraints.copy(minWidth = 0, maxWidth = MAX_LAZY_EXTENT)
+        )
+        size = IntSize(placeable.width, placeable.height)
+        return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = size.width
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = size.width
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = size.height
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = size.height
+}
+
+/// Compose can't express much larger constraints.
+private const val MAX_LAZY_EXTENT = 200_000
 
 private object LazyContentKey
 
