@@ -234,9 +234,9 @@ public struct HStack : View, Renderable {
             return nil
         }
 
-        // Add spacing before any non-Spacer
+        // Default spacing goes before any non-Spacer. Explicit spacing also surrounds Spacers.
         let isSpacer = renderable.strip() is Spacer
-        if let lastWasSpacer, !lastWasSpacer && !isSpacer {
+        if let lastWasSpacer, spacing != nil || (!lastWasSpacer && !isSpacer) {
             androidx.compose.foundation.layout.Spacer(modifier: Modifier.width((spacing ?? Self.defaultSpacing).dp))
         }
         renderable.Render(context: context)

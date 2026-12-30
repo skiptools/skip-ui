@@ -260,8 +260,8 @@ public struct VStack : View, Renderable {
             }
         }
         let isSpacer = stripped is Spacer
-        // The legacy layout also inserts gaps next to Spacers.
-        if let lastBottomWasText, layoutImplementationVersion == 0 || (lastWasSpacer == false && !isSpacer) {
+        // The legacy layout also inserts gaps next to Spacers, and so does explicit spacing.
+        if let lastBottomWasText, layoutImplementationVersion == 0 || spacing != nil || (lastWasSpacer == false && !isSpacer) {
             if spacing == nil && stripped is Text {
                 // Animate the change in default spacing along with the facing padding.
                 let target = lastBottomWasText && topIsText ? Self.textSpacing : Self.defaultSpacing
