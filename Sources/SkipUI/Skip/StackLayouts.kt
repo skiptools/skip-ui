@@ -283,6 +283,7 @@ internal data class RowMeasurePolicy(
             measurables,
             width,
             horizontalArrangement.spacing.roundToPx(),
+            density,
         )
 
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(
@@ -303,6 +304,7 @@ internal data class RowMeasurePolicy(
             measurables,
             width,
             horizontalArrangement.spacing.roundToPx(),
+            density,
         )
 }
 
@@ -539,6 +541,7 @@ internal data class ColumnMeasurePolicy(
             measurables,
             height,
             verticalArrangement.spacing.roundToPx(),
+            density,
         )
 
     override fun IntrinsicMeasureScope.minIntrinsicHeight(
@@ -559,6 +562,7 @@ internal data class ColumnMeasurePolicy(
             measurables,
             height,
             verticalArrangement.spacing.roundToPx(),
+            density,
         )
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(
@@ -1245,6 +1249,7 @@ internal object IntrinsicMeasureBlocks {
         measurables: List<IntrinsicMeasurable>,
         availableHeight: Int,
         mainAxisSpacing: Int,
+        density: Float,
     ): Int {
         return intrinsicCrossAxisSize(
             measurables,
@@ -1252,6 +1257,7 @@ internal object IntrinsicMeasureBlocks {
             { h -> minIntrinsicWidth(h) },
             availableHeight,
             mainAxisSpacing,
+            density,
         )
     }
 
@@ -1259,6 +1265,7 @@ internal object IntrinsicMeasureBlocks {
         measurables: List<IntrinsicMeasurable>,
         availableWidth: Int,
         mainAxisSpacing: Int,
+        density: Float,
     ): Int {
         return intrinsicCrossAxisSize(
             measurables,
@@ -1266,6 +1273,7 @@ internal object IntrinsicMeasureBlocks {
             { w -> minIntrinsicHeight(w) },
             availableWidth,
             mainAxisSpacing,
+            density,
         )
     }
 
@@ -1299,6 +1307,7 @@ internal object IntrinsicMeasureBlocks {
         measurables: List<IntrinsicMeasurable>,
         availableHeight: Int,
         mainAxisSpacing: Int,
+        density: Float,
     ): Int {
         return intrinsicCrossAxisSize(
             measurables,
@@ -1306,6 +1315,7 @@ internal object IntrinsicMeasureBlocks {
             { h -> maxIntrinsicWidth(h) },
             availableHeight,
             mainAxisSpacing,
+            density,
         )
     }
 
@@ -1313,6 +1323,7 @@ internal object IntrinsicMeasureBlocks {
         measurables: List<IntrinsicMeasurable>,
         availableWidth: Int,
         mainAxisSpacing: Int,
+        density: Float,
     ): Int {
         return intrinsicCrossAxisSize(
             measurables,
@@ -1320,6 +1331,7 @@ internal object IntrinsicMeasureBlocks {
             { w -> maxIntrinsicHeight(w) },
             availableWidth,
             mainAxisSpacing,
+            density,
         )
     }
 
@@ -1348,23 +1360,42 @@ private inline fun intrinsicMainAxisSize(
     return totalSpacing + children.sumOf { it.mainAxisSize(crossAxisAvailable) }
 }
 
+/// Gives out the main axis space in the same order and shares as when measuring, and asks each child for its cross axis size in its space.
 private inline fun intrinsicCrossAxisSize(
     children: List<IntrinsicMeasurable>,
     mainAxisSize: IntrinsicMeasurable.(Int) -> Int,
     crossAxisSize: IntrinsicMeasurable.(Int) -> Int,
     mainAxisAvailable: Int,
     mainAxisSpacing: Int,
+    density: Float,
 ): Int {
     if (children.isEmpty()) return 0
-    var fixedSpace = min((children.size - 1) * mainAxisSpacing, mainAxisAvailable)
+    var usedSpace = min((children.size - 1) * mainAxisSpacing, mainAxisAvailable)
     var crossAxisMax = 0
-    children.forEach { child ->
+    val isUnlimited = mainAxisAvailable == Constraints.Infinity
+    val (flexible, fixed) = children.partition { it.rowColumnParentData?.flexibleMax != null }
+    fixed.forEach { child ->
         // Ask the child how much main axis space it wants to occupy. This cannot be more
         // than the remaining available space.
-        val remaining = if (mainAxisAvailable == Constraints.Infinity) Constraints.Infinity else mainAxisAvailable - fixedSpace
+        val remaining = if (isUnlimited) Constraints.Infinity else mainAxisAvailable - usedSpace
         val mainAxisSpace = min(child.mainAxisSize(Constraints.Infinity), remaining)
-        fixedSpace += mainAxisSpace
+        usedSpace += mainAxisSpace
         // Now that the assigned main axis space is known, ask about the cross axis space.
+        crossAxisMax = max(crossAxisMax, child.crossAxisSize(mainAxisSpace))
+    }
+    // Spacers keep their minimum length, and get nothing more while other flexible children need the space.
+    val (spacers, others) = flexible.partition { it.rowColumnParentData?.flexibleMax == Float.flexibleSpace }
+    spacers.forEach { child ->
+        val mainAxisSpace = (max(child.rowColumnParentData?.flexibleMin ?: 0f, 0f) * density).fastRoundToInt()
+        usedSpace += mainAxisSpace
+        crossAxisMax = max(crossAxisMax, child.crossAxisSize(mainAxisSpace))
+    }
+    // The others share the rest equally. Children that don't expand leave what they don't need to those that do.
+    others.sortedBy { it.rowColumnParentData?.flexibleMax?.isFlexibleExpanding == true }.forEachIndexed { index, child ->
+        val share = if (isUnlimited) Constraints.Infinity else (mainAxisAvailable - usedSpace).fastCoerceAtLeast(0) / (others.size - index)
+        val mainAxisSpace = min(child.mainAxisSize(Constraints.Infinity), share)
+        val isFilling = !isUnlimited && child.rowColumnParentData?.flexibleMax?.isFlexibleExpanding == true
+        usedSpace += if (isFilling) share else mainAxisSpace
         crossAxisMax = max(crossAxisMax, child.crossAxisSize(mainAxisSpace))
     }
     return crossAxisMax
