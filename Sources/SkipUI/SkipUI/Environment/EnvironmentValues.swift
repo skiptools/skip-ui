@@ -772,6 +772,12 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_isSearching", value: newValue, defaultValue: { nil }) }
     }
 
+    /// Whether the list row around this content has separator guides, which it need not look for otherwise.
+    var _listRowHasSeparatorGuides: MutableState<Bool>? {
+        get { builtinValue(key: "_listRowHasSeparatorGuides", defaultValue: { nil }) as! MutableState<Bool>? }
+        set { setBuiltinValue(key: "_listRowHasSeparatorGuides", value: newValue, defaultValue: { nil }) }
+    }
+
     var _listItemTextInputFocused: MutableState<Bool>? {
         get { builtinValue(key: "_listItemTextInputFocused", defaultValue: { nil }) as! MutableState<Bool>? }
         set { setBuiltinValue(key: "_listItemTextInputFocused", value: newValue, defaultValue: { nil }) }
