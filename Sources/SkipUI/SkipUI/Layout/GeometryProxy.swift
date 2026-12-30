@@ -1,9 +1,7 @@
 // Copyright 2023–2026 Skip
 #if !SKIP_BRIDGE
 #if SKIP
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntSize
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
 import struct CoreGraphics.CGRect
@@ -13,39 +11,19 @@ import struct CoreGraphics.CGSize
 // SKIP @bridge
 public struct GeometryProxy {
     #if SKIP
-    private let fixedGlobalFramePx: Rect
-    private let fixedSizePx: IntSize
+    private let geometry: GeometryValues
     let density: Density
-    private let safeArea: SafeArea?
-    private let geometry: GeometryReaderState?
 
-    /// Fixed snapshots are still used by onGeometryChange's transform/action contract.
-    init(sizePx: IntSize, globalFramePx: Rect, density: Density, safeArea: SafeArea?) {
-        self.fixedSizePx = sizePx
-        self.fixedGlobalFramePx = globalFramePx
-        self.density = density
-        self.safeArea = safeArea
-        self.geometry = nil
-    }
-
-    /// Reader proxies defer snapshot observation to the properties their content accesses.
-    init(geometry: GeometryReaderState, density: Density) {
-        self.fixedSizePx = IntSize.Zero
-        self.fixedGlobalFramePx = Rect.Zero
-        self.density = density
-        self.safeArea = nil
+    init(geometry: GeometryValues, density: Density) {
         self.geometry = geometry
-    }
-
-    private var globalFramePx: Rect {
-        geometry?.globalFramePx ?? fixedGlobalFramePx
+        self.density = density
     }
     #endif
 
     public var size: CGSize {
         #if SKIP
         // Root bounds can be clipped by a scroll viewport; size describes the full layout.
-        let size = geometry?.sizePx ?? fixedSizePx
+        let size = geometry.sizePx
         return with(density) {
             CGSize(width: Double(size.width.toDp().value), height: Double(size.height.toDp().value))
         }
@@ -73,24 +51,9 @@ public struct GeometryProxy {
 
     public var safeAreaInsets: EdgeInsets {
         #if SKIP
-        if let geometry {
-            let insets = geometry.insetsPx
-            return with(density) {
-                EdgeInsets(top: Double(insets.top.toDp().value), leading: Double(insets.left.toDp().value), bottom: Double(insets.bottom.toDp().value), trailing: Double(insets.right.toDp().value))
-            }
-        }
-        guard let safeArea = safeArea else {
-            return EdgeInsets()
-        }
+        let insets = geometry.insetsPx
         return with(density) {
-            let presentation = safeArea.presentationBoundsPx
-            let safe = safeArea.safeBoundsPx
-            return EdgeInsets(
-                top: Double((safe.top - presentation.top).toDp().value),
-                leading: Double((safe.left - presentation.left).toDp().value),
-                bottom: Double((presentation.bottom - safe.bottom).toDp().value),
-                trailing: Double((presentation.right - safe.right).toDp().value)
-            )
+            EdgeInsets(top: Double(insets.top.toDp().value), leading: Double(insets.left.toDp().value), bottom: Double(insets.bottom.toDp().value), trailing: Double(insets.right.toDp().value))
         }
         #else
         return EdgeInsets()
@@ -105,6 +68,7 @@ public struct GeometryProxy {
     public func frame(in coordinateSpace: some CoordinateSpaceProtocol) -> CGRect {
         #if SKIP
         if coordinateSpace.coordinateSpace.isGlobal {
+            let globalFramePx = geometry.globalFramePx
             return with(density) {
                 CGRect(x: Double(globalFramePx.left.toDp().value), y: Double(globalFramePx.top.toDp().value), width: Double(globalFramePx.width.toDp().value), height: Double(globalFramePx.height.toDp().value))
             }

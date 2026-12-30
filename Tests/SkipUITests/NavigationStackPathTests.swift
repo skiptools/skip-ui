@@ -76,6 +76,25 @@ final class NavigationStackPathTests: SkipUITestCase {
         composeRule.onNodeWithText("Item 42").assertDoesNotExist()
     }
 
+    func testItemRemainsVisibleDuringDismissal() throws {
+        composeRule.setContent { ItemDestinationFixture().Compose() }
+        tap("Show item 42")
+        let item = composeRule.onNodeWithText("Item 42")
+        item.assertIsDisplayed()
+        let startX = item.fetchSemanticsNode().positionInRoot.x
+
+        composeRule.mainClock.autoAdvance = false
+        tap("Back via nil")
+        composeRule.mainClock.advanceTimeBy(100)
+        item.assertIsDisplayed()
+        XCTAssertGreaterThan(item.fetchSemanticsNode().positionInRoot.x, startX)
+
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Item root").assertIsDisplayed()
+        item.assertDoesNotExist()
+    }
+
     private func assertPathOperations() {
         assertScreen("Root", path: "[]")
         tap("Append")

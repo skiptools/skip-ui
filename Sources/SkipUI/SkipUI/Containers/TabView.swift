@@ -274,7 +274,9 @@ public struct TabView : View, Renderable {
         // Isolate access to current route within child Composable so route nav does not force us to recompose
         navigateToCurrentRoute(tabBackStacks: tabBackStacks, selectedTabIndex: selectedTabIndex, tabRenderables: tabRenderables)
 
-        let tabBarPreferences = rememberSaveableState(stateSaver: context.stateSaver) { Preference<ToolbarBarPreferences>(key: TabBarPreferenceKey.self) }
+        // Entries can be restored independently of their TabView. Rebuild the shared
+        // preference and its node IDs together from the currently composed contributors.
+        let tabBarPreferences = remember { mutableStateOf(Preference<ToolbarBarPreferences>(key: TabBarPreferenceKey.self)) }
         // Keep the same collector so that tab content collecting into it is not invalidated
         let tabBarPreferencesCollector = remember(tabBarPreferences) { PreferenceCollector<ToolbarBarPreferences>(key: TabBarPreferenceKey.self, state: tabBarPreferences) }
 

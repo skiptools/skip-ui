@@ -1550,7 +1550,8 @@ Support levels:
           <details>
               <summary><code>.accessibilityAddTraits</code></summary>
               <ul>
-                  <li>Only traits that map to Compose accessibility roles are used</li>
+                  <li>Only <code>.isButton</code>, <code>.isHeader</code>, <code>.isImage</code>, <code>.isModal</code>, <code>.isSelected</code>, <code>.isToggle</code> and <code>.updatesFrequently</code> are used</li>
+                  <li><code>.updatesFrequently</code> is a polite live region: TalkBack reads it when it appears and on each change</li>
               </ul>
           </details>      
        </td>
@@ -1931,13 +1932,17 @@ Support levels:
        </td>
     </tr>
     <tr>
-      <td>🟢</td>
+      <td>✅</td>
       <td>
           <details>
               <summary><code>.lineLimit</code></summary>
               <ul>
                   <li>func lineLimit(_ number: Int?) -> some View</li>
                   <li>func lineLimit(_ number: Int, reservesSpace: Bool) -> some View</li>
+                  <li>func lineLimit(_ limit: ClosedRange<Int>) -> some View</li>
+                  <li>func lineLimit(_ limit: Range<Int>) -> some View (Skip Lite only, not in SwiftUI)</li>
+                  <li>func lineLimit(_ limit: PartialRangeFrom<Int>) -> some View (SkipFuse only)</li>
+                  <li>func lineLimit(_ limit: PartialRangeThrough<Int>) -> some View (SkipFuse only)</li>
               </ul>
           </details>      
        </td>
@@ -2098,6 +2103,19 @@ Support levels:
                 <li>In <code>List</code> and lazy containers, the content offset and size estimate the size of items that haven't been laid out from the measured ones</li>
                 <li>Content padding, such as for <code>safeAreaInset</code>, and the space a <code>List</code>'s header and footer reserve beneath bars are reported as <code>contentInsets</code></li>
                 <li>As on iOS, a <code>ScrollView</code>'s <code>containerSize</code> leaves out its insets, while a <code>List</code>'s is its full size</li>
+              </ul>
+          </details>
+       </td>
+    </tr>
+    <tr>
+      <td>🟢</td>
+      <td>
+          <details>
+              <summary><code>.onScrollPhaseChange</code></summary>
+              <ul>
+                <li>Works with <code>ScrollView</code>, <code>List</code>, <code>LazyHStack</code>, <code>LazyVStack</code>, <code>LazyHGrid</code>, and <code>LazyVGrid</code></li>
+                <li>The <code>tracking</code> phase is never reported</li>
+                <li><code>ScrollPhaseChangeContext.velocity</code> is only available in Skip Fuse. It is in points per millisecond, and zero except when the phase changes to <code>decelerating</code></li>
               </ul>
           </details>
        </td>
@@ -2731,6 +2749,20 @@ Skip integrates its support for the UserNotifications framework into SkipUI.
 
 SKIP assume that the icon is called `ic_notification` and it's available inside the drawable resources. Otherwise it will fall back to use the app icon (eg. @mipmap/ic_launcher). Note that in this case it will most likely be displayed as solid white dot instead of the usual app icon.
 
+Each interruption level posts to its own Android notification channel, and a notification whose `sound` is `nil` posts to a silent channel of the same level. The passive level has one channel, which makes no sound. Android lists the channels by name in the app's notification settings. SkipUI names them in English. To name or translate a channel, add a string resource named after its ID with the dots replaced by underscores:
+
+| Interruption level | Channel ID | Default name | String resource |
+|---|---|---|---|
+| `.passive` | `skip.ui.notifications.passive` | Passive | `skip_ui_notifications_passive` |
+| `.active` | `tools.skip.firebase.messaging` | the app's name | `tools_skip_firebase_messaging` |
+| `.active`, no sound | `skip.ui.notifications.active.silent` | Silent | `skip_ui_notifications_active_silent` |
+| `.timeSensitive` | `skip.ui.notifications.timeSensitive` | Time Sensitive | `skip_ui_notifications_timeSensitive` |
+| `.timeSensitive`, no sound | `skip.ui.notifications.timeSensitive.silent` | Time Sensitive, Silent | `skip_ui_notifications_timeSensitive_silent` |
+| `.critical` | `skip.ui.notifications.critical` | Critical | `skip_ui_notifications_critical` |
+| `.critical`, no sound | `skip.ui.notifications.critical.silent` | Critical, Silent | `skip_ui_notifications_critical_silent` |
+
+The name is set again each time a notification posts to the channel, so it follows the device's language. Android keeps a channel's importance and sound as they were when the channel was created.
+
 The following table summarizes SkipUI's UserNotifications support on Android. Anything not listed here is likely not supported. Note that in your iOS-only code - i.e. code within `#if !SKIP` blocks - you can use any UserNotifications API you want.
 
 Support levels:
@@ -2775,7 +2807,7 @@ Support levels:
           <details>
               <summary><code>UNNotificationContent</code></summary>
               <ul>
-                  <li>Only `title`, `body`, `userInfo`, and `public.image`-type attachments are used</li>
+                  <li>Only `title`, `body`, `userInfo`, `interruptionLevel`, whether `sound` is `nil`, and `public.image`-type attachments are used</li>
               </ul>
           </details>      
        </td>
@@ -2805,7 +2837,7 @@ Support levels:
           <details>
               <summary><code>UNNotificationSound</code></summary>
               <ul>
-                  <li>Ignored on Android</li>
+                  <li>Every sound plays the channel's sound; a `nil` sound posts the notification silently</li>
               </ul>
           </details>      
        </td>
@@ -2816,7 +2848,7 @@ Support levels:
           <details>
               <summary><code>UNNotificationTrigger</code></summary>
               <ul>
-                  <li>Only `nextTriggerDate` is evaluated but not the `repeat` value</li>
+                  <li>`UNTimeIntervalNotificationTrigger` and `UNCalendarNotificationTrigger` fire and repeat; a calendar trigger keeps its wall-clock time when the device's time zone or clock changes</li>
               </ul>
           </details>      
        </td>
@@ -3375,7 +3407,6 @@ SkipUI fully supports SwiftUI's various layout mechanisms, including `HStack`, `
 
 - Skip never places content in an implicit `VStack`, like SwiftUI sometimes does. Always place multiple views in an explicit stack of the desired type.
 - Expanding elements such as `Spacer` or `.frame(maxWidth: .infinity)` within nested `HStacks` or `VStacks` may measure differently. Try un-nesting stacks to get more SwiftUI-like layout.
-- Views with `.frame(maxWidth:)` or `.frame(maxHeight:)` set to explicit values larger than the parent's actual size may expand beyond the parent container's bounds on Android. To work around this, use a `GeometryReader` to compute the parent's size and set an explicit `.frame(width:)` or `.frame(height:)` instead of `maxWidth` or `maxHeight`. See [Issue #339](https://github.com/skiptools/skip-ui/issues/339).
 
 Note: if your app was developed under an earlier version of Skip and it relies on nuances of older layout behavior, you can apply the Android-only `.layoutImplementationVersion()` modifier. Set this modifier on a `View` hierarchy to simulate the previous behavior:
 

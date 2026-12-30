@@ -19,7 +19,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -49,7 +48,6 @@ import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.KeyboardArrowLeft
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.BottomAppBarDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -208,7 +206,7 @@ public struct NavigationStack : View, Renderable {
                             let toolbarContentPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
                             let toolbarContentPreferencesCollector = PreferenceCollector<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self, state: toolbarContentPreferences)
                             let arguments = NavigationEntryArguments(isRoot: true, state: state, safeArea: safeArea, ignoresSafeAreaEdges: ignoresSafeAreaEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
-                            PreferenceValues.shared.collectPreferences([titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
+                            collectEntryPreferences(navigator.value, state: state, collectors: [titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
                                 RenderEntry(navigator: navigator, toolbarContent: toolbarContentPreferences, arguments: arguments, context: context) { context in
                                     root.Compose(context: context)
                                 }
@@ -234,7 +232,7 @@ public struct NavigationStack : View, Renderable {
                                 return ComposeResult.ok
                             } in: {
                                 let arguments = NavigationEntryArguments(isRoot: false, state: state, safeArea: safeArea, ignoresSafeAreaEdges: ignoresSafeAreaEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
-                                PreferenceValues.shared.collectPreferences([titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
+                                collectEntryPreferences(navigator.value, state: state, collectors: [titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
                                     RenderEntry(navigator: navigator, toolbarContent: toolbarContentPreferences, arguments: arguments, context: context) { context in
                                         let destinationArguments = NavigationDestinationArguments(targetValue: targetValue)
                                         RenderDestination(state.destination, arguments: destinationArguments, context: context)
@@ -266,7 +264,23 @@ public struct NavigationStack : View, Renderable {
         }
     }
 
-    // SKIP INSERT: @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+    // NavDisplay composes the previous entry before a predictive pop commits. Keep its
+    // own toolbar and title live, but only let the committed top affect an enclosing tab bar.
+    // Read the stack in the contributor so a push doesn't re-evaluate the root view.
+    // SKIP DECLARE: @Composable private fun collectEntryPreferences(navigator: Navigator, state: Navigator.BackStackState, collectors: Array<PreferenceCollector<*>>, in_: @Composable () -> Unit)
+    @Composable private func collectEntryPreferences(_ navigator: Navigator, state: Navigator.BackStackState, collectors: [PreferenceCollector], in content: @Composable () -> Void) {
+        var scoped = collectors
+        if let parent = PreferenceValues.shared.collector(key: TabBarPreferenceKey.self) {
+            let tabBar = remember(parent, state.id) {
+                PreferenceCollector<Any?>(key: parent.key, state: parent.state, isEnabled: {
+                    parent.isEnabled?() != false && navigator.isViewPresented(id: state.id, asTop: true)
+                })
+            }
+            scoped.append(tabBar)
+        }
+        PreferenceValues.shared.collectPreferences(scoped, in: content)
+    }
+
     @Composable private func RenderEntry(navigator: MutableState<Navigator>, toolbarContent: MutableState<Preference<ToolbarContentPreferences>>, arguments: NavigationEntryArguments, context: ComposeContext, content: @Composable (ComposeContext) -> Void) {
         let state = arguments.state
         let context = context.content(stateSaver: state.stateSaver)
@@ -386,6 +400,9 @@ public struct NavigationStack : View, Renderable {
         let estimatedTopBarHeight = isInlineTitleDisplayMode ? estimatedCollapsedTopBarHeight : estimatedExpandedTopBarHeight
         let safeAreaTopPx = arguments.safeArea?.safeBoundsPx.top ?? Float(0.0)
         let hasAbsoluteTopSystemBar = arguments.safeArea?.absoluteSystemBarEdges.contains(.top) == true
+        // Material consumes the moving sheet offset from the status bar inset during entry.
+        // Keep inline content at its resting distance from the top of a full-screen cover.
+        let usesFixedInlineInset = isInlineTitleDisplayMode && hasAbsoluteTopSystemBar && LocalView.current.parent is DialogWindowProvider
         let estimatedTopBarBottomPx = shouldReserveInitialTopBarSpace ? with(density) { safeAreaTopPx + estimatedTopBarHeight.toPx() } : Float(0.0)
         let estimatedTopBarBottomInPresentationPx = max(Float(0.0), estimatedTopBarBottomPx - presentationTopPx)
         let topBarBottomPx = remember { mutableStateOf(estimatedTopBarBottomInPresentationPx) }
@@ -478,7 +495,7 @@ public struct NavigationStack : View, Renderable {
                                 if heightPx > Float(0.0) {
                                     // Toolbar item content can measure taller in some locales. Keep the content inset
                                     // tied to the standard app bar height so navigation transitions stay stable.
-                                    topBarBottomPx.value = min(heightPx, estimatedTopBarBottomInPresentationPx)
+                                    topBarBottomPx.value = usesFixedInlineInset ? estimatedTopBarBottomInPresentationPx : min(heightPx, estimatedTopBarBottomInPresentationPx)
                                     measuredTopBarIsInline.value = isInlineTitleDisplayMode
                                 }
                                 measuredTopBarSafeAreaTopPx.value = safeAreaTopPx
@@ -689,7 +706,7 @@ public struct NavigationStack : View, Renderable {
                 let topPadding = effectiveTopBarBottomPx <= Float(0.0) && arguments.ignoresSafeAreaEdges.contains(.top) ? windowSafeDrawingInsets().asPaddingValues().calculateTopPadding() : 0.dp
                 var bottomPadding = 0.dp
                 if bottomBarTopPx.value <= Float(0.0) && arguments.ignoresSafeAreaEdges.contains(.bottom) {
-                    bottomPadding = max(0.dp, windowSafeDrawingInsets().asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
+                    bottomPadding = with(density) { remainingBottomInsetPx(density: density).toDp() }
                 }
                 let contentModifier = Modifier.fillMaxWidth().weight(Float(1.0)).padding(top: topPadding, bottom: bottomPadding)
 
@@ -821,7 +838,7 @@ public struct NavigationStack : View, Renderable {
                 if bottomBarHeightPx.value > Float(0.0) {
                     bottomPadding = with(density) { bottomBarHeightPx.value.toDp() }
                 } else if arguments.ignoresSafeAreaEdges.contains(.bottom) {
-                    bottomPadding = max(0.dp, windowSafeDrawingInsets().asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
+                    bottomPadding = with(density) { remainingBottomInsetPx(density: density).toDp() }
                 } else {
                     bottomPadding = 0.dp
                 }
@@ -1368,27 +1385,25 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
 struct NavigationDestinationItemWrapper<D: Hashable>: View {
     @Environment(\.dismiss) var dismiss
     let item: Binding<D?>
+    let lastItem: MutableState<D>
     let isBeingDismissedByNavigator: MutableState<Bool>
     let navigationId: MutableState<String?>
     let destination: (D) -> any View
     
     var body: some View {
-        Group {
-            if let itemValue = item.wrappedValue {
-                destination(itemValue)
-            } else {
-                EmptyView()
-            }
-        }
-        .onChange(of: item.wrappedValue, initial: true) { oldValue, newValue in
-            if newValue == nil {
-                if !isBeingDismissedByNavigator.value {
-                    dismiss()
+        // Clearing the binding starts the pop. Keep rendering this presentation's item through exit.
+        destination(item.wrappedValue ?? lastItem.value)
+            .onChange(of: item.wrappedValue, initial: true) { _, newValue in
+                if let newValue {
+                    lastItem.value = newValue
+                } else {
+                    if !isBeingDismissedByNavigator.value {
+                        dismiss()
+                    }
+                    navigationId.value = nil
                 }
-                navigationId.value = nil
+                isBeingDismissedByNavigator.value = false
             }
-            isBeingDismissedByNavigator.value = false
-        }
     }
 }
 
@@ -1525,7 +1540,7 @@ extension View {
                             }
                         }
                     )
-                    let destinationView = NavigationDestinationItemWrapper(item: item, isBeingDismissedByNavigator: isBeingDismissedByNavigator, navigationId: id, destination: destination)
+                    let destinationView = NavigationDestinationItemWrapper(item: item, lastItem: mutableStateOf(itemValue), isBeingDismissedByNavigator: isBeingDismissedByNavigator, navigationId: id, destination: destination)
                     let newId = navigator.navigateToView(destinationView, binding: binding)
                     id.value = newId
                 }
@@ -1721,7 +1736,6 @@ public enum Material3TopAppBarNavigationIconButtonStyle {
     case filledIconButton
 }
 
-// SKIP INSERT: @OptIn(ExperimentalMaterial3Api::class)
 public struct Material3TopAppBarOptions {
     public var title: @Composable () -> Void
     public var modifier: Modifier = Modifier
@@ -2267,12 +2281,12 @@ public struct NavigationSplitView : View, Renderable {
             }
         }
 
-        // Panes clip to their bounds, so a column's stack can't extend under the system bars from inside the safe area.
-        // Instead extend the panes under the bars, and inset each column back to the safe area so that its stack extends
-        // within its pane, as in a tab view
+        // Panes clip to their bounds, so a column's stack can't extend under the bars from inside the safe area: the
+        // system bars, or app chrome such as an enclosing tab view's bar, which content that ignores the safe area goes
+        // beneath. Instead extend the panes under the bars, and inset each column back to the safe area so that its
+        // stack extends within its pane, as in a tab view
         let safeArea = EnvironmentValues.shared._safeArea
-        var ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
-        ignoresSafeAreaEdges.formIntersection(safeArea?.absoluteSystemBarEdges ?? [])
+        let ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
         IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges) { expansion, _ in
             columnInsets.value = expansion
             ComposeContainer(modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
@@ -2305,7 +2319,8 @@ public struct NavigationSplitView : View, Renderable {
 
     /// Render a column inside a navigation stack: its own, or an implicit one that sends its links to the next column.
     @Composable private func RenderColumn(_ builder: ComposeBuilder, columnContext: NavigationSplitViewColumnContext, context: ComposeContext) {
-        let renderables = builder.Evaluate(context: context, options: 0)
+        // We check whether the column is a NavigationStack, so don't hide it in a scope
+        let renderables = builder.Evaluate(context: context, options: EvaluateOptions(isEagerUserViews: true).value)
         let hasOwnStack = renderables.size == 1 && renderables[0].strip() is NavigationStack
         // SKIP INSERT: val providedColumn = LocalNavigationSplitViewColumn provides (if (hasOwnStack) NavigationSplitViewColumnContext(back = columnContext.back, forward = null) else columnContext)
         CompositionLocalProvider(providedColumn) {

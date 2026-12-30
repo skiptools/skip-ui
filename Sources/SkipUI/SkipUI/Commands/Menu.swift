@@ -145,6 +145,12 @@ public final class Menu : View, Renderable {
             EnvironmentValues.shared.setValues {
                 placement.remove(ViewPlacement.toolbar) // Menus popovers are displayed outside the toolbar context
                 $0.set_placement(placement)
+                // The popup's rows are not the label's content: a row that fills the popup must not
+                // turn the label's container into one that fills, which pushes a toolbar's title out.
+                $0.set_flexibleWidth(nil)
+                $0.set_flexibleHeight(nil)
+                $0.set_flexibleWidthModifier(nil)
+                $0.set_flexibleHeightModifier(nil)
                 return ComposeResult.ok
             } in: {
                 let renderables = (nestedMenu.value?.content ?? content).Evaluate(context: context, options: 0)
@@ -154,7 +160,7 @@ public final class Menu : View, Renderable {
         return toggleMenu
     }
 
-    @Composable static func RenderDropdownMenuItems(for renderables: kotlin.collections.List<Renderable>, selection: Hashable? = nil, context: ComposeContext, replaceMenu: (Menu?) -> Void) {
+    @Composable static func RenderDropdownMenuItems(for renderables: kotlin.collections.List<Renderable>, selection: (() -> Hashable?)? = nil, context: ComposeContext, replaceMenu: (Menu?) -> Void) {
         for renderable in renderables {
             var stripped = renderable.strip()
             if let shareLink = stripped as? ShareLink {
@@ -172,8 +178,8 @@ public final class Menu : View, Renderable {
             let isItemEnabled = !isDisabled(renderable)
             if let button = stripped as? Button {
                 let isSelected: Bool?
-                if let tagModifier = TagModifier.on(content: renderable, role: .tag) {
-                    isSelected = tagModifier.value == selection
+                if let selection, let tagModifier = TagModifier.on(content: renderable, role: .tag) {
+                    isSelected = tagModifier.value == selection()
                 } else {
                     isSelected = nil
                 }
@@ -193,7 +199,7 @@ public final class Menu : View, Renderable {
                     DropdownMenuItem(text: { header.Compose(context: context) }, onClick: {}, modifier: itemModifier, enabled: false)
                 }
                 let sectionRenderables = section.content.Evaluate(context: context, options: 0)
-                RenderDropdownMenuItems(for: sectionRenderables, context: context, replaceMenu: replaceMenu)
+                RenderDropdownMenuItems(for: sectionRenderables, selection: selection, context: context, replaceMenu: replaceMenu)
                 Divider().Compose(context: context)
             } else if let menu = stripped as? Menu {
                 if let button = menu.label.Evaluate(context: context, options: 0).firstOrNull()?.strip() as? Button {
@@ -202,7 +208,14 @@ public final class Menu : View, Renderable {
                         replaceMenu(isItemEnabled ? menu : Menu(bridgedContent: ModifiedContent(content: menu.content, modifier: DisabledModifier(true)), bridgedLabel: EmptyView(), primaryAction: nil))
                     }
                 }
-            } else {
+            } else if let toggle = stripped as? Toggle {
+                // As in SwiftUI, a toggle in a menu is an item checked while it is on
+                let isOn = toggle.isOn
+                RenderDropdownMenuItem(for: ComposeBuilder(view: toggle.label), context: context, modifier: itemModifier, isSelected: isOn.wrappedValue, isEnabled: isItemEnabled) {
+                    isOn.wrappedValue = !isOn.wrappedValue
+                    replaceMenu(nil)
+                }
+            } else if !stripped.RenderMenuRows(renderable: renderable, context: context, itemModifier: itemModifier, isEnabled: isItemEnabled, replaceMenu: replaceMenu) {
                 // Dividers are also supported... maybe other view types?
                 renderable.Render(context: context)
             }

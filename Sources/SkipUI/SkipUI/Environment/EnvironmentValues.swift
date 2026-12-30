@@ -838,9 +838,10 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_layoutImplementationVersion", value: newValue, defaultValue: { 2 }) }
     }
 
-    var _lineLimitReservesSpace: Bool? {
-        get { builtinValue(key: "_lineLimitReservesSpace", defaultValue: { nil }) as! Bool? }
-        set { setBuiltinValue(key: "_lineLimitReservesSpace", value: newValue, defaultValue: { nil }) }
+    /// The minimum number of lines set by a range-based `lineLimit` or `lineLimit(_:reservesSpace:)`.
+    var _lineLimitMinimum: Int? {
+        get { builtinValue(key: "_lineLimitMinimum", defaultValue: { nil }) as! Int? }
+        set { setBuiltinValue(key: "_lineLimitMinimum", value: newValue, defaultValue: { nil }) }
     }
     
     var _listItemTint: Color? {
@@ -965,6 +966,11 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_scrollAxes", value: newValue, defaultValue: { Axis.Set(rawValue: 0) }) }
     }
 
+    var _lazyScrollHandoff: LazyScrollHandoff? {
+        get { builtinValue(key: "_lazyScrollHandoff", defaultValue: { nil }) as! LazyScrollHandoff? }
+        set { setBuiltinValue(key: "_lazyScrollHandoff", value: newValue, defaultValue: { nil }) }
+    }
+
     var _scrollContentBackground: Visibility? {
         get { builtinValue(key: "_scrollContentBackground", defaultValue: { nil }) as! Visibility? }
         set { setBuiltinValue(key: "_scrollContentBackground", value: newValue, defaultValue: { nil }) }
@@ -1024,6 +1030,12 @@ extension EnvironmentValues {
     var _onScrollGeometryChange: ((ScrollGeometry) -> Void)? {
         get { builtinValue(key: "_onScrollGeometryChange", defaultValue: { nil }) as! ((ScrollGeometry) -> Void)? }
         set { setBuiltinValue(key: "_onScrollGeometryChange", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// Called by the nearest scroll container as its scroll phase changes.
+    var _onScrollPhaseChange: ((ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void)? {
+        get { builtinValue(key: "_onScrollPhaseChange", defaultValue: { nil }) as! ((ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void)? }
+        set { setBuiltinValue(key: "_onScrollPhaseChange", value: newValue, defaultValue: { nil }) }
     }
 
     var _scrollPosition: Binding<ScrollPosition>? {

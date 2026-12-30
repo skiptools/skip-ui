@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.launch
@@ -54,25 +55,54 @@ public struct ScrollView : View, Renderable {
     #if SKIP
     // SKIP INSERT: @OptIn(ExperimentalMaterialApi::class)
     @Composable override func Render(context: ComposeContext) {
+        // Inspect direct children without evaluating custom view bodies.
+        // Wrapped lazy containers declare their axes during normal composition.
+        let options = EvaluateOptions(isKeepNonModified: true).value
+        let contentViews = content.Evaluate(context: context, options: options)
+
         // Some components in Compose have their own scrolling built in
         let builtinScrollAxisSet = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self) }
         let builtinScrollAxisSetCollector = PreferenceCollector<Axis.Set>(key: BuiltinScrollAxisSetPreferenceKey.self, state: builtinScrollAxisSet)
 
+        var builtinScrollAxes = builtinScrollAxisSet.value.reduced
+        for view in contentViews {
+            switch view.strip() {
+            case is LazyHStack, is LazyHGrid:
+                builtinScrollAxes.formUnion(Axis.Set.horizontal)
+            case is LazyVStack, is LazyVGrid:
+                builtinScrollAxes.formUnion(Axis.Set.vertical)
+            default:
+                break
+            }
+        }
+
         let scrollState = rememberScrollState()
         let coroutineScope = rememberCoroutineScope()
         let isScrollDisabled = EnvironmentValues.shared._scrollDisabled
-        let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.vertical)
-        let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxisSet.value.reduced.contains(Axis.Set.horizontal)
+        let wantsVerticalScroll = axes.contains(.vertical) && !builtinScrollAxes.contains(Axis.Set.vertical)
+        let wantsHorizontalScroll = axes.contains(.horizontal) && !builtinScrollAxes.contains(Axis.Set.horizontal)
         let scrollsContent = wantsVerticalScroll || wantsHorizontalScroll
+        let lazyScrollLayout: LazyScrollLayout?
+        if axes.rawValue != 0 && axes.intersection(EnvironmentValues.shared._scrollAxes).rawValue == 0 {
+            let windowSize = rememberUpdatedState(LocalWindowInfo.current.containerSize)
+            lazyScrollLayout = remember(axes.rawValue) {
+                LazyScrollLayout(horizontal: axes.contains(Axis.Set.horizontal), vertical: axes.contains(Axis.Set.vertical), windowSize: windowSize)
+            }
+        } else {
+            lazyScrollLayout = nil
+        }
         let density = LocalDensity.current.density
         let driver = remember(scrollState, wantsVerticalScroll) { ScrollViewDriver(state: scrollState, isVertical: wantsVerticalScroll, density: density) }
-        var scrollModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll, horizontal: wantsHorizontalScroll).onSizeChanged { driver.viewportSize.value = $0 }
+        let viewportModifier: Modifier = Modifier.idealSizeOnUnboundedScrollAxes(vertical: wantsVerticalScroll && lazyScrollLayout == nil, horizontal: wantsHorizontalScroll && lazyScrollLayout == nil).onSizeChanged { driver.viewportSize.value = $0 }
+        var scrollModifier: Modifier = Modifier
         let scrollEdgeEffects = wantsVerticalScroll ? EnvironmentValues.shared._scrollEdgeEffects : nil
         let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
         var effectiveScrollAxes: Axis.Set = []
         if wantsVerticalScroll {
             // Fill the height so a drag below short content still reaches the scroll node, which `pullRefresh` listens to.
-            scrollModifier = scrollModifier.fillMaxHeight().verticalScroll(scrollState, enabled: !isScrollDisabled)
+            if lazyScrollLayout == nil {
+                scrollModifier = scrollModifier.fillMaxHeight().verticalScroll(scrollState, enabled: !isScrollDisabled)
+            }
             effectiveScrollAxes.insert(Axis.Set.vertical)
             if !axes.contains(.horizontal) && !isScrollDisabled {
                 // Integrate with our scroll-to-top navigation bar taps
@@ -84,13 +114,17 @@ public struct ScrollView : View, Renderable {
             }
         }
         if wantsHorizontalScroll {
-            scrollModifier = scrollModifier.horizontalScroll(scrollState, enabled: !isScrollDisabled)
+            if lazyScrollLayout == nil {
+                scrollModifier = scrollModifier.horizontalScroll(scrollState, enabled: !isScrollDisabled)
+            }
             effectiveScrollAxes.insert(Axis.Set.horizontal)
         }
+        if let lazyScrollLayout {
+            scrollModifier = lazyScrollLayout.apply(modifier: scrollModifier, state: scrollState, scrollsHorizontal: wantsHorizontalScroll, scrollsVertical: wantsVerticalScroll, enabled: !isScrollDisabled)
+        }
         if scrollsContent {
-            // Integrate with ScrollViewReader, the scroll position and scroll geometry
-            scrollModifier = scrollModifier.onPlaced { driver.content = $0 }.onSizeChanged { driver.contentSize.value = $0 }
-            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, context: context)
+            // Integrate with ScrollViewReader, the scroll position, scroll geometry and scroll phases
+            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
         }
 
         let contentContext = context.content()
@@ -115,8 +149,7 @@ public struct ScrollView : View, Renderable {
                 let density = LocalDensity.current
                 let isRTL = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
                 let expansionInsets = with(density) { EdgeInsets(top: Double(safeAreaExpansion.top.toDp().value), leading: Double((isRTL ? safeAreaExpansion.right : safeAreaExpansion.left).toDp().value), bottom: Double(safeAreaExpansion.bottom.toDp().value), trailing: Double((isRTL ? safeAreaExpansion.left : safeAreaExpansion.right).toDp().value)) }
-                let isManagingScroll = wantsVerticalScroll || wantsHorizontalScroll
-                if isManagingScroll {
+                if scrollsContent {
                     // The content's coordinates include this padding, which views scrolled to align clear of
                     let insets = wantsVerticalScroll ? (start: Float(expansionInsets.top) * density.density, end: Float(expansionInsets.bottom) * density.density) : (start: Float(expansionInsets.leading) * density.density, end: Float(expansionInsets.trailing) * density.density)
                     SideEffect {
@@ -153,22 +186,39 @@ public struct ScrollView : View, Renderable {
                 Box(modifier: containerModifier) {
                     // Apply content margins as padding to the scrolling content only when this ScrollView is managing scroll
                     // (when a lazy container is the child, it manages its own scroll and will apply margins itself)
-                    var finalScrollModifier = scrollModifier
-                    if isManagingScroll {
-                        finalScrollModifier = finalScrollModifier.padding(start: expansionInsets.leading.dp, top: expansionInsets.top.dp, end: expansionInsets.trailing.dp, bottom: expansionInsets.bottom.dp)
+                    let overflow = sheetOverflow(isBottomAdjacent: wantsVerticalScroll && safeAreaEdges.contains(Edge.Set.bottom))
+                    let overflowPixels = with(density) { overflow.roundToPx() }
+                    var finalScrollModifier = viewportModifier
+                    if overflowPixels > 0 {
+                        finalScrollModifier = extendingSheetViewport(finalScrollModifier, overflowPixels: overflowPixels)
+                    }
+                    finalScrollModifier = finalScrollModifier.then(scrollModifier)
+                    if scrollsContent {
+                        if overflowPixels > 0 {
+                            finalScrollModifier = finalScrollModifier.padding(bottom: overflow)
+                        }
+                        finalScrollModifier = finalScrollModifier.onPlaced { driver.content = $0 }.onSizeChanged { driver.contentSize.value = $0 }
+                        let safeAreaPadding = expansionInsets.asPaddingValues()
+                        finalScrollModifier = finalScrollModifier.padding(lazyScrollLayout?.parentPadding(safeAreaPadding, scrollsHorizontal: wantsHorizontalScroll, scrollsVertical: wantsVerticalScroll) ?? safeAreaPadding)
                         if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                            finalScrollModifier = finalScrollModifier.padding(contentMargins)
+                            finalScrollModifier = finalScrollModifier.padding(lazyScrollLayout?.parentPadding(contentMargins, scrollsHorizontal: wantsHorizontalScroll, scrollsVertical: wantsVerticalScroll) ?? contentMargins)
                         }
                     }
                     // Draw the edge effects in the regions of any bars we extend beneath
                     finalScrollModifier = Modifier.scrollEdgeEffects(scrollEdgeEffects, state: scrollState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()).then(finalScrollModifier)
 
+                    let lazyScrollHandoff: LazyScrollHandoff? = remember(lazyScrollLayout, wantsHorizontalScroll, wantsVerticalScroll, expansionInsets) {
+                        if let lazyScrollLayout {
+                            return LazyScrollHandoff(layout: lazyScrollLayout, scrollsHorizontal: wantsHorizontalScroll, scrollsVertical: wantsVerticalScroll, insets: scrollsContent ? expansionInsets : nil)
+                        }
+                        return nil
+                    }
                     Column(modifier: finalScrollModifier) {
                         if wantsVerticalScroll {
                             let searchableState = EnvironmentValues.shared._searchableState
                             let isSearchable = searchableState?.isOnNavigationStack == false
                             if isSearchable {
-                                SearchField(state: searchableState, context: context.content(modifier: Modifier.padding(horizontal: 16.dp, vertical: 8.dp)))
+                                SearchField(state: searchableState, context: context.content(modifier: (lazyScrollLayout?.searchFieldModifier ?? Modifier).padding(horizontal: 16.dp, vertical: 8.dp)))
                             }
                         }
                         EnvironmentValues.shared.setValues {
@@ -179,7 +229,8 @@ public struct ScrollView : View, Renderable {
                                 $0.set_scrollEdgeEffects(nil)
                                 $0.set_registerScrollTarget { driver.targets[$0] = $1 }
                             }
-                            if !isManagingScroll && expansionInsets != EdgeInsets() {
+                            $0.set_lazyScrollHandoff(lazyScrollHandoff)
+                            if !scrollsContent && expansionInsets != EdgeInsets() {
                                 // A lazy container child manages the scroll, and applies content padding itself
                                 let padding = $0._contentPadding
                                 $0.set_contentPadding(EdgeInsets(top: padding.top + expansionInsets.top, leading: padding.leading + expansionInsets.leading, bottom: padding.bottom + expansionInsets.bottom, trailing: padding.trailing + expansionInsets.trailing))

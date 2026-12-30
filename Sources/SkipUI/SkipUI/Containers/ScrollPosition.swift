@@ -187,13 +187,25 @@ extension View {
 }
 
 #if SKIP
-/// A scroll container that `ScrollViewReader`, the scroll position APIs and scroll geometry drive and observe.
+/// A scroll container that `ScrollViewReader`, the scroll position APIs, scroll geometry and scroll phases drive and observe.
 protocol ScrollDriver {
     /// The source of the drags that tell the user's scrolling from the app's.
     var interactionSource: InteractionSource { get }
 
     /// The geometry in points. Reading it in a snapshot observes scrolling.
     var geometry: ScrollGeometry { get }
+
+    var isVertical: Bool { get }
+
+    /// Pixels per point.
+    var density: Float { get }
+
+    /// Whether the content is scrolling. Reading it in a snapshot observes changes.
+    var isScrollInProgress: Bool { get }
+
+    /// The start of each laid out item along the scroll axis, in pixels, by index. Comparing them between two frames gives
+    /// the exact distance scrolled, which lazy containers' estimated `geometry` doesn't.
+    var itemStarts: kotlin.collections.Map<Int, Int> { get }
 
     /// The ID of the first view whose middle is past `anchor` in the visible region.
     func id(at anchor: UnitPoint) -> AnyHashable?
@@ -209,6 +221,8 @@ extension EnvironmentValues {
         set_scrollPosition(nil)
         set_registerScrollTarget(nil)
         set_onScrollGeometryChange(nil)
+        set_onScrollPhaseChange(nil)
+        set_lazyScrollHandoff(nil)
     }
 }
 
@@ -222,6 +236,31 @@ extension ScrollDriver {
                 return
             }
         }
+    }
+
+    /// The velocity in points per millisecond at which the content starts to move by itself after a drag stops, or nil when
+    /// the content stays where the drag left it.
+    // SKIP DECLARE: suspend fun flingVelocity(): CGVector?
+    func flingVelocity() -> CGVector? {
+        // Compose starts a fling in the frame after the drag stops and first moves the content in the next one. Time the
+        // movement by the frame clock that drives it
+        // SKIP INSERT: var time = withFrameNanos { it }
+        var starts = itemStarts
+        for _ in 0..<2 {
+            // SKIP INSERT: val nextTime = withFrameNanos { it }
+            guard isScrollInProgress else {
+                return nil
+            }
+            let nextStarts = itemStarts
+            if let index = starts.keys.firstOrNull({ nextStarts.containsKey($0) }), nextStarts[index]! != starts[index]! {
+                let points = Double(starts[index]! - nextStarts[index]!) / Double(density)
+                let velocity = points / (Double(nextTime - time) / 1_000_000.0)
+                return isVertical ? CGVector(dx: 0.0, dy: velocity) : CGVector(dx: velocity, dy: 0.0)
+            }
+            time = nextTime
+            starts = nextStarts
+        }
+        return CGVector.zero
     }
 }
 
@@ -237,11 +276,11 @@ private func alignedOffset(start: Float, length: Float, viewport: Float, current
     return max(current, start + length - viewport)
 }
 
-/// Connects a scroll container to `ScrollViewReader`, to the scroll `position` set on it, and to the action that
-/// `onScrollGeometryChange` sets on it, if any.
+/// Connects a scroll container to `ScrollViewReader`, to the scroll `position` set on it, and to the actions that
+/// `onScrollGeometryChange` and `onScrollPhaseChange` set on it, if any.
 ///
-/// Containers read `position` and `onGeometryChange` before clearing the scroll container values for their content.
-@Composable func ScrollDriverEffects(_ driver: ScrollDriver, position: Binding<ScrollPosition>?, onGeometryChange: ((ScrollGeometry) -> Void)?, context: ComposeContext) {
+/// Containers read `position`, `onGeometryChange` and `onPhaseChange` before clearing the scroll container values for their content.
+@Composable func ScrollDriverEffects(_ driver: ScrollDriver, position: Binding<ScrollPosition>?, onGeometryChange: ((ScrollGeometry) -> Void)?, onPhaseChange: ((ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void)?, context: ComposeContext) {
     let coroutineScope = rememberCoroutineScope()
     PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: ScrollToIDAction(key: driver) { id, anchor in
         let isAnimated = Animation.isInWithAnimation
@@ -262,6 +301,10 @@ private func alignedOffset(start: Float, length: Float, viewport: Float, current
                 action.value(geometry)
             }
         }
+    }
+
+    if let onPhaseChange {
+        ScrollPhaseEffect(driver, onPhaseChange: onPhaseChange)
     }
 
     guard let position else {
@@ -351,6 +394,15 @@ final class ScrollViewDriver: ScrollDriver {
 
     var interactionSource: InteractionSource {
         return state.interactionSource
+    }
+
+    var isScrollInProgress: Bool {
+        return state.isScrollInProgress
+    }
+
+    var itemStarts: kotlin.collections.Map<Int, Int> {
+        // The content is a single item
+        return mapOf(Pair(0, -state.value))
     }
 
     var geometry: ScrollGeometry {
@@ -452,9 +504,14 @@ final class LazyScrollDriver: ScrollDriver {
     /// The space at the top and bottom of the content that bars cover, in points, which aligning a view leaves clear.
     /// It is part of the content, as a list's header and footer items are.
     let contentInsets = mutableStateOf(EdgeInsets())
+    /// Extra pixels measured below a sheet for predictive back, also included in the end padding.
+    let viewportOverflow: MutableState<Int> = mutableStateOf(0)
     /// Whether this is a `List`, whose container is its full size on iOS. A lazy stack or grid scrolls as a `ScrollView`,
     /// whose container leaves out its insets.
     let isList: Bool
+    /// Whether section headers are sticky, so that scrolling a section's first item to the top shows its header above it
+    /// rather than pinned over it.
+    var hasStickyHeaders = false
     /// Sparse Fenwick trees of measured list item sizes and measured item counts, keyed by one-based index. They let
     /// geometry use the visible stride for unmeasured items and exact corrections for measured ones.
     private var measuredSizeTree: kotlin.collections.MutableMap<Int, Double> = mutableMapOf()
@@ -472,6 +529,14 @@ final class LazyScrollDriver: ScrollDriver {
 
     var interactionSource: InteractionSource {
         return list?.interactionSource ?? grid!.interactionSource
+    }
+
+    var isScrollInProgress: Bool {
+        return list?.isScrollInProgress ?? grid!.isScrollInProgress
+    }
+
+    var itemStarts: kotlin.collections.Map<Int, Int> {
+        return visibleItems.associate { Pair($0.index, $0.start) }
     }
 
     var geometry: ScrollGeometry {
@@ -492,13 +557,14 @@ final class LazyScrollDriver: ScrollDriver {
         // As on iOS, the insets are the content padding, such as for safeAreaInset, plus a list's header and footer
         // space. The offset is -insets at the start, and the content size leaves the insets out
         let paddingStart = Double(list?.layoutInfo.beforeContentPadding ?? grid!.layoutInfo.beforeContentPadding) / scale
-        let paddingEnd = Double(list?.layoutInfo.afterContentPadding ?? grid!.layoutInfo.afterContentPadding) / scale
+        let overflow = viewportOverflow.value
+        let paddingEnd = Double(max(0, (list?.layoutInfo.afterContentPadding ?? grid!.layoutInfo.afterContentPadding) - overflow)) / scale
         let itemInsets = contentInsets.value
         let insets = isVertical ? EdgeInsets(top: paddingStart + itemInsets.top, leading: 0.0, bottom: paddingEnd + itemInsets.bottom, trailing: 0.0) : EdgeInsets(top: 0.0, leading: paddingStart + itemInsets.leading, bottom: 0.0, trailing: paddingEnd + itemInsets.trailing)
         // A list's header and footer items are part of the measured content, while the padding is not
         let itemInsetLength = isVertical ? itemInsets.top + itemInsets.bottom : itemInsets.leading + itemInsets.trailing
         let length = max(0.0, max(0.0, extent.length - Double(spacing)) / scale - itemInsetLength)
-        let visibleSize = CGSize(width: Double(viewport.width) / scale, height: Double(viewport.height) / scale)
+        let visibleSize = CGSize(width: Double(viewport.width) / scale, height: Double(max(0, viewport.height - overflow)) / scale)
         var container = visibleSize
         if !isList {
             // A lazy stack or grid scrolls as a ScrollView, whose container leaves out its insets
@@ -586,8 +652,9 @@ final class LazyScrollDriver: ScrollDriver {
 
     func id(at anchor: UnitPoint) -> AnyHashable? {
         let start = list?.layoutInfo.viewportStartOffset ?? grid!.layoutInfo.viewportStartOffset
-        let point = start + Int(Double(viewportLength) * (isVertical ? anchor.y : anchor.x))
-        let visible = visibleItems
+        let length = viewportLength - viewportOverflow.value
+        let point = start + Int(Double(length) * (isVertical ? anchor.y : anchor.x))
+        let visible = viewportOverflow.value > 0 ? visibleItems.filter { $0.start < start + length } : visibleItems
         guard let item = visible.firstOrNull({ ($0.start + $0.end) / 2 >= point }) ?? visible.lastOrNull() else {
             return nil
         }
@@ -598,15 +665,25 @@ final class LazyScrollDriver: ScrollDriver {
     func scrollTo(_ position: ScrollPosition, animated: Bool) -> Bool {
         let viewport = viewportLength
         if let id = position.viewID {
-            guard let index = items.value.index(for: id) else {
+            let anchor: Double? = position.anchor == nil ? nil : isVertical ? position.anchor!.y : position.anchor!.x
+            // As on iOS, a section's first item scrolled to the top shows its sticky header above it. At any other anchor,
+            // the header would take the item's place
+            let landsOnHeader = hasStickyHeaders && anchor == 0.0
+            guard let index = items.value.index(for: id, landsOnHeader: landsOnHeader) else {
                 return false
             }
-            let anchor: Double? = position.anchor == nil ? nil : isVertical ? position.anchor!.y : position.anchor!.x
+            if landsOnHeader {
+                // Place by index: a pinned header reports its pinned offset rather than its own, so aligning by the measured
+                // offset would barely scroll
+                let insets = contentInsets.value
+                scrollToItem(index, offset: -Int(Float(isVertical ? insets.top : insets.leading) * density), animated: animated)
+                return true
+            }
             if !visibleItems.any({ $0.index == index }) {
                 // Jump to the item with an estimated size, toward the end it would show at with the least scrolling
                 let firstIndex = list?.firstVisibleItemIndex ?? grid!.firstVisibleItemIndex
                 let fraction = anchor ?? (index > firstIndex ? 1.0 : 0.0)
-                scrollToItem(index, offset: -Int(Double(viewport - Int(stride(of: visibleItems))) * fraction), animated: animated)
+                scrollToItem(index, offset: -Int(Double(viewport - viewportOverflow.value - Int(stride(of: visibleItems))) * fraction), animated: animated)
             }
             // Align with the item's measured size, within the space the bars leave, as iOS aligns within the safe area
             if let item = visibleItems.firstOrNull({ $0.index == index }) {
@@ -643,7 +720,7 @@ final class LazyScrollDriver: ScrollDriver {
         return true
     }
 
-    private var isVertical: Bool {
+    var isVertical: Bool {
         return (list?.layoutInfo.orientation ?? grid!.layoutInfo.orientation) == Orientation.Vertical
     }
 

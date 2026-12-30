@@ -38,10 +38,10 @@ public struct LazyHStack : View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        // Let any parent scroll view know about our builtin scrolling. If there is a parent scroll
-        // view that didn't already know, abort and wait for recompose to avoid fatal nested scroll error
         PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
-        guard !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
+        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: false)
+        // A matching ScrollView can bound this container during the first measure pass.
+        guard handoff?.scrollsHorizontal == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
             return
         }
 
@@ -63,7 +63,7 @@ public struct LazyHStack : View, Renderable {
             let flingBehavior = scrollTargetBehavior is ViewAlignedScrollTargetBehavior ? rememberSnapFlingBehavior(listState, SnapPosition.Start) : ScrollableDefaults.flingBehavior()
             let density = LocalDensity.current.density
             let driver = remember(listState) { LazyScrollDriver(list: listState, items: itemCollector, density: density) }
-            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, context: context)
+            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
 
             // When scrolling, the edge effects belong to this container, not to scroll containers in its items
             EnvironmentValues.shared.setValues {
@@ -74,17 +74,13 @@ public struct LazyHStack : View, Renderable {
                 }
                 return ComposeResult.ok
             } in: {
-                // Combine contentPadding with contentMargins additively
-                var contentPadding = EnvironmentValues.shared._contentPadding.asPaddingValues()
-                if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                    contentPadding = contentPadding.adding(contentMargins)
-                }
+                let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff)
                 EnvironmentValues.shared.setValues {
                     $0.set_contentPadding(EdgeInsets())
                     $0.set_horizontalStackVerticalAlignmentKey(alignment.key)
                     return ComposeResult.ok
                 } in: {
-                LazyRow(state: listState, modifier: modifier, horizontalArrangement: rowArrangement, verticalAlignment: rowAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                LazyRow(state: listState, modifier: modifier.markLazyScrollContent(owner: handoff?.layout, vertical: false), horizontalArrangement: rowArrangement, verticalAlignment: rowAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                     itemCollector.value.initialize(
                         startItemIndex: 0,
                         item: { renderable, _ in
@@ -92,21 +88,21 @@ public struct LazyHStack : View, Renderable {
                                 renderable.Render(context: context.content(scope: self))
                             }
                         },
-                        indexedItems: { range, identifier, _, _, _, _, factory in
+                        indexedItems: { range, keys, _, _, _, _, factory in
                             let count = range.endExclusive - range.start
-                            let key: ((Int) -> String)? = identifier == nil ? nil : { composeBundleString(for: identifier!($0 + range.start)) }
+                            let key: ((Int) -> String)? = keys == nil ? nil : { keys!.key(at: $0) }
                             items(count: count, key: key) { index in
                                 factory(index + range.start, context.content(scope: self)).Render(context: context.content(scope: self))
                             }
                         },
-                        objectItems: { objects, identifier, _, _, _, _, factory in
-                            let key: (Int) -> String = { composeBundleString(for: identifier(objects[$0])) }
+                        objectItems: { objects, keys, _, _, _, _, factory in
+                            let key: (Int) -> String = { keys.key(at: $0) }
                             items(count: objects.count, key: key) { index in
                                 factory(objects[index], context.content(scope: self)).Render(context: context.content(scope: self))
                             }
                         },
-                        objectBindingItems: { objectsBinding, identifier, _, _, _, _, _, factory in
-                            let key: (Int) -> String = { composeBundleString(for: identifier(objectsBinding.wrappedValue[$0])) }
+                        objectBindingItems: { objectsBinding, keys, _, _, _, _, _, factory in
+                            let key: (Int) -> String = { keys.key(at: $0) }
                             items(count: objectsBinding.wrappedValue.count, key: key) { index in
                                 factory(objectsBinding, index, context.content(scope: self)).Render(context: context.content(scope: self))
                             }

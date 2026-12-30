@@ -149,8 +149,12 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
 /// Layout the given view to ignore the given safe areas.
 @Composable func IgnoresSafeAreaLayout(content: Renderable, context: ComposeContext, expandInto: Edge.Set, logTag: String = "") {
     ComposeContainer(modifier: context.modifier) { modifier in
-        IgnoresSafeAreaLayout(expandInto: expandInto, checkEdges: expandInto, modifier: modifier, logTag: logTag) { _, _ in
-            content.Render(context.content())
+        let extendsBackground = content is Color && expandInto.contains(Edge.Set.bottom)
+        IgnoresSafeAreaLayout(expandInto: expandInto, checkEdges: expandInto, modifier: modifier, preservesEdgesDuringScale: extendsBackground || expandInto.contains(Edge.Set.top), logTag: logTag) { _, edges in
+            let overflow = sheetOverflow(isBottomAdjacent: extendsBackground && edges.contains(Edge.Set.bottom))
+            let pixels = with(LocalDensity.current) { overflow.roundToPx() }
+            let backgroundModifier = pixels > 0 ? extendingSheetViewport(Modifier, overflowPixels: pixels) : Modifier
+            content.Render(context: context.content(modifier: backgroundModifier))
         }
     }
 }
@@ -243,8 +247,9 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
     let expandedBottomPx = safeArea.safeBoundsPx.bottom + Float(expansionBottom)
     EnvironmentValues.shared.setValues {
         $0.set_safeArea(contentSafeArea)
-        // Our content no longer moves with the bars we reach beneath
-        if expansionTop > 0 {
+        // Adding a new provider invalidates the entire subtree. Only clear a bar we inherited.
+        if floatingTopBar != nil {
+            // Our content no longer moves with the bar
             $0.set_floatingTopBar(nil)
         }
         if expansionBottom > 0 {

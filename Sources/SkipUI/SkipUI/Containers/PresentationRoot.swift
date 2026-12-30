@@ -5,7 +5,6 @@ import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,9 +23,15 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import kotlin.math.abs
 
 /// The root of a presentation, such as the root presentation or a sheet.
 @Composable public func PresentationRoot(defaultColorScheme: ColorScheme? = nil, backgroundColor: Color? = nil, absoluteSystemBarEdges systemBarEdges: Edge.Set = .all, context: ComposeContext, content: @Composable (ComposeContext) -> Void) {
+    PresentationRootContent(defaultColorScheme: defaultColorScheme, backgroundColor: backgroundColor, systemBarEdges: systemBarEdges, context: context, content: content)
+}
+
+@Composable func PresentationRootContent(defaultColorScheme: ColorScheme? = nil, backgroundColor: Color?, systemBarEdges: Edge.Set, sheetTop: (() -> Int)? = nil, context: ComposeContext, content: @Composable (ComposeContext) -> Void) {
     launchUIApplicationActivity()
 
     let preferredColorScheme = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PreferredColorScheme>(key: PreferredColorSchemePreferenceKey.self) }
@@ -51,8 +56,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
             if systemBarEdges.contains(.trailing) {
                 rootModifier = rootModifier.windowInsetsPadding(windowSafeDrawingInsets().only(WindowInsetsSides.End))
             }
+            let view = LocalView.current
+            let keyboard = windowKeyboardInsets()
             if systemBarEdges.contains(.bottom) {
-                rootModifier = rootModifier.windowInsetsPadding(windowKeyboardInsets())
+                rootModifier = rootModifier.windowInsetsPadding(keyboard)
             }
             // Resolve adaptive colors under this presentation's preferred color scheme.
             let presentationLayout = remember { PresentationLayout() }
@@ -60,7 +67,18 @@ import androidx.compose.ui.platform.LocalLayoutDirection
                 .onGloballyPositioned { coordinates in
                     presentationLayout.coordinates = coordinates
                     let bounds = coordinates.boundsInWindow()
-                    if bounds != Rect.Zero {
+                    if let sheetTop {
+                        let size = coordinates.size
+                        guard size.height > 0, abs(bounds.width - Float(size.width)) < Float(0.5) else {
+                            return
+                        }
+                        if presentationBounds.value != Rect.Zero && isKeyboardAnimating(view: view, bottom: keyboard.getBottom(density)) {
+                            return
+                        }
+                        // Compose against the resting frame while edge checks follow the moving coordinates.
+                        let top = Float(sheetTop())
+                        presentationBounds.value = Rect(left: bounds.left, top: top, right: bounds.right, bottom: top + Float(size.height))
+                    } else if bounds != Rect.Zero {
                         presentationBounds.value = bounds
                     }
                 }
@@ -76,7 +94,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
                     safeTop += windowSafeDrawingInsets().getTop(density)
                 }
                 if systemBarEdges.contains(.bottom) {
-                    safeBottom -= max(0, windowSafeDrawingInsets().getBottom(density) - windowKeyboardInsets().getBottom(density))
+                    safeBottom -= remainingBottomInsetPx(density: density)
                 }
                 let safeBounds = Rect(left: safeLeft, top: safeTop, right: safeRight, bottom: safeBottom)
                 let safeArea = SafeArea(presentation: presentationBounds.value, safe: safeBounds, absoluteSystemBars: systemBarEdges, presentationLayout: presentationLayout)
@@ -98,6 +116,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
                     $0.set_floatingTopBar(nil)
                     $0.set_floatingTabBar(nil)
                     $0.set_scrollAxes(Axis.Set(rawValue: 0))
+                    $0.set_lazyScrollHandoff(nil)
                     return ComposeResult.ok
                 } in: {
                     Box(modifier: Modifier.fillMaxSize().padding(safeArea), contentAlignment = androidx.compose.ui.Alignment.Center) {
