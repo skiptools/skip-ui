@@ -53,6 +53,17 @@ final class TextFieldMetricsTests: SkipUITestCase {
         composeRule.onNode(hasSetTextAction()).assertDoesNotExist()
     }
 
+    /// A plain field has no padding, so that it lines up with the text around it.
+    func testPlainFieldHasNoContentPadding() throws {
+        composeRule.setContent { PlainTextFieldFixture().Compose() }
+        // Material's text line is at least 24 high.
+        XCTAssertLessThanOrEqual(height("plain-field"), max(height("plain-text"), Float(24.0)) + Float(1.5), "A plain field is only as high as its line of text")
+        // The text inside starts where the field starts.
+        let field = composeRule.onNodeWithTag("plain-field", useUnmergedTree: true).fetchSemanticsNode().boundsInRoot
+        let prompt = composeRule.onNodeWithText("Prompt", useUnmergedTree: true).fetchSemanticsNode().boundsInRoot
+        XCTAssertEqual(prompt.left / composeRule.density.density, field.left / composeRule.density.density, accuracy: Float(2.5), "A plain field's text has no inset")
+    }
+
     /// The field's laid-out height in points; unlike its bounds in root, not clipped to the screen.
     private func height(_ tag: String) -> Float {
         let node = composeRule.onNodeWithTag(tag, useUnmergedTree: true).fetchSemanticsNode()
@@ -73,6 +84,21 @@ struct TextFieldMetricsFixture: View {
                 TextField("Prompt", text: $singleOverflow)
                     .accessibilityIdentifier("single-line-overflow")
             }
+        }
+    }
+}
+
+/// An empty plain field above a text.
+struct PlainTextFieldFixture: View {
+    @State var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            TextField("Prompt", text: $text)
+                .textFieldStyle(.plain)
+                .accessibilityIdentifier("plain-field")
+            Text("Text")
+                .accessibilityIdentifier("plain-text")
         }
     }
 }
