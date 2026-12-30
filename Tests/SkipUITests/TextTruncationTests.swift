@@ -17,18 +17,23 @@ final class TextTruncationTests: SkipUITestCase {
     #if SKIP
     private let long = "This text is too long for the space that it gets, so it is cut."
 
+    /// Without a font, the size of the text in a test is not the same on every screen.
+    private var longText: some View {
+        return Text(long).font(.system(size: 16.0))
+    }
+
     func testLineLimitEndsWithAnEllipsis() throws {
-        composeRule.setContent { Text(long).lineLimit(1).frame(width: 100.0).Compose() }
+        composeRule.setContent { longText.lineLimit(1).frame(width: 100.0).Compose() }
         XCTAssertTrue(isEllipsized(long))
     }
 
     func testSeveralLinesEndWithAnEllipsis() throws {
-        composeRule.setContent { Text(long).lineLimit(2).frame(width: 100.0).Compose() }
+        composeRule.setContent { longText.lineLimit(2).frame(width: 100.0).Compose() }
         XCTAssertTrue(isEllipsized(long))
     }
 
     func testLimitedHeightEndsWithAnEllipsis() throws {
-        composeRule.setContent { Text(long).frame(width: 100.0, height: 45.0).Compose() }
+        composeRule.setContent { longText.frame(width: 100.0, height: 45.0).Compose() }
         XCTAssertTrue(isEllipsized(long))
     }
 
@@ -36,7 +41,7 @@ final class TextTruncationTests: SkipUITestCase {
         composeRule.setContent {
             VStack {
                 Text("Short").lineLimit(1)
-                Text(long)
+                longText
             }
             .frame(width: 100.0)
             .Compose()
