@@ -155,7 +155,7 @@ public struct LazyVGrid: View, Renderable {
                             sectionHeader: { content, _, _ in
                                 for renderable in content {
                                     item(span: { GridItemSpan(maxLineSpan) }) {
-                                        Box(contentAlignment: androidx.compose.ui.Alignment.Center) {
+                                        Box(contentAlignment: Alignment(horizontal: alignment, vertical: .center).asComposeAlignment()) {
                                             renderable.Render(context: context.content(scope: self))
                                         }
                                     }
@@ -165,7 +165,7 @@ public struct LazyVGrid: View, Renderable {
                             sectionFooter: { content, _, _ in
                                 for renderable in content {
                                     item(span: { GridItemSpan(maxLineSpan) }) {
-                                        Box(contentAlignment: androidx.compose.ui.Alignment.Center) {
+                                        Box(contentAlignment: Alignment(horizontal: alignment, vertical: .center).asComposeAlignment()) {
                                             renderable.Render(context: context.content(scope: self))
                                         }
                                     }
