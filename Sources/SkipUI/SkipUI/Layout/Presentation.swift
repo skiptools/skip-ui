@@ -51,6 +51,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -94,6 +95,17 @@ private let ButtonsMainAxisSpacing: Dp = 8.dp
 private let ButtonsCrossAxisSpacing: Dp = 12.dp
 private let AlertDialogMinWidth: Dp = 280.dp
 private let AlertDialogMaxWidth: Dp = 560.dp
+
+// The four inset edges can share a single snapshot state. Avoid invalidating the
+// sheet on each IME frame when only the bottom edge changes.
+@Composable func sheetTopPadding(_ insets: WindowInsets) -> Dp {
+    let density = LocalDensity.current
+    return remember(insets, density) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            with(density) { insets.getTop(density).toDp() }
+        }
+    }.value
+}
 
 // SKIP INSERT: @OptIn(ExperimentalMaterial3Api::class)
 @Composable func SheetPresentation(isPresented: Binding<Bool>, isFullScreen: Bool, context: ComposeContext, content: () -> any View, onDismiss: (() -> Void)?) {
@@ -207,20 +219,20 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                         // A fixed detent describes usable content height, excluding system bars.
                         // The bottom inset is consumed by PresentationRoot or the spacer below it.
                         let bottomBarHeight = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
-                        let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
+                        let topBarHeight = sheetTopPadding(windowSafeDrawingInsets())
                         topInset = max(topBarHeight + (24 * sheetDepth).dp + 44.dp, screenHeight - h.dp - bottomBarHeight)
                     case let .fraction(f):
                         topInset = screenHeight * Float(1 - f)
                     default:
                         // We have to delay access to WindowInsets until inside the ModalBottomSheet composable to get accurate values
-                        let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
+                        let topBarHeight = sheetTopPadding(windowSafeDrawingInsets())
                         // Add 44 for draggable area in case content is not draggable
                         topInset = topBarHeight + (24 * sheetDepth).dp + 44.dp
                     }
                 } else if !isEdgeToEdge {
                     systemBarEdges.remove(.top)
                     systemBarEdges.remove(.bottom)
-                    topInset = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
+                    topInset = sheetTopPadding(windowSafeDrawingInsets())
                 } else {
                     topInset = 0.dp
                 }
