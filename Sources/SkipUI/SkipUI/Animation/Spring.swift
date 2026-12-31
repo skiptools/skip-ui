@@ -3,9 +3,7 @@
 import Foundation
 #if SKIP
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.EaseInOutBack
 import androidx.compose.animation.core.SpringSpec
-import androidx.compose.animation.core.TweenSpec
 #endif
 
 // SKIP @bridge
@@ -21,9 +19,8 @@ public struct Spring : Hashable {
 
     // SKIP @bridge
     public init(duration: TimeInterval = 0.5, bounce: Double = 0.0) {
-        #if SKIP
-        animationSpec = TweenSpec(durationMillis: Int(duration * 1000.0), easing: EaseInOutBack)
-        #endif
+        // SwiftUI's own mapping
+        self.init(response: duration, dampingRatio: bounce >= 0.0 ? 1.0 - min(bounce, 1.0) : 1.0 / (1.0 + max(bounce, -0.99)))
     }
 
     @available(*, unavailable)
@@ -39,7 +36,10 @@ public struct Spring : Hashable {
     // SKIP @bridge
     public init(response: Double, dampingRatio: Double) {
         #if SKIP
-        animationSpec = TweenSpec(durationMillis: Int(response * 1000.0), easing: EaseInOutBack)
+        let angularFrequency = 2.0 * Double.pi / max(response, 0.001)
+        // SwiftUI stiffens an overdamped spring by this factor
+        let overdamping = dampingRatio > 1.0 ? 2.0 * dampingRatio * dampingRatio - 1.0 : 1.0
+        animationSpec = SpringSpec(dampingRatio: Float(dampingRatio), stiffness: Float(angularFrequency * angularFrequency * overdamping))
         #endif
     }
 
@@ -79,7 +79,18 @@ public struct Spring : Hashable {
     // SKIP @bridge
     public init(settlingDuration: TimeInterval, dampingRatio: Double, epsilon: Double = 0.001) {
         #if SKIP
-        animationSpec = TweenSpec(durationMillis: Int(settlingDuration * 1000.0), easing: EaseInOutBack)
+        // As in SwiftUI, never overdamped
+        let ratio = min(max(dampingRatio, 0.01), 1.0)
+        var decay = -log(epsilon)
+        if ratio < 1.0 {
+            decay += log(ratio / sqrt(1.0 - ratio * ratio))
+        } else {
+            for _ in 0..<20 {
+                decay = log(1.0 + decay) - log(epsilon)
+            }
+        }
+        let angularFrequency = decay / (ratio * max(settlingDuration, 0.001))
+        animationSpec = SpringSpec(dampingRatio: Float(ratio), stiffness: Float(angularFrequency * angularFrequency))
         #endif
     }
 
@@ -105,7 +116,7 @@ public struct Spring : Hashable {
 
     // SKIP @bridge
     public static func snappy(duration: TimeInterval = 0.5, extraBounce: Double = 0.0) -> Spring {
-        return Spring(duration: duration, bounce: extraBounce)
+        return Spring(duration: duration, bounce: 0.15 + extraBounce)
     }
 
     // SKIP @bridge
@@ -115,7 +126,7 @@ public struct Spring : Hashable {
 
     // SKIP @bridge
     public static func bouncy(duration: TimeInterval = 0.5, extraBounce: Double = 0.0) -> Spring {
-        return Spring(duration: duration, bounce: extraBounce)
+        return Spring(duration: duration, bounce: 0.3 + extraBounce)
     }
 }
 
