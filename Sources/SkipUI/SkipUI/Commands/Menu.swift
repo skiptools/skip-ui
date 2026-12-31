@@ -161,8 +161,21 @@ public final class Menu : View, Renderable {
     }
 
     @Composable static func RenderDropdownMenuItems(for renderables: kotlin.collections.List<Renderable>, selection: (() -> Hashable?)? = nil, context: ComposeContext, replaceMenu: (Menu?) -> Void) {
+        // As in SwiftUI, a divider is drawn only between two items, so a leading, trailing or repeated one draws nothing
+        var hasItem = false
+        var pendingDivider: Renderable? = nil
         for renderable in renderables {
             var stripped = renderable.strip()
+            if stripped is Divider {
+                pendingDivider = hasItem ? renderable : nil
+                continue
+            }
+            if renderable.isSwiftUIEmptyView {
+                continue
+            }
+            pendingDivider?.Render(context: context)
+            pendingDivider = nil
+            hasItem = true
             if let shareLink = stripped as? ShareLink {
                 shareLink.ComposeAction()
                 stripped = shareLink.content
@@ -216,7 +229,7 @@ public final class Menu : View, Renderable {
                     replaceMenu(nil)
                 }
             } else if !stripped.RenderMenuRows(renderable: renderable, context: context, itemModifier: itemModifier, isEnabled: isItemEnabled, replaceMenu: replaceMenu) {
-                // Dividers are also supported... maybe other view types?
+                // Maybe other view types?
                 renderable.Render(context: context)
             }
         }
