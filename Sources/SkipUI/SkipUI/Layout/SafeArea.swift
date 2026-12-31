@@ -311,7 +311,7 @@ final class SafeAreaInsetModifier: RenderModifier {
             Box(modifier: context.modifier.onGloballyPositionedInWindow { boundsPx.value = $0 }) {
                 RenderSafeAreaInset(renderable, insets: insets, context: context.content(), boundsPx: boundsPx.value)
                 Box(modifier: Modifier.align(insetAlignment).then(insetModifier), contentAlignment: alignment.asComposeAlignment()) {
-                    inset.Compose(context: context.content())
+                    inset.Compose(context: context.content().aligningOverflow(.center))
                 }
             }
         }

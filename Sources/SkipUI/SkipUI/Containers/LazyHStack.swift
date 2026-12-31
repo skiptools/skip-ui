@@ -38,6 +38,7 @@ public struct LazyHStack : View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
+        let context = context.aligningOverflow(Alignment(horizontal: .center, vertical: alignment))
         PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
         let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: false)
         // A matching ScrollView can bound this container during the first measure pass.

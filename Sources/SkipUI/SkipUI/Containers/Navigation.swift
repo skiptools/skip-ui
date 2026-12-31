@@ -167,6 +167,7 @@ public struct NavigationStack : View, Renderable {
 
     #if SKIP
     @Composable public override func Render(context: ComposeContext) {
+        let context = context.aligningOverflow(.center)
         // Have to use rememberSaveable for e.g. a nav stack in each tab
         let destinations = rememberSaveableState(stateSaver: context.stateSaver) { Preference<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self)
         }
@@ -2165,6 +2166,7 @@ public struct NavigationSplitView : View, Renderable {
     #if SKIP
     // SKIP INSERT: @OptIn(ExperimentalMaterial3AdaptiveApi::class)
     @Composable override func Render(context: ComposeContext) {
+        let context = context.aligningOverflow(.center)
         // Columns map onto the list-detail scaffold's panes: sidebar → list, content → detail, detail → extra
         let columns: kotlin.collections.List<ComposeBuilder>
         let roles: kotlin.collections.List<ThreePaneScaffoldRole>

@@ -42,7 +42,8 @@ import kotlin.math.roundToInt
     modifier = ZIndexModifier.consume(for: content, with: modifier)
 
     ComposeContainer(modifier: modifier, fixedWidth: width != nil, fixedHeight: height != nil) { modifier in
-        let contentContext = context.content()
+        let overflowAlignment = Alignment(horizontal: width != nil ? alignment.horizontal : context.overflowAlignment.horizontal, vertical: height != nil ? alignment.vertical : context.overflowAlignment.vertical)
+        let contentContext = context.content().aligningOverflow(overflowAlignment)
         Box(modifier: modifier, contentAlignment: alignment.asComposeAlignment()) {
             content.Render(context: contentContext)
         }
@@ -52,10 +53,23 @@ import kotlin.math.roundToInt
 /// Compose a view with the given frame.
 @Composable func FrameLayout(content: Renderable, context: ComposeContext, minWidth: CGFloat?, idealWidth: CGFloat?, maxWidth: CGFloat?, minHeight: CGFloat?, idealHeight: CGFloat?, maxHeight: CGFloat?, alignment: Alignment) {
     ComposeFlexibleContainer(modifier: context.modifier, flexibleWidthIdeal: flexibleLayoutFloat(idealWidth), flexibleWidthMin: flexibleLayoutFloat(minWidth), flexibleWidthMax: flexibleLayoutFloat(maxWidth), flexibleHeightIdeal: flexibleLayoutFloat(idealHeight), flexibleHeightMin: flexibleLayoutFloat(minHeight), flexibleHeightMax: flexibleLayoutFloat(maxHeight)) { modifier in
-        let contentContext = context.content()
+        let horizontal = flexibleOverflowAlignment(alignment.horizontal, min: minWidth, max: maxWidth, outer: context.overflowAlignment.horizontal, center: HorizontalAlignment.center)
+        let vertical = flexibleOverflowAlignment(alignment.vertical, min: minHeight, max: maxHeight, outer: context.overflowAlignment.vertical, center: VerticalAlignment.center)
+        let contentContext = context.content().aligningOverflow(Alignment(horizontal: horizontal, vertical: vertical))
         Box(modifier: modifier, contentAlignment: alignment.asComposeAlignment()) {
             content.Render(context: contentContext)
         }
+    }
+}
+
+/// Without a minimum, a frame grows to its content up to its maximum, so its alignment only matters past it.
+private func flexibleOverflowAlignment<T>(_ alignment: T, min: CGFloat?, max: CGFloat?, outer: T, center: T) -> T {
+    if min != nil {
+        return alignment
+    } else if max == nil || max == Double.infinity {
+        return outer
+    } else {
+        return center // Whether the content reaches the maximum is only known at layout
     }
 }
 
@@ -88,7 +102,7 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
             // Then render the mask with DstIn blend mode - this will use mask's alpha to clip content
             ComposeContainer(fixedWidth: true, fixedHeight: true) { maskModifier in
                 Box(modifier: maskModifier.graphicsLayer(compositingStrategy: CompositingStrategy.Offscreen, blendMode: BlendMode.DstIn)) {
-                    mask.Compose(context: context.content())
+                    mask.Compose(context: context.content().aligningOverflow(alignment))
                 }
             }
         }) { measurables, constraints in
@@ -117,7 +131,7 @@ private func flexibleLayoutFloat(_ value: CGFloat?) -> Float? {
             target(context.content())
             // Dependent view lays out with fixed bounds dictated by the target view size
             ComposeContainer(fixedWidth: true, fixedHeight: true) { modifier in
-                dependent(context.content(modifier: modifier))
+                dependent(context.content(modifier: modifier).aligningOverflow(alignment))
             }
         }) { measurables, constraints in
             guard !measurables.isEmpty() else {
@@ -378,7 +392,7 @@ private func adjacentSafeAreaEdges(bounds: Rect, safeBounds: Rect, isRTL: Bool, 
         let xPx = with(density) { x.dp.roundToPx() }
         let yPx = with(density) { y.dp.roundToPx() }
         Layout(content = {
-            target(context.content())
+            target(context.content().aligningOverflow(.center))
         }) { measurables, constraints in
             guard !measurables.isEmpty() else {
                 return layout(width: 0, height: 0) {}
@@ -407,7 +421,7 @@ private func constraint(_ value: Int, adding: Int, atLeast: Int) -> Int {
     return max(atLeast, value + adding)
 }
 
-private func placeContent(width: Int, height: Int, inWidth: Int, inHeight: Int, alignment: Alignment) -> (Int, Int) {
+func placeContent(width: Int, height: Int, inWidth: Int, inHeight: Int, alignment: Alignment) -> (Int, Int) {
     let centerX = (inWidth - width) / 2
     let centerY = (inHeight - height) / 2
     switch alignment {

@@ -442,7 +442,7 @@ public struct Image : View, Renderable, Equatable {
                 }
                 androidx.compose.foundation.Image(painter: painter, modifier: modifier, contentDescription: nil, contentScale: ContentScale.FillBounds, colorFilter: colorFilter)
             } else {
-                ImageLayout(intrinsicWidth: painter.intrinsicSize.width, intrinsicHeight: painter.intrinsicSize.height, aspectRatio: aspectRatio, contentMode: contentMode) {
+                ImageLayout(intrinsicWidth: painter.intrinsicSize.width, intrinsicHeight: painter.intrinsicSize.height, aspectRatio: aspectRatio, contentMode: contentMode, overflowAlignment: context.overflowAlignment) {
                     androidx.compose.foundation.Image(painter: painter, contentDescription: nil, contentScale: ContentScale.FillBounds, colorFilter: colorFilter)
                 }
             }
@@ -1119,7 +1119,7 @@ private let symbolXMLCache : [URL: [SymbolSize: SymbolInfo]] = [:]
 private let assetImageCache: [AssetKey: AssetImageInfo?] = [:]
 private let contentsCache: [AssetKey: URL?] = [:]
 
-@Composable private func ImageLayout(intrinsicWidth: Float, intrinsicHeight: Float, aspectRatio: Double?, contentMode: ContentMode?, image: @Composable () -> Void) {
+@Composable private func ImageLayout(intrinsicWidth: Float, intrinsicHeight: Float, aspectRatio: Double?, contentMode: ContentMode?, overflowAlignment: Alignment, image: @Composable () -> Void) {
     Layout(content = {
         image()
     }) { measurables, constraints in
@@ -1165,7 +1165,8 @@ private let contentsCache: [AssetKey: URL?] = [:]
         let layoutWidth = min(constraints.maxWidth, width)
         let layoutHeight = min(constraints.maxHeight, height)
         layout(width: layoutWidth, height: layoutHeight) {
-            placeable.placeRelative(x: (layoutWidth - placeable.width) / 2, y: (layoutHeight - placeable.height) / 2)
+            let (x, y) = placeContent(width: placeable.width, height: placeable.height, inWidth: layoutWidth, inHeight: layoutHeight, alignment: overflowAlignment)
+            placeable.placeRelative(x: x, y: y)
         }
     }
 }

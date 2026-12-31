@@ -4,8 +4,11 @@ import XCTest
 import OSLog
 import Foundation
 #if SKIP
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
@@ -223,6 +226,177 @@ final class ImageTests: XCSnapshotTestCase {
         #endif
     }
 
+
+    /// 40×10: red, then blue.
+    func overflowingImage() throws -> Image {
+        try image(base64: "iVBORw0KGgoAAAANSUhEUgAAACgAAAAKCAIAAABJ+IsHAAAAH0lEQVR42mP8z0A+YGQgXzcTwwCBUYtHLR61eOhbDABjzgITKpYiaAAAAABJRU5ErkJggg==")
+    }
+
+    /// 10×40: red above blue.
+    func tallOverflowingImage() throws -> Image {
+        try image(base64: "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAoCAIAAABINPzXAAAAIElEQVR42mP8z4APMDGMSo9KU0makYHh/2iwjErTQxoA/VUCTcRIE2YAAAAASUVORK5CYII=")
+    }
+
+    func image(base64: String) throws -> Image {
+        let data = try XCTUnwrap(Data(base64Encoded: base64))
+        #if SKIP
+        // Except under Robolectric, `UIImage(data:)` makes a hardware bitmap, which `render` can't draw
+        let bytes = data.kotlin(nocopy: true)
+        let bitmap = try XCTUnwrap(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+        return Image(painter: BitmapPainter(bitmap.asImageBitmap()), scale: 1.0)
+        #elseif canImport(UIKit)
+        return Image(uiImage: try XCTUnwrap(UIImage(data: data)))
+        #else
+        return Image(nsImage: try XCTUnwrap(NSImage(data: data)))
+        #endif
+    }
+
+    func renderFilled(alignment: Alignment) throws -> String {
+        try sampledColors(overflowingImage().resizable().aspectRatio(contentMode: .fill).frame(width: 20.0, height: 10.0, alignment: alignment).clipped())
+    }
+
+    func sampledColors<V: View>(_ view: V) throws -> String {
+        let rows = try render(view: view).pixmap.split(separator: "\n").map { $0.split(separator: " ") }
+        let columnCount = rows[0].count
+        return "\(rows[rows.count / 4][columnCount / 4]) \(rows[rows.count * 3 / 4][columnCount * 3 / 4])"
+    }
+
+    func testFilledImageOverflowLeadingAligned() throws {
+        XCTAssertEqual(try renderFilled(alignment: .leading), "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowCenterAligned() throws {
+        XCTAssertEqual(try renderFilled(alignment: .center), "FF0000 0000FF")
+    }
+
+    func testFilledImageOverflowTrailingAligned() throws {
+        XCTAssertEqual(try renderFilled(alignment: .trailing), "0000FF 0000FF")
+    }
+
+    func testFilledImageOverflowTopAligned() throws {
+        let view = try tallOverflowingImage().resizable().aspectRatio(contentMode: .fill).frame(width: 10.0, height: 20.0, alignment: .top).clipped()
+        XCTAssertEqual(try sampledColors(view), "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowNearestFrameAligns() throws {
+        let view = try overflowingImage().resizable().aspectRatio(contentMode: .fill).frame(width: 20.0, height: 10.0).frame(width: 20.0, height: 10.0, alignment: .leading).clipped()
+        XCTAssertEqual(try sampledColors(view), "FF0000 0000FF")
+    }
+
+    func testFilledImageOverflowFrameAlignsOnlyItsAxes() throws {
+        let view = try overflowingImage().resizable().aspectRatio(contentMode: .fill).frame(height: 10.0).frame(width: 20.0, alignment: .leading).clipped()
+        XCTAssertEqual(try sampledColors(view), "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowInOverlayAlignedByOverlay() throws {
+        let image = try overflowingImage()
+        let view = Color.clear.frame(width: 20.0, height: 10.0).overlay { image.resizable().aspectRatio(contentMode: .fill) }.clipped().frame(width: 20.0, height: 10.0, alignment: .leading)
+        XCTAssertEqual(try sampledColors(view), "FF0000 0000FF")
+    }
+
+    func renderFilled<V: View>(in container: (AnyView) -> V) throws -> String {
+        let image = try overflowingImage().resizable().aspectRatio(contentMode: .fill).frame(height: 10.0)
+        return try sampledColors(container(AnyView(image)).frame(width: 20.0, height: 10.0, alignment: .leading).clipped())
+    }
+
+    func testFilledImageOverflowInVStackAlignedByFrame() throws {
+        XCTAssertEqual(try renderFilled { image in VStack(alignment: .trailing) { image } }, "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowInHStackAlignedByFrame() throws {
+        XCTAssertEqual(try renderFilled { image in HStack { image } }, "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowInZStackAlignedByFrame() throws {
+        XCTAssertEqual(try renderFilled { image in ZStack(alignment: .trailing) { image } }, "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowInScrollViewAlignedByFrame() throws {
+        XCTAssertEqual(try renderFilled { image in ScrollView { image } }, "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowInButtonAlignedByFrame() throws {
+        XCTAssertEqual(try renderFilled { image in Button(action: {}) { image }.buttonStyle(.plain) }, "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowInNavigationLinkAlignedByFrame() throws {
+        #if !SKIP
+        throw XCTSkip("macOS dims a link outside a navigation stack")
+        #else
+        XCTAssertEqual(try renderFilled { image in NavigationLink(destination: { EmptyView() }) { image }.buttonStyle(.plain) }, "FF0000 FF0000")
+        #endif
+    }
+
+    func testFilledImageOverflowInGroupBoxAlignedByFrame() throws {
+        let image = try overflowingImage()
+        let view = GroupBox { image.resizable().aspectRatio(contentMode: .fill).frame(height: 100.0) }.frame(width: 100.0, height: 150.0, alignment: .leading).clipped()
+        XCTAssertEqual(try sampledColors(view).suffix(6), "FF0000")
+    }
+
+    func testFilledImageOverflowUnderOverlayAlignedByFrame() throws {
+        XCTAssertEqual(try renderFilled { image in image.overlay { Color.clear } }, "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowInUnlimitedFrameAlignedByOuterFrame() throws {
+        XCTAssertEqual(try renderFilled { image in image.frame(maxWidth: .infinity, alignment: .trailing) }, "FF0000 FF0000")
+    }
+
+    func testFilledImageOverflowBelowMaximumNotAlignedByIt() throws {
+        let view = try overflowingImage().resizable().aspectRatio(contentMode: .fill).frame(height: 10.0).frame(maxWidth: 600.0, alignment: .leading).frame(width: 20.0, height: 10.0).clipped()
+        XCTAssertEqual(try sampledColors(view), "FF0000 0000FF")
+    }
+
+    func testFilledImageOverflowInFrameWithMinimumAlignedByIt() throws {
+        XCTAssertEqual(try renderFilled { image in image.frame(minWidth: 0.0, maxWidth: .infinity, alignment: .trailing) }, "0000FF 0000FF")
+    }
+
+    func testFilledImageOverflowPositionedCentered() throws {
+        XCTAssertEqual(try renderFilled { image in image.position(x: 10.0, y: 5.0) }, "FF0000 0000FF")
+    }
+
+    func testFilledImageOverflowInGeometryReaderAlignedTopLeading() throws {
+        let image = try overflowingImage()
+        let view = GeometryReader { _ in image.resizable().aspectRatio(contentMode: .fill) }.frame(width: 20.0, height: 10.0, alignment: .trailing).clipped()
+        XCTAssertEqual(try sampledColors(view), "FF0000 FF0000")
+    }
+
+    #if SKIP // ImageRenderer doesn't draw these containers
+    func testFilledImageOverflowInLazyVStackAlignedByStack() throws {
+        XCTAssertEqual(try renderFilled { image in LazyVStack { image } }, "FF0000 0000FF")
+    }
+
+    func testFilledImageOverflowInTrailingLazyVStackAlignedByStack() throws {
+        XCTAssertEqual(try renderFilled { image in LazyVStack(alignment: .trailing) { image } }, "0000FF 0000FF")
+    }
+
+    func testFilledImageOverflowInLazyVGridAlignedByCell() throws {
+        XCTAssertEqual(try renderFilled { image in LazyVGrid(columns: [GridItem(.flexible(), alignment: .trailing)]) { image } }, "0000FF 0000FF")
+    }
+
+    func testFilledImageOverflowInLazyVGridHeaderAlignedByGrid() throws {
+        XCTAssertEqual(try renderFilled { image in
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .trailing)]) {
+                Section { Color.green } header: { image }
+            }
+        }, "FF0000 0000FF")
+    }
+
+    func testFilledImageOverflowInPageCentered() throws {
+        XCTAssertEqual(try renderFilled { image in TabView { image }.tabViewStyle(.page) }, "FF0000 0000FF")
+    }
+
+    func testFilledImageOverflowInListCentered() throws {
+        let image = try overflowingImage()
+        let list = List { image.resizable().aspectRatio(contentMode: .fill).frame(height: 100.0).listRowInsets(EdgeInsets()) }.listStyle(.plain)
+        XCTAssertEqual(try sampledColors(list.frame(width: 100.0, height: 100.0, alignment: .leading).clipped()), "FF0000 0000FF")
+    }
+
+    func testFilledImageOverflowInNavigationStackCentered() throws {
+        let image = try overflowingImage()
+        let view = NavigationStack { image.resizable().aspectRatio(contentMode: .fill) }.frame(width: 100.0, height: 400.0, alignment: .leading).clipped()
+        XCTAssertEqual(try sampledColors(view), "FF0000 0000FF")
+    }
+    #endif
 
     func testRenderVectorDrawableResource() {
         #if SKIP
