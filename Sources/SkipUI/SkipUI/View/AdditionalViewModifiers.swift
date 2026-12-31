@@ -565,6 +565,8 @@ extension View {
         // A non-fixed axis is left untouched so the flexible-width layout system still governs it.
         // The content is rendered without the parent's flexible layout on a fixed axis, so it does not
         // report itself as filling and the parent stack gives its free space to other children instead.
+        // Without a flexible layout, views such as a segmented picker would fill the axis on their own,
+        // so the replacement never expands.
         return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
             var context = context
             if horizontal {
@@ -575,10 +577,10 @@ extension View {
             }
             EnvironmentValues.shared.setValues {
                 if horizontal {
-                    $0.set_flexibleWidth(nil)
+                    $0.set_flexibleWidth { ideal, min, max in Modifier.applyNonExpandingFlexibleWidth(ideal: ideal, min: min, max: max) }
                 }
                 if vertical {
-                    $0.set_flexibleHeight(nil)
+                    $0.set_flexibleHeight { ideal, min, max in Modifier.applyNonExpandingFlexibleHeight(ideal: ideal, min: min, max: max) }
                 }
                 return ComposeResult.ok
             } in: {
