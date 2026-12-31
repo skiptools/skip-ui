@@ -137,29 +137,38 @@ extension View {
         return self
     }
 
-    public func accessibilityHint(_ hint: Text) -> some View {
+    // SKIP @bridge
+    public func accessibilityHint(_ hint: Text, isEnabled: Bool = true) -> any View {
         #if SKIP
         return ModifiedContent(content: self, modifier: RenderModifier(role: .accessibility) {
-            let label = hint.localizedTextString()
-            return $0.modifier.semantics { onClick(label: label, action: nil ) }
+            if isEnabled {
+                let label = hint.localizedTextString()
+                return $0.modifier.semantics { onClick(label: label, action: nil ) }
+            } else {
+                return $0.modifier
+            }
         })
         #else
         return self
         #endif
     }
 
-    public func accessibilityHint(_ hintKey: LocalizedStringKey) -> some View {
-        return accessibilityHint(Text(hintKey))
+    public func accessibilityHint(_ hintKey: LocalizedStringKey, isEnabled: Bool = true) -> any View {
+        return accessibilityHint(Text(hintKey), isEnabled: isEnabled)
     }
 
-    public func accessibilityHint(_ hintResource: LocalizedStringResource) -> some View {
-        return accessibilityHint(Text(hintResource))
+    public func accessibilityHint(_ hintResource: LocalizedStringResource, isEnabled: Bool = true) -> any View {
+        return accessibilityHint(Text(hintResource), isEnabled: isEnabled)
     }
 
-    public func accessibilityHint(_ hint: String) -> some View {
+    public func accessibilityHint(_ hint: String, isEnabled: Bool = true) -> any View {
         #if SKIP
         return ModifiedContent(content: self, modifier: RenderModifier(role: .accessibility) {
-            return $0.modifier.semantics { onClick(label: hint, action: nil ) }
+            if isEnabled {
+                return $0.modifier.semantics { onClick(label: hint, action: nil ) }
+            } else {
+                return $0.modifier
+            }
         })
         #else
         return self
