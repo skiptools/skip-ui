@@ -33,7 +33,7 @@ public struct GeometryReader : View, Renderable {
                 // Constructing the proxy must not read its frame or safe area. The content decides
                 // which properties it needs, including across the native Swift bridge.
                 let proxy = GeometryProxy(geometry: geometry, density: LocalDensity.current)
-                content(proxy).Compose(context.content())
+                content(proxy).Compose(context.content().aligningOverflow(.topLeading))
             }
         }
     }

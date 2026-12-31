@@ -59,6 +59,8 @@ public struct LazyVGrid: View, Renderable {
         }
 
         let (gridCells, cellAlignment, horizontalSpacing) = GridItem.asGridCells(items: columns)
+        let headerContext = context.content(scope: self).aligningOverflow(Alignment(horizontal: alignment, vertical: .center))
+        let context = context.aligningOverflow(cellAlignment ?? headerContext.overflowAlignment)
         let boxAlignment = cellAlignment?.asComposeAlignment() ?? androidx.compose.ui.Alignment.Center
         let horizontalArrangement = Arrangement.spacedBy((horizontalSpacing ?? 8.0).dp, alignment: alignment.asComposeAlignment())
         let verticalArrangement = Arrangement.spacedBy((spacing ?? 8.0).dp)
@@ -156,7 +158,7 @@ public struct LazyVGrid: View, Renderable {
                                 for renderable in content {
                                     item(span: { GridItemSpan(maxLineSpan) }) {
                                         Box(contentAlignment: Alignment(horizontal: alignment, vertical: .center).asComposeAlignment()) {
-                                            renderable.Render(context: context.content(scope: self))
+                                            renderable.Render(context: headerContext)
                                         }
                                     }
                                 }
@@ -166,7 +168,7 @@ public struct LazyVGrid: View, Renderable {
                                 for renderable in content {
                                     item(span: { GridItemSpan(maxLineSpan) }) {
                                         Box(contentAlignment: Alignment(horizontal: alignment, vertical: .center).asComposeAlignment()) {
-                                            renderable.Render(context: context.content(scope: self))
+                                            renderable.Render(context: headerContext)
                                         }
                                     }
                                 }

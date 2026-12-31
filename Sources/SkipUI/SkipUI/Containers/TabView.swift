@@ -117,6 +117,7 @@ public struct TabView : View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
+        let context = context.aligningOverflow(.center)
         if let pageTabViewStyle = EnvironmentValues.shared._tabViewStyle as? PageTabViewStyle {
             RenderPageViewContent(indexDisplayMode: pageTabViewStyle.indexDisplayMode, context: context)
         } else {

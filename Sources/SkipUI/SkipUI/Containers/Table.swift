@@ -53,6 +53,7 @@ public final class Table<ObjectType, ID> : View, Renderable where ObjectType: Id
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
+        let context = context.aligningOverflow(.center)
         // When we layout, extend into safe areas that are due to system bars, not into any app chrome. We'll add
         // blank head
         let safeArea = EnvironmentValues.shared._safeArea

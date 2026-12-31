@@ -22,6 +22,16 @@ import androidx.compose.ui.Modifier
     /// The scope of the current composition (so users can call scoped modifiers).
     public var scope: AnyObject?
 
+    /// How to align content that overflows its frame. A container that doesn't take the size of its content must set its own.
+    var overflowAlignment = Alignment.center
+
+    public init(modifier: Modifier = Modifier, composer: Composer? = nil, stateSaver: Saver<Any?, Any> = ComposeStateSaver(), scope: AnyObject? = nil) {
+        self.modifier = modifier
+        self.composer = composer
+        self.stateSaver = stateSaver
+        self.scope = scope
+    }
+
     /// The context to pass to child content of a container view.
     ///
     /// By default, modifiers and the `composer` are reset for child content.
@@ -31,7 +41,13 @@ import androidx.compose.ui.Modifier
             composer: composer,
             stateSaver: stateSaver ?? self.stateSaver,
             scope: scope
-        )
+        ).aligningOverflow(overflowAlignment)
+    }
+
+    func aligningOverflow(_ alignment: Alignment) -> ComposeContext {
+        var context = self
+        context.overflowAlignment = alignment
+        return context
     }
 }
 

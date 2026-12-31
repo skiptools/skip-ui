@@ -1481,7 +1481,7 @@ final class PresentationModifier: SideEffectModifier {
                     $0.set_searchableState(nil)
                     return ComposeResult.ok
                 } in: {
-                    presentation(context.content())
+                    presentation(context.content().aligningOverflow(.center))
                 }
             }
             return ComposeResult.ok
