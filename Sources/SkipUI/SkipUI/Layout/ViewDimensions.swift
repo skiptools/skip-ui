@@ -44,6 +44,7 @@ extension View {
         #if SKIP
         precondition(g == HorizontalAlignment.listRowSeparatorLeading || g == HorizontalAlignment.listRowSeparatorTrailing, "Only list row separator alignment guides are supported")
         return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
+            EnvironmentValues.shared._listRowHasSeparatorGuides?.value = true
             let modifier = context.modifier.layout { measurable, constraints in
                 let placeable = measurable.measure(constraints)
                 let isRtl = layoutDirection == LayoutDirection.Rtl
