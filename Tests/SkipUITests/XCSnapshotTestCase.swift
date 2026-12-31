@@ -323,6 +323,7 @@ class XCSnapshotTestCase: SkipUITestCase {
         let pixelData: UnsafePointer<UInt8> = CFDataGetBytePtr(pdata)
         let bytesPerPixel = cgImage.bitsPerPixel / cgImage.bitsPerComponent
         let bytesPerRow = cgImage.bytesPerRow
+        let isBGR = cgImage.bitmapInfo.contains(.byteOrder32Little)
 
         #elseif canImport(AppKit) // i.e., macOS
 
@@ -352,10 +353,11 @@ class XCSnapshotTestCase: SkipUITestCase {
         let pixelData = bitmap.bitmapData
         let bytesPerPixel = bitmap.bitsPerPixel / bitmap.bitsPerSample
         let bytesPerRow = bitmap.bytesPerRow
+        let isBGR = false
 
         #endif // canImport(AppKit)
 
-        let pixmap = createPixmapFromColors(pixelData: UnsafePointer(pixelData), compact: compact, clearColor: clearColor, replace: replace, brightness: brightness, width: Int(viewSize.width), height: Int(viewSize.height), bytesPerRow: bytesPerRow, bytesPerPixel: bytesPerPixel)
+        let pixmap = createPixmapFromColors(pixelData: UnsafePointer(pixelData), compact: compact, clearColor: clearColor, replace: replace, brightness: brightness, width: Int(viewSize.width), height: Int(viewSize.height), bytesPerRow: bytesPerRow, bytesPerPixel: bytesPerPixel, isBGR: isBGR)
         return RenderedPixmap(pixmap: pixmap, size: CGSize(width: viewSize.width, height: viewSize.height))
         #endif
     }
@@ -478,7 +480,7 @@ class XCSnapshotTestCase: SkipUITestCase {
     }
 
     #if !SKIP
-    private func createPixmapFromColors(pixelData: UnsafePointer<UInt8>!, compact: Int?, clearColor: String?, replace: String?, brightness: Double, width: Int, height: Int, bytesPerRow: Int, bytesPerPixel: Int) -> String {
+    private func createPixmapFromColors(pixelData: UnsafePointer<UInt8>!, compact: Int?, clearColor: String?, replace: String?, brightness: Double, width: Int, height: Int, bytesPerRow: Int, bytesPerPixel: Int, isBGR: Bool) -> String {
         var pdesc = ""
         for y in 0..<height {
             if y > 0 {
@@ -490,9 +492,9 @@ class XCSnapshotTestCase: SkipUITestCase {
             }
             for x in 0..<width {
                 let offset = (bytesPerRow * y) + (bytesPerPixel * x)
-                let red = pixelData[offset]
+                let red = pixelData[offset + (isBGR ? 2 : 0)]
                 let green = pixelData[offset + 1]
-                let blue = pixelData[offset + 2]
+                let blue = pixelData[offset + (isBGR ? 0 : 2)]
 
                 func append(_ chunk: String) {
                     if x > 0 {
