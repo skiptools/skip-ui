@@ -520,7 +520,6 @@ struct _Text: View, Renderable, Equatable {
         let textAlign = EnvironmentValues.shared.multilineTextAlignment.asTextAlign()
         let maxLines = max(1, EnvironmentValues.shared.lineLimit ?? Int.MAX_VALUE)
         let truncationMode = EnvironmentValues.shared.truncationMode
-        let hasLineLimit = (EnvironmentValues.shared.lineLimit != nil)
         let minLines = min(max(1, EnvironmentValues.shared._lineLimitMinimum ?? 1), maxLines)
         let redaction = EnvironmentValues.shared.redactionReasons
         let styleInfo = Text.styleInfo(textEnvironment: textEnvironment, redaction: redaction, context: context)
@@ -662,23 +661,20 @@ struct _Text: View, Renderable, Equatable {
             }
         }
         
-        if hasLineLimit {
-            options = options.copy(
-                overflow: {
-                    let singleLine = (maxLines == 1) || options.softWrap == false
-                    switch truncationMode {
-                    case .tail:
-                        return TextOverflow.Ellipsis
-                    case .head:
-                        return singleLine ? TextOverflow.StartEllipsis : TextOverflow.Ellipsis
-                    case .middle:
-                        return singleLine ? TextOverflow.MiddleEllipsis : TextOverflow.Ellipsis
-                    default:
-                        return TextOverflow.Clip
-                    }
-                }()
-            )
-        }
+        // As in SwiftUI, `.tail` is the default, and text without a line limit can also run out of height
+        options = options.copy(
+            overflow: {
+                let singleLine = (maxLines == 1) || options.softWrap == false
+                switch truncationMode {
+                case .head:
+                    return singleLine ? TextOverflow.StartEllipsis : TextOverflow.Ellipsis
+                case .middle:
+                    return singleLine ? TextOverflow.MiddleEllipsis : TextOverflow.Ellipsis
+                default:
+                    return TextOverflow.Ellipsis
+                }
+            }()
+        )
         
         if let updateOptions = EnvironmentValues.shared._material3Text {
             options = updateOptions(options)
