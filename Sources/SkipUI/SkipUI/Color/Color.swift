@@ -9,6 +9,8 @@ import androidx.compose.material.ContentAlpha
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 #endif
 
@@ -386,6 +388,39 @@ public struct Color: ShapeStyle, Renderable, Hashable {
             androidx.compose.ui.graphics.Color.hsv(hsv[0], min(Float(1.0), hsv[1] * Float(multiplier)), hsv[2], alpha: color.alpha)
         }
         return Color(colorImpl: colorImpl)
+        #else
+        return self
+        #endif
+    }
+
+    /// Mix this color with another when the view renders, so theme-dependent and named colors
+    /// mix with the values they resolve to in the current color scheme.
+    ///
+    /// `.perceptual` interpolates in Oklab and `.device` interpolates the sRGB components.
+    public func mix(with rhs: Color, by fraction: Double, in colorSpace: Gradient.ColorSpace = .perceptual) -> Color {
+        return mix(with: rhs, by: fraction, bridgedColorSpace: colorSpace.identifier)
+    }
+
+    // SKIP @bridge
+    public func mix(with rhs: Color, by fraction: Double, bridgedColorSpace: Int) -> Color {
+        #if SKIP
+        let amount = Self.clamp(fraction)
+        let isPerceptual = bridgedColorSpace == Gradient.ColorSpace.perceptual.identifier
+        return Color(colorImpl: {
+            let start = colorImpl()
+            let end = rhs.colorImpl()
+            if isPerceptual {
+                return lerp(start, end, amount)
+            }
+            let startRGB = start.convert(ColorSpaces.Srgb)
+            let endRGB = end.convert(ColorSpaces.Srgb)
+            return androidx.compose.ui.graphics.Color(
+                red: startRGB.red + (endRGB.red - startRGB.red) * amount,
+                green: startRGB.green + (endRGB.green - startRGB.green) * amount,
+                blue: startRGB.blue + (endRGB.blue - startRGB.blue) * amount,
+                alpha: startRGB.alpha + (endRGB.alpha - startRGB.alpha) * amount
+            )
+        }, equalityKey: listOf(equalityKey, rhs.equalityKey, amount, bridgedColorSpace))
         #else
         return self
         #endif
