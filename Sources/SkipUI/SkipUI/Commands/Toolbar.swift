@@ -638,6 +638,7 @@ struct ToolbarItems {
         var titleMenu: ToolbarTitleMenu? = nil
         let leading: kotlin.collections.MutableList<Renderable> = mutableListOf()
         let trailing: kotlin.collections.MutableList<Renderable> = mutableListOf()
+        let primaryActions: kotlin.collections.MutableList<Renderable> = mutableListOf()
         let pinnedTrailing: kotlin.collections.MutableList<Renderable> = mutableListOf()
         var principal: Renderable? = nil
         let bottom: kotlin.collections.MutableList<Renderable> = mutableListOf()
@@ -655,6 +656,8 @@ struct ToolbarItems {
                         leading.add(renderable)
                     case .bottomBar:
                         bottom.add(renderable)
+                    case .primaryAction:
+                        primaryActions.add(renderable)
                     case .topBarPinnedTrailing:
                         pinnedTrailing.add(renderable)
                     default:
@@ -663,6 +666,7 @@ struct ToolbarItems {
                 }
             }
         }
+        trailing.addAll(primaryActions)
         trailing.addAll(pinnedTrailing)
         if let principal {
             leading.add(principal)
