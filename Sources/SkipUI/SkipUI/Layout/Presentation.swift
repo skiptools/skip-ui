@@ -40,6 +40,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -76,6 +77,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
+import kotlinx.coroutines.flow.collectLatest
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
 #endif
@@ -100,7 +102,13 @@ private let AlertDialogMaxWidth: Dp = 560.dp
     let interactiveDismissDisabledPreference = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Bool>(key: InteractiveDismissDisabledPreferenceKey.self) }
     let interactiveDismissDisabledCollector = PreferenceCollector<Bool>(key: InteractiveDismissDisabledPreferenceKey.self, state: interactiveDismissDisabledPreference)
 
-    let sheetState = rememberModalBottomSheetState(skipPartiallyExpanded: true)
+    // A sheet offering `.medium` and `.large` rests at Material's half-height anchor and drags between the two.
+    // Its detents arrive from the content after the sheet state exists, so the state is made again, while the
+    // sheet is still transparent, when they ask for the other kind. A sheet presented again keeps the kind its
+    // content asked for last.
+    let dragsBetweenDetents = remember { mutableStateOf(false) }
+    let sheetDragsBetweenDetents = dragsBetweenDetents.value
+    let sheetState = rememberModalBottomSheetState(skipPartiallyExpanded: !sheetDragsBetweenDetents)
     let isPresentedValue = isPresented.get()
     let presentingKeyboardController = LocalSoftwareKeyboardController.current
     let restoreKeyboard = remember { mutableStateOf(false) }
@@ -181,6 +189,19 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                 let detentPreferences = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PresentationDetentPreferences>(key: PresentationDetentPreferenceKey.self) }
                 let detentPreferencesCollector = PreferenceCollector<PresentationDetentPreferences>(key: PresentationDetentPreferences.self, state: detentPreferences)
                 let reducedDetentPreferences = detentPreferences.value.reduced
+                if sheetDragsBetweenDetents {
+                    // Like SwiftUI, a sheet resting at half height expands when the keyboard appears, so that the
+                    // field being typed into and its results keep room above the keyboard
+                    let sheetIme = WindowInsets.ime
+                    let sheetDensity = LocalDensity.current
+                    LaunchedEffect(sheetState) {
+                        snapshotFlow { sheetIme.getBottom(sheetDensity) > 0 }.collectLatest { keyboardVisible in
+                            if keyboardVisible && sheetState.currentValue == SheetValue.PartiallyExpanded {
+                                sheetState.expand()
+                            }
+                        }
+                    }
+                }
                 let dragIndicatorPreferences = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferenceKey.self) }
                 let dragIndicatorPreferencesCollector = PreferenceCollector<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferences.self, state: dragIndicatorPreferences)
                 let reducedDragIndicatorPreferences = dragIndicatorPreferences.value.reduced
@@ -197,26 +218,35 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                     }
 
                     // TODO: add custom cases
-                    // Add inset depending on the presentation detent
+                    // Add inset depending on the presentation detent. Like SwiftUI, a sheet with several
+                    // detents opens at its smallest one, which is the one leaving the largest inset above it.
+                    // A sheet that drags between `.medium` and `.large` is laid out at `.large`: Material
+                    // rests it at half height and drags it up to there
                     let screenHeight = LocalConfiguration.current.screenHeightDp.dp
-                    let detent: PresentationDetent = reducedDetentPreferences.detent
-                    switch detent {
-                    case .medium:
-                        topInset = screenHeight / 2
-                    case let .height(h):
-                        // A fixed detent describes usable content height, excluding system bars.
-                        // The bottom inset is consumed by PresentationRoot or the spacer below it.
-                        let bottomBarHeight = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
-                        let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
-                        topInset = max(topBarHeight + (24 * sheetDepth).dp + 44.dp, screenHeight - h.dp - bottomBarHeight)
-                    case let .fraction(f):
-                        topInset = screenHeight * Float(1 - f)
-                    default:
-                        // We have to delay access to WindowInsets until inside the ModalBottomSheet composable to get accurate values
-                        let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
-                        // Add 44 for draggable area in case content is not draggable
-                        topInset = topBarHeight + (24 * sheetDepth).dp + 44.dp
+                    let insetDetents: Set<PresentationDetent> = sheetDragsBetweenDetents ? [PresentationDetent.large] : reducedDetentPreferences.detents
+                    var smallestDetentInset = 0.dp
+                    for detent: PresentationDetent in insetDetents {
+                        let detentInset: Dp
+                        switch detent {
+                        case .medium:
+                            detentInset = screenHeight / 2
+                        case let .height(h):
+                            // A fixed detent describes usable content height, excluding system bars.
+                            // The bottom inset is consumed by PresentationRoot or the spacer below it.
+                            let bottomBarHeight = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
+                            let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
+                            detentInset = max(topBarHeight + (24 * sheetDepth).dp + 44.dp, screenHeight - h.dp - bottomBarHeight)
+                        case let .fraction(f):
+                            detentInset = screenHeight * Float(1 - f)
+                        default:
+                            // We have to delay access to WindowInsets until inside the ModalBottomSheet composable to get accurate values
+                            let topBarHeight = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
+                            // Add 44 for draggable area in case content is not draggable
+                            detentInset = topBarHeight + (24 * sheetDepth).dp + 44.dp
+                        }
+                        smallestDetentInset = max(smallestDetentInset, detentInset)
                     }
+                    topInset = smallestDetentInset
                 } else if !isEdgeToEdge {
                     systemBarEdges.remove(.top)
                     systemBarEdges.remove(.bottom)
@@ -292,9 +322,15 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                             // PresentationRoot only renders its content once the presentation has been laid out, so
                             // the content - and the detent preference it contributes in a SideEffect - arrives
                             // some frames after the sheet itself. This effect is positioned after the content's
-                            // effects, so the real detent and the reveal land in the same recomposition.
+                            // effects, so the real detent and the reveal land in the same recomposition. A sheet
+                            // whose detents need the other kind of sheet state stays hidden until it has it.
                             SideEffect {
-                                isFirstPassComplete.value = true
+                                let dragsBetween = usesSheetLayout && detentPreferences.value.reduced.dragsBetweenMediumAndLarge
+                                if dragsBetween != sheetDragsBetweenDetents {
+                                    dragsBetweenDetents.value = dragsBetween
+                                } else {
+                                    isFirstPassComplete.value = true
+                                }
                             }
                         }
                         if showsHandle {
@@ -940,12 +976,20 @@ struct PresentationDetentPreferenceKey: PreferenceKey {
 }
 
 struct PresentationDetentPreferences: Equatable {
-    let detent: PresentationDetent
-    let hasMultipleDetents: Bool
+    let detents: Set<PresentationDetent>
 
-    init(detent: PresentationDetent? = nil, hasMultipleDetents: Bool = false) {
-        self.detent = detent ?? PresentationDetent.large
-        self.hasMultipleDetents = hasMultipleDetents
+    init(detents: Set<PresentationDetent> = [PresentationDetent.large]) {
+        self.detents = detents.isEmpty ? [PresentationDetent.large] : detents
+    }
+
+    var hasMultipleDetents: Bool {
+        return detents.count > 1
+    }
+
+    /// Whether these are the two detents Material's sheet can rest at and drag between: its half-height anchor
+    /// and its expanded one.
+    var dragsBetweenMediumAndLarge: Bool {
+        return detents.count == 2 && detents.contains(PresentationDetent.medium) && detents.contains(PresentationDetent.large)
     }
 
     func reduce(_ next: PresentationDetentPreferences) -> PresentationDetentPreferences {
@@ -953,7 +997,7 @@ struct PresentationDetentPreferences: Equatable {
     }
 
     public static func ==(lhs: PresentationDetentPreferences, rhs: PresentationDetentPreferences) -> Bool {
-        return lhs.detent == rhs.detent && lhs.hasMultipleDetents == rhs.hasMultipleDetents
+        return lhs.detents == rhs.detents
     }
 }
 
@@ -1325,12 +1369,10 @@ extension View {
 
     public func presentationDetents(_ detents: Set<PresentationDetent>) -> any View {
         #if SKIP
-        // TODO: Add support for multiple detents
         if detents.count == 0 {
             return self
         }
-        let selectedDetent = detents.first
-        return preference(key: PresentationDetentPreferences.self, value: PresentationDetentPreferences(detent: selectedDetent, hasMultipleDetents: detents.count > 1))
+        return preference(key: PresentationDetentPreferences.self, value: PresentationDetentPreferences(detents: detents))
         #else
         return self
         #endif

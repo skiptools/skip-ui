@@ -279,7 +279,8 @@ class SheetPresentationTests {
                             .presentationDetents(skip.lib.setOf(PresentationDetent.height(200.0)))
                     }, null)
             }
-        }.presentationDetents(if (multipleDetents.value) skip.lib.setOf(detent.value, PresentationDetent.large)
+        // `.large` goes first so that the set's iteration order can't pick the opening detent.
+        }.presentationDetents(if (multipleDetents.value) skip.lib.setOf(PresentationDetent.large, detent.value)
             else skip.lib.setOf(detent.value)).Compose(context)
     }
 
@@ -310,6 +311,81 @@ class SheetPresentationTests {
             dragIndicator.value = Visibility.hidden
         }
         assertHandleSpace(0)
+    }
+
+    /** SwiftUI opens a sheet with several detents at its smallest one, whatever the set's order. */
+    @Test fun multipleDetentsOpenAtSmallestDetent() {
+        install()
+        for ((name, smallest) in listOf("fraction(0.3)" to PresentationDetent.fraction(0.3),
+            "height(260)" to PresentationDetent.height(260.0))) {
+            rule.runOnIdle {
+                multipleDetents.value = false
+                detent.value = smallest
+            }
+            rule.waitForIdle()
+            Thread.sleep(80)
+            val singleTop = headerBounds.top
+            rule.runOnIdle { multipleDetents.value = true }
+            rule.waitForIdle()
+            Thread.sleep(80)
+            assertEquals("[.$name, .large] must open at .$name", singleTop, headerBounds.top, 2f)
+        }
+    }
+
+    /** `[.medium, .large]` rests at half height, drags up to `.large`, back down to half height, and away. */
+    @Test fun mediumAndLargeDragBetweenDetents() {
+        detent.value = PresentationDetent.large
+        install()
+        Thread.sleep(80)
+        val largeTop = headerBounds.top
+        rule.runOnIdle {
+            detent.value = PresentationDetent.medium
+            multipleDetents.value = true
+        }
+        rule.waitForIdle()
+        Thread.sleep(80)
+        val windowHeight = rule.onAllNodes(isRoot()).fetchSemanticsNodes().maxOf { it.size.height }
+        val handleSpace = with(rule.density) { 18.dp.toPx() }
+        val restingTop = headerBounds.top
+        assertEquals("[.medium, .large] must rest at half height", windowHeight / 2f + handleSpace, restingTop, 2f)
+
+        rule.onNodeWithTag("header").performTouchInput { swipeUp(startY = centerY, endY = centerY - restingTop, durationMillis = 600) }
+        rule.waitForIdle()
+        Thread.sleep(80)
+        assertEquals("Dragging up must reach .large", largeTop, headerBounds.top, 2f)
+
+        rule.onNodeWithTag("header").performTouchInput { swipeDown(startY = centerY, endY = centerY + (restingTop - largeTop), durationMillis = 600) }
+        rule.waitForIdle()
+        Thread.sleep(80)
+        assertEquals("Dragging down must return to half height", restingTop, headerBounds.top, 2f)
+        assertTrue("The sheet must stay presented at half height", presented.value)
+
+        rule.onNodeWithTag("header").performTouchInput {
+            swipe(center, center + androidx.compose.ui.geometry.Offset(0f, 1000f), 300)
+        }
+        rule.waitForIdle()
+        assertFalse("Dragging down from half height must dismiss the sheet", presented.value)
+    }
+
+    /** Like SwiftUI, typing in a `[.medium, .large]` sheet resting at half height expands it to `.large`. */
+    @Test fun keyboardExpandsMediumAndLargeSheet() {
+        mode.value = "input"
+        detent.value = PresentationDetent.large
+        install()
+        Thread.sleep(80)
+        val largeTop = headerBounds.top
+        rule.runOnIdle {
+            detent.value = PresentationDetent.medium
+            multipleDetents.value = true
+        }
+        rule.waitForIdle()
+        Thread.sleep(80)
+        assertTrue("The sheet must rest below .large", headerBounds.top > largeTop + 100f)
+        rule.onNodeWithTag("input").performClick().performTextInput("typed text")
+        rule.waitForIdle()
+        Thread.sleep(400)
+        assertEquals("typed text", query.value)
+        assertEquals("The keyboard must expand the sheet to .large", largeTop, headerBounds.top, 2f)
     }
 
     /** Inspect rendered pixels after each clock step, not just the settled semantics tree. */
