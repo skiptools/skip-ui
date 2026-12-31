@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.ContentAlpha
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -67,14 +65,7 @@ public struct Label : View, Renderable {
         }
         var imageColor: Color?
         var titlePadding = 0.0
-        if placement.contains(ViewPlacement.systemTextColor) && !EnvironmentValues.shared.isEnabled && EnvironmentValues.shared._foregroundStyle == nil {
-            imageColor = Color.primary.opacity(Double(ContentAlpha.disabled))
-        } else if placement.contains(ViewPlacement.onPrimaryColor) && EnvironmentValues.shared._foregroundStyle == nil {
-            var imageColor = Color(colorImpl: { MaterialTheme.colorScheme.onPrimary })
-            if !EnvironmentValues.shared.isEnabled {
-                imageColor = imageColor.opacity(Double(ContentAlpha.disabled))
-            }
-        } else if placement.contains(ViewPlacement.listItem) {
+        if placement.contains(ViewPlacement.listItem) && !placement.contains(ViewPlacement.systemTextColor) {
             imageColor = EnvironmentValues.shared._foregroundStyle as? Color ?? EnvironmentValues.shared._listItemTint ?? Color.accentColor
             titlePadding = 6.0
         }

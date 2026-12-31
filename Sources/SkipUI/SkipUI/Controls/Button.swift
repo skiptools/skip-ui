@@ -205,7 +205,7 @@ public struct Button : View, Renderable {
                 let placement = EnvironmentValues.shared._placement
                 let contentContext = context.content()
                 EnvironmentValues.shared.setValues {
-                    $0.set_placement(placement.union(ViewPlacement.systemTextColor).union(ViewPlacement.onPrimaryColor))
+                    $0.set_placement(placement.union(ViewPlacement.systemTextColor))
                     return ComposeResult.ok
                 } in: {
                     androidx.compose.material3.Button(onClick: options.onClick, modifier: options.modifier, enabled: options.enabled, shape: options.shape, colors: options.colors, elevation: options.elevation, border: options.border, contentPadding: options.contentPadding, interactionSource: options.interactionSource) {
