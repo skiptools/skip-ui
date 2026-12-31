@@ -218,7 +218,9 @@ public struct TextField : View, Renderable {
         if let updateOptions = EnvironmentValues.shared._material3TextField {
             options = updateOptions(options)
         }
-        let tfContentPadding = EnvironmentValues.shared._textFieldContentPadding
+        // A plain field has no padding around its text, as in SwiftUI.
+        let isPlain = EnvironmentValues.shared._textFieldStyle == TextFieldStyle.plain
+        let tfContentPadding = EnvironmentValues.shared._textFieldContentPadding ?? (isPlain ? EdgeInsets() : nil)
         if tfContentPadding != nil || (options.singleLine && options.label == nil && !isSecure) {
             let contentPadding = tfContentPadding?.asPaddingValues() ?? OutlinedTextFieldDefaults.contentPadding()
             let fieldModifier = tfContentPadding == nil ? options.modifier.defaultMinSize(minWidth: OutlinedTextFieldDefaults.MinWidth, minHeight: OutlinedTextFieldDefaults.MinHeight) : options.modifier
