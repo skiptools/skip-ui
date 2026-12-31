@@ -39,7 +39,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.TextAutoSize
 import skip.foundation.LocalizedStringResource
@@ -642,11 +641,7 @@ struct _Text: View, Renderable, Equatable {
             options = options.copy(letterSpacing: tracking.sp)
         }
         if let lineSpacing = textEnvironment.lineSpacing {
-            // SwiftUI lineSpacing adds extra space between lines (in points)
-            // Compose lineHeight is total height - we approximate by converting lineSpacing to em
-            // and adding to a base of 1.0em (normal line height)
-            let lineHeightEm = 1.0 + (lineSpacing / 16.0)  // Approximate: 16pt = 1em
-            options = options.copy(lineHeight: lineHeightEm.em)
+            options = options.copy(lineHeight: TextLineSpacing.lineHeight(style: options.style, lineSpacing: lineSpacing))
         }
         if let factor = textEnvironment.minimumScaleFactor {
             // Calculate minFontSize based on current style's fontSize
