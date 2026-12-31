@@ -227,6 +227,9 @@ public struct Text: View, Renderable, Equatable {
         if textEnvironment.isItalic == true {
             font = font.italic()
         }
+        if textEnvironment.isMonospacedDigit == true {
+            font = font.monospacedDigit()
+        }
 
         var textColor: androidx.compose.ui.graphics.Color? = nil
         var textBrush: Brush? = nil
@@ -349,9 +352,8 @@ public struct Text: View, Renderable, Equatable {
         return styled(modifiedView.fontDesign(design)) { $0.monospaced = (design == Font.Design.monospaced) }
     }
 
-    @available(*, unavailable)
     public func monospacedDigit() -> Text {
-        return self
+        return styled(modifiedView.monospacedDigit()) { $0.monospacedDigit = true }
     }
 
     public func strikethrough(_ isActive: Bool = true, pattern: Text.LineStyle.Pattern = .solid, color: Color? = nil) -> Text {
@@ -787,6 +789,9 @@ struct _Text: View, Renderable, Equatable {
         if style.monospaced {
             span = span.copy(fontFamily: FontFamily.Monospace)
         }
+        if style.monospacedDigit {
+            span = span.copy(fontFeatureSettings: Font.tabularDigitsFeature)
+        }
         if style.italic {
             span = span.copy(fontStyle: FontStyle.Italic)
         }
@@ -863,6 +868,7 @@ struct TextRunStyle: Equatable {
     var fontWeight: Font.Weight? = nil
     var italic = false
     var monospaced = false
+    var monospacedDigit = false
     var underline = false
     var strikethrough = false
     var baselineOffset = 0.0
@@ -893,6 +899,7 @@ struct TextRunStyle: Equatable {
             && lhs.fontWeight == rhs.fontWeight
             && lhs.italic == rhs.italic
             && lhs.monospaced == rhs.monospaced
+            && lhs.monospacedDigit == rhs.monospacedDigit
             && lhs.underline == rhs.underline
             && lhs.strikethrough == rhs.strikethrough
             && lhs.baselineOffset == rhs.baselineOffset
@@ -921,6 +928,7 @@ struct TextEnvironment: Equatable {
     var fontWeight: Font.Weight?
     var fontDesign: Font.Design?
     var isItalic: Bool?
+    var isMonospacedDigit: Bool?
     var isUnderline: Bool?
     var isStrikethrough: Bool?
     var textCase: Text.Case?
@@ -1103,9 +1111,13 @@ extension View {
         #endif
     }
 
-    @available(*, unavailable)
-    public func monospacedDigit() -> some View {
+    // SKIP @bridge
+    public func monospacedDigit() -> any View {
+        #if SKIP
+        return textEnvironment(for: self) { $0.isMonospacedDigit = true }
+        #else
         return self
+        #endif
     }
 
     public func monospaced(_ isActive: Bool = true) -> some View {
