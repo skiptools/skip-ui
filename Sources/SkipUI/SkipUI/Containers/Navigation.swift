@@ -15,6 +15,7 @@ import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,6 +91,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -486,10 +488,14 @@ public struct NavigationStack : View, Renderable {
                         return ComposeResult.ok
                     } in: {
                         let interactionSource = remember { MutableInteractionSource() }
+                        // A tap on the bar scrolls to the top. A pointer input, not `clickable`, which would give
+                        // TalkBack a control the size of the whole bar with no name.
                         var topBarModifier = Modifier.zIndex(Float(1.1))
-                            .clickable(interactionSource: interactionSource, indication: nil, onClick: {
-                                scrollToTop.value.reduced.action()
-                            })
+                            .pointerInput(scrollToTop) {
+                                detectTapGestures(onTap: { _ in
+                                    scrollToTop.value.reduced.action()
+                                })
+                            }
                             .onGloballyPositioned { coordinates in
                                 let heightPx = Float(coordinates.size.height)
                                 if heightPx > Float(0.0) {
