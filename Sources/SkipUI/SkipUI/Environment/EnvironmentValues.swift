@@ -1049,6 +1049,12 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_registerScrollTarget", value: newValue, defaultValue: { nil }) }
     }
 
+    /// Whether the views here share an enclosing `ScrollView` with siblings, so that no lazy container may take over its scrolling.
+    var _isScrollViewShared: Bool {
+        get { builtinValue(key: "_isScrollViewShared", defaultValue: { false }) as! Bool }
+        set { setBuiltinValue(key: "_isScrollViewShared", value: newValue, defaultValue: { false }) }
+    }
+
     /// While `_scrollAxes` contains the effective scroll directions, this property contains the nominal directions
     /// of any ancestor scroll view.
     var _scrollViewAxes: Axis.Set {

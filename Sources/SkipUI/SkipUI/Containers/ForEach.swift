@@ -252,7 +252,7 @@ public final class ForEach : View, Renderable, LazyItemFactory {
                 } else {
                     tag = index
                 }
-                return taggedRenderable(for: renderable, defaultTag: tag)
+                return taggedRenderable(for: renderable, defaultTag: tag, identityNamespace: collector.registersScrollTargets ? collector : nil)
             }
             collector.indexedItems(indexRange(), identifier, lazyBlockIdentity, onDeleteAction, onMoveAction, level, factory)
         } else if let objects {
@@ -262,7 +262,7 @@ public final class ForEach : View, Renderable, LazyItemFactory {
                 guard let tag = identifier!(object) else {
                     return renderable
                 }
-                return taggedRenderable(for: renderable, defaultTag: tag)
+                return taggedRenderable(for: renderable, defaultTag: tag, identityNamespace: collector.registersScrollTargets ? collector : nil)
             }
             collector.objectItems(objects, identifier!, lazyBlockIdentity, onDeleteAction, onMoveAction, level, factory)
         } else if let objectsBinding {
@@ -272,7 +272,7 @@ public final class ForEach : View, Renderable, LazyItemFactory {
                 guard let tag = identifier!(objects.wrappedValue[index]) else {
                     return renderable
                 }
-                return taggedRenderable(for: renderable, defaultTag: tag)
+                return taggedRenderable(for: renderable, defaultTag: tag, identityNamespace: collector.registersScrollTargets ? collector : nil)
             }
             collector.objectBindingItems(objectsBinding, identifier!, lazyBlockIdentity, editActions, onDeleteAction, onMoveAction, level, factory)
         }

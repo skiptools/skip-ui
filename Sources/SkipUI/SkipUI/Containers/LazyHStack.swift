@@ -38,16 +38,19 @@ public struct LazyHStack : View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
-        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: false)
+        let isShared = EnvironmentValues.shared.isLazyContentShared(vertical: false)
+        if !isShared {
+            PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
+        }
+        let handoff = isShared ? nil : EnvironmentValues.shared.lazyScrollHandoff(vertical: false)
         // A matching ScrollView can bound this container during the first measure pass.
-        guard handoff?.scrollsHorizontal == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
+        guard isShared || handoff?.scrollsHorizontal == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
             return
         }
 
         let rowAlignment = alignment.asComposeAlignment()
         let rowArrangement = Arrangement.spacedBy((spacing ?? 8.0).dp, alignment: androidx.compose.ui.Alignment.CenterHorizontally)
-        let isScrollEnabled = EnvironmentValues.shared._scrollViewAxes.contains(.horizontal)
+        let isScrollEnabled = !isShared && EnvironmentValues.shared._scrollViewAxes.contains(.horizontal)
         let scrollAxes: Axis.Set = isScrollEnabled ? Axis.Set.horizontal : []
         let scrollTargetBehavior = EnvironmentValues.shared._scrollTargetBehavior
 
@@ -61,28 +64,33 @@ public struct LazyHStack : View, Renderable {
             // Integrate with ScrollViewReader
             let listState = rememberLazyListState()
             let flingBehavior = scrollTargetBehavior is ViewAlignedScrollTargetBehavior ? rememberSnapFlingBehavior(listState, SnapPosition.Start) : ScrollableDefaults.flingBehavior()
-            let density = LocalDensity.current.density
-            let driver = remember(listState) { LazyScrollDriver(list: listState, items: itemCollector, density: density) }
-            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
+            let registerScrollTarget = isShared ? EnvironmentValues.shared._registerScrollTarget : nil
+            if !isShared {
+                let density = LocalDensity.current.density
+                let driver = remember(listState) { LazyScrollDriver(list: listState, items: itemCollector, density: density) }
+                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
+            }
 
             // When scrolling, the edge effects belong to this container, not to scroll containers in its items
             EnvironmentValues.shared.setValues {
                 $0.set_scrollTargetBehavior(nil)
                 $0.clearScrollContainerValues()
+                $0.set_registerScrollTarget(registerScrollTarget)
                 if isScrollEnabled {
                     $0.set_scrollEdgeEffects(nil)
                 }
                 return ComposeResult.ok
             } in: {
-                let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff)
+                let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff, isShared: isShared)
                 EnvironmentValues.shared.setValues {
                     $0.set_contentPadding(EdgeInsets())
                     $0.set_horizontalStackVerticalAlignmentKey(alignment.key)
                     return ComposeResult.ok
                 } in: {
-                LazyRow(state: listState, modifier: modifier.markLazyScrollContent(owner: handoff?.layout, vertical: false), horizontalArrangement: rowArrangement, verticalAlignment: rowAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                LazyRow(state: listState, modifier: modifier.markLazyScrollContent(owner: handoff?.layout, vertical: false).measureAllLazyItems(isShared, vertical: false), horizontalArrangement: rowArrangement, verticalAlignment: rowAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                     itemCollector.value.initialize(
                         startItemIndex: 0,
+                        registersScrollTargets: isShared,
                         item: { renderable, _ in
                             item {
                                 renderable.Render(context: context.content(scope: self))

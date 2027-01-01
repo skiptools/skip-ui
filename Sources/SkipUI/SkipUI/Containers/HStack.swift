@@ -101,6 +101,9 @@ public struct HStack : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_flexibleWidthModifier(flexibleWidthModifier)
+                            if renderables.size > 1 {
+                                $0.set_isScrollViewShared(true)
+                            }
                             $0.set_horizontalStackVerticalAlignmentKey(alignment.key)
                             return ComposeResult.ok
                         } in: {
@@ -122,6 +125,9 @@ public struct HStack : View, Renderable {
                         }
                         EnvironmentValues.shared.setValues {
                             $0.set_flexibleWidthModifier(flexibleWidthModifier)
+                            if renderables.size > 1 {
+                                $0.set_isScrollViewShared(true)
+                            }
                             $0.set_horizontalStackVerticalAlignmentKey(alignment.key)
                             return ComposeResult.ok
                         } in: {
@@ -179,6 +185,9 @@ public struct HStack : View, Renderable {
                     }
                     EnvironmentValues.shared.setValues {
                         $0.set_flexibleWidthModifier(flexibleWidthModifier)
+                        if state.size > 1 {
+                            $0.set_isScrollViewShared(true)
+                        }
                         $0.set_horizontalStackVerticalAlignmentKey(alignment.key)
                         return ComposeResult.ok
                     } in: {
@@ -205,6 +214,9 @@ public struct HStack : View, Renderable {
                     }
                     EnvironmentValues.shared.setValues {
                         $0.set_flexibleWidthModifier(flexibleWidthModifier)
+                        if state.size > 1 {
+                            $0.set_isScrollViewShared(true)
+                        }
                         $0.set_horizontalStackVerticalAlignmentKey(alignment.key)
                         return ComposeResult.ok
                     } in: {

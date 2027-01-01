@@ -44,10 +44,13 @@ public struct LazyHGrid: View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
-        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: false)
+        let isShared = EnvironmentValues.shared.isLazyContentShared(vertical: false)
+        if !isShared {
+            PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
+        }
+        let handoff = isShared ? nil : EnvironmentValues.shared.lazyScrollHandoff(vertical: false)
         // A matching ScrollView can bound this container during the first measure pass.
-        guard handoff?.scrollsHorizontal == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
+        guard isShared || handoff?.scrollsHorizontal == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
             return
         }
 
@@ -55,37 +58,43 @@ public struct LazyHGrid: View, Renderable {
         let boxAlignment = cellAlignment?.asComposeAlignment() ?? androidx.compose.ui.Alignment.Center
         let verticalArrangement = Arrangement.spacedBy((verticalSpacing ?? 8.0).dp, alignment: alignment.asComposeAlignment())
         let horizontalArrangement = Arrangement.spacedBy((spacing ?? 8.0).dp)
-        let isScrollEnabled = EnvironmentValues.shared._scrollViewAxes.contains(.horizontal)
+        let isScrollEnabled = !isShared && EnvironmentValues.shared._scrollViewAxes.contains(.horizontal)
         let scrollAxes: Axis.Set = isScrollEnabled ? Axis.Set.horizontal : []
         let scrollTargetBehavior = EnvironmentValues.shared._scrollTargetBehavior
 
         let renderables = content.EvaluateLazyItems(level: 0, context: context)
         let itemCollector = remember { mutableStateOf(LazyItemCollector()) }
-        ComposeContainer(axis: .horizontal, scrollAxes: scrollAxes, modifier: context.modifier, fillWidth: true) { modifier in
+        // Next to its siblings the grid is as wide as its items
+        ComposeContainer(axis: .horizontal, scrollAxes: scrollAxes, modifier: context.modifier, fillWidth: !isShared) { modifier in
             // Integrate with our scroll-to-top and ScrollViewReader
             let gridState = rememberLazyGridState()
             let flingBehavior = scrollTargetBehavior is ViewAlignedScrollTargetBehavior ? rememberSnapFlingBehavior(gridState, SnapPosition.Start) : ScrollableDefaults.flingBehavior()
-            let density = LocalDensity.current.density
-            let driver = remember(gridState) { LazyScrollDriver(grid: gridState, items: itemCollector, density: density) }
-            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
+            let registerScrollTarget = isShared ? EnvironmentValues.shared._registerScrollTarget : nil
+            if !isShared {
+                let density = LocalDensity.current.density
+                let driver = remember(gridState) { LazyScrollDriver(grid: gridState, items: itemCollector, density: density) }
+                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
+            }
 
             // When scrolling, the edge effects belong to this container, not to scroll containers in its items
             EnvironmentValues.shared.setValues {
                 $0.set_scrollTargetBehavior(nil)
                 $0.clearScrollContainerValues()
+                $0.set_registerScrollTarget(registerScrollTarget)
                 if isScrollEnabled {
                     $0.set_scrollEdgeEffects(nil)
                 }
                 return ComposeResult.ok
             } in: {
-                let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff)
+                let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff, isShared: isShared)
                 EnvironmentValues.shared.setValues {
                     $0.set_contentPadding(EdgeInsets())
                     return ComposeResult.ok
                 } in: {
-                LazyHorizontalGrid(state: gridState, modifier: modifier.markLazyScrollContent(owner: handoff?.layout, vertical: false), rows: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                LazyHorizontalGrid(state: gridState, modifier: modifier.markLazyScrollContent(owner: handoff?.layout, vertical: false).measureAllLazyItems(isShared, vertical: false), rows: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                     itemCollector.value.initialize(
                         startItemIndex: 0,
+                        registersScrollTargets: isShared,
                         item: { renderable, _ in
                             item {
                                 Box(contentAlignment: boxAlignment) {
