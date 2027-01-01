@@ -181,6 +181,8 @@ private let AlertDialogMaxWidth: Dp = 560.dp
         )
         // A dialog has its own window registry. Keep its content under the presenting view's state holder.
         let contentState = rememberSaveableStateHolder()
+        // Keep the saver too. A new font scale or density recreates the content, along with any sheet that it presents.
+        let stateSaver = rememberSaveableState(stateSaver: context.stateSaver) { ComposeStateSaver() }.value
         ModalBottomSheet(onDismissRequest: onDismissRequest, modifier: modalModifier, sheetState: sheetState, sheetMaxWidth: sheetMaxWidth, sheetGesturesEnabled: !interactiveDismissDisabled, containerColor: containerColor, tonalElevation: 0.dp, shape: shape, dragHandle: nil, contentWindowInsets: { WindowInsets(0.dp, 0.dp, 0.dp, 0.dp) }, properties: properties) {
             contentState.SaveableStateProvider(true) {
 
@@ -256,8 +258,6 @@ private let AlertDialogMaxWidth: Dp = 560.dp
                 Column(modifier: columnModifier) {
                     let contentModifier = Modifier.weight(Float(1.0))
                     Box(modifier: interactiveDismissDisabled ? contentModifier.nestedScroll(DisableScrollToDismissConnection()) : contentModifier) {
-                        // Place outside of PresentationRoot recomposes
-                        let stateSaver = remember { ComposeStateSaver() }
                         let presentationContext = context.content(stateSaver: stateSaver)
                         // Place inside of ModalBottomSheet, which renders content async
                         let rootBackground = showsHandle ? Color.systemBarBackground : Color.background
@@ -415,13 +415,14 @@ final class DisableScrollToDismissConnection : NestedScrollConnection {
 
         // A dialog has its own window registry. Keep its content under the presenting view's state holder.
         let contentState = rememberSaveableStateHolder()
+        // Keep the saver too. A new font scale or density recreates the content, along with any sheet that it presents.
+        let stateSaver = rememberSaveableState(stateSaver: context.stateSaver) { ComposeStateSaver() }.value
         ModalBottomSheet(onDismissRequest: { isPresented.set(false) }, sheetState: sheetState, containerColor: androidx.compose.ui.graphics.Color.Transparent, dragHandle: nil, contentWindowInsets: { WindowInsets(0.dp, 0.dp, 0.dp, 0.dp) }) {
             contentState.SaveableStateProvider(true) {
                 // Add padding to always keep the sheet away from the top of the screen. It should tap to dismiss like the background
                 let interactionSource = remember { MutableInteractionSource() }
                 Box(modifier: Modifier.fillMaxWidth().height(128.dp).clickable(interactionSource: interactionSource, indication: nil, onClick: { isPresented.set(false) }))
 
-                let stateSaver = remember { ComposeStateSaver() }
                 let scrollState = rememberScrollState()
                 let isEdgeToEdge = EnvironmentValues.shared._isEdgeToEdge == true
                 let bottomSystemBarPadding = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
