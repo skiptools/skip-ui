@@ -34,6 +34,14 @@ final class BottomAdjacencyTests: SkipUITestCase {
     }
 
     func testKeyboardFramesKeepTabbedStackListBottomAdjacent() throws {
+        try checkTabbedStack(version: 3)
+    }
+
+    func testKeyboardFramesOriginalLayout() throws { try checkTabbedStack(version: 0) }
+    func testKeyboardFramesColumnLayout() throws { try checkTabbedStack(version: 1) }
+    func testKeyboardFramesOverlayLayout() throws { try checkTabbedStack(version: 2) }
+
+    private func checkTabbedStack(version: Int) throws {
         if !isRobolectric { throw XCTSkip("Requires Robolectric to dispatch synthetic keyboard insets") }
         let recorder = BottomAdjacencyRecorder()
         install(TabView {
@@ -42,7 +50,7 @@ final class BottomAdjacencyTests: SkipUITestCase {
                     .navigationTitle("Title")
             }
             .tabItem { Label("Main", systemImage: "star") }
-        })
+        }.layoutImplementationVersion(version))
         assertKeyboardFramesKeepBottomAdjacency(recorder)
     }
 

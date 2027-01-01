@@ -228,17 +228,22 @@ public final class List : View, Renderable {
                     let footerSafeAreaHeight = ignoresSafeAreaEdges.contains(.bottom) ? bottomExpansion : 0.dp
                     let scrollTopPadding = ignoresSafeAreaEdges.contains(.top) ? 0.0 : Double(topExpansion.value)
                     let scrollBottomPadding = ignoresSafeAreaEdges.contains(.bottom) ? 0.0 : Double(bottomExpansion.value)
+                    // A collapsing large title changes the expansion every frame. Let LazyColumn
+                    // read it during measurement without rebuilding the visible rows.
+                    let measured = EnvironmentValues.shared._layoutImplementationVersion >= 3
+                    let scrollPadding = measured ? rememberUpdatedState(EdgeInsets(top: scrollTopPadding, leading: 0.0, bottom: scrollBottomPadding, trailing: 0.0)) : nil
                     EnvironmentValues.shared.setValues {
                         $0.clearScrollContainerValues()
+                        $0.set_isVerticalScrollContent(true)
                         // The edge effects belong to the list, not to scroll containers in its rows
                         $0.set_scrollEdgeEffects(nil)
-                        if scrollTopPadding > 0.0 || scrollBottomPadding > 0.0 {
+                        if !measured && (scrollTopPadding > 0.0 || scrollBottomPadding > 0.0) {
                             let padding = $0._contentPadding
                             $0.set_contentPadding(EdgeInsets(top: padding.top + scrollTopPadding, leading: padding.leading, bottom: padding.bottom + scrollBottomPadding, trailing: padding.trailing))
                         }
                         return ComposeResult.ok
                     } in: {
-                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(headerSafeAreaHeight: rememberUpdatedState(headerSafeAreaHeight), footerSafeAreaHeight: rememberUpdatedState(footerSafeAreaHeight), isBottomAdjacent: isBottomAdjacent, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectBars: barsBeneath), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange, onScrollPhaseChange: onScrollPhaseChange)
+                        RenderList(context: itemContext, styling: styling, arguments: ListArguments(scrollPadding: scrollPadding, headerSafeAreaHeight: rememberUpdatedState(headerSafeAreaHeight), footerSafeAreaHeight: rememberUpdatedState(footerSafeAreaHeight), isBottomAdjacent: isBottomAdjacent, scrollEdgeEffects: scrollEdgeEffects, scrollEdgeEffectBars: barsBeneath), scrollPosition: scrollPosition, onScrollGeometryChange: onScrollGeometryChange, onScrollPhaseChange: onScrollPhaseChange)
                     }
                     if let refreshState {
                         PullRefreshIndicator(refreshing.value, refreshState, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top: with(density) { (barsBeneath.contains(Edge.Set.top) ? safeAreaExpansion.top : 0).toDp() }))
@@ -355,6 +360,9 @@ public final class List : View, Renderable {
             modifier = extendingSheetViewport(modifier, overflowPixels: overflowPixels)
         }
 
+        if let scrollPadding = arguments.scrollPadding {
+            contentPadding = ListScrollPadding(contentPadding, scrollPadding)
+        }
         let listRowSpacing = EnvironmentValues.shared._listRowSpacing
         let listVerticalArrangement = listRowSpacing != nil ? Arrangement.spacedBy(listRowSpacing!.dp) : Arrangement.Top
         // Rows don't receive the list's content padding, so lazy containers in them don't apply it again
@@ -1734,6 +1742,7 @@ struct ListSectionExpansion {
 }
 
 @Stable struct ListArguments: Equatable {
+    let scrollPadding: androidx.compose.runtime.State<EdgeInsets>?
     let headerSafeAreaHeight: androidx.compose.runtime.State<Dp>
     let footerSafeAreaHeight: androidx.compose.runtime.State<Dp>
     /// Whether the list is adjacent to the bottom of the safe area.
