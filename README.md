@@ -633,6 +633,22 @@ public struct Material3RippleOptions {
 }
 ```
 
+On Android, a standalone `NavigationLink` using the default or `.borderedProminent` style starts its ripple on touch-down and stops it before a stack push. Dragging away lets the ripple fade normally. List rows and prominent links with a custom `.material3Button` configuration keep their existing feedback.
+
+In Skip Lite, you can opt a Material button into the same behavior when its action immediately pushes a destination.
+
+```swift
+Button("Next") { path.append(1) }
+    .buttonStyle(.borderedProminent)
+    #if SKIP
+    .material3Button { options in
+        options.withNavigationRipple()
+    }
+    #endif
+```
+
+The opt-in stops the ripple before calling the action. Leave it off buttons that validate input or decide asynchronously whether to navigate. Buttons with a custom interaction source keep their own feedback.
+
 ## Android Rendering Performance
 
 SkipUI provides Android-only modifiers for avoiding repeated work in expensive view subtrees. Both modifiers below return the original view on non-Android platforms.
