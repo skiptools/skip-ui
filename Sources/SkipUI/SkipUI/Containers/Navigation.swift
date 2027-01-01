@@ -43,6 +43,7 @@ import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
 import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.ThreePaneScaffoldNavigator
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
+import androidx.compose.material3.adaptive.occludingVerticalHingeBounds
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.outlined.KeyboardArrowRight
@@ -2178,10 +2179,11 @@ public struct NavigationSplitView : View, Renderable {
         let lastIndex = columns.size - 1
 
         // Show columns side by side when the horizontal size class is regular, as on iOS. Large widths (1200dp+) allow all
-        // three columns, as on an iPad in landscape. The default hinge policy keeps a column from straddling a fold.
+        // three columns, as on an iPad in landscape. The default hinge policy keeps side-by-side columns from straddling a fold.
         // The size class defaults to the window's, regular from the directive's two-pane 600dp; one set on the split view
         // overrides the window, as on iOS
-        let windowDirective = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(currentWindowAdaptiveInfo(supportLargeAndXLargeWidth: true))
+        let windowAdaptiveInfo = currentWindowAdaptiveInfo(supportLargeAndXLargeWidth: true)
+        let windowDirective = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(windowAdaptiveInfo)
         let isWindowSplit = EnvironmentValues.shared.horizontalSizeClass == UserInterfaceSizeClass.regular
         let visibility = columnVisibility?.wrappedValue ?? NavigationSplitViewVisibility.automatic
         var partitions = isWindowSplit ? max(windowDirective.maxHorizontalPartitions, 2) : 1
@@ -2190,8 +2192,11 @@ public struct NavigationSplitView : View, Renderable {
         } else if visibility == NavigationSplitViewVisibility.doubleColumn {
             partitions = min(partitions, 2)
         }
-        // Columns meet at a hairline divider, as on iOS, rather than Material's gutter
-        let directive = windowDirective.copy(maxHorizontalPartitions: partitions, horizontalPartitionSpacerSize: 0.dp)
+        // Columns meet at a hairline divider, as on iOS, rather than Material's gutter. A single column spans a separating
+        // fold (a foldable half open like a book), as a navigation stack does, but not a hinge that hides what's beneath it
+        let occludingBounds = windowAdaptiveInfo.windowPosture.occludingVerticalHingeBounds
+        let excludedBounds = partitions == 1 ? windowDirective.excludedBounds.filter { occludingBounds.contains($0) } : windowDirective.excludedBounds
+        let directive = windowDirective.copy(maxHorizontalPartitions: partitions, horizontalPartitionSpacerSize: 0.dp, excludedBounds: excludedBounds)
 
         // Destination history is the column hierarchy up to the column shown when collapsed
         let initialIndex = preferredCompactColumn?.wrappedValue.index(lastIndex: lastIndex) ?? 0
