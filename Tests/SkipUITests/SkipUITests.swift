@@ -1144,6 +1144,33 @@ final class SkipUITests: SkipUITestCase {
         #endif
     }
 
+    #if SKIP
+    func testLocalizedPercentAndMarkdown() throws {
+        let n = 42
+        try testUI(view: {
+            VStack {
+                Text("Perfect! 100% **bold**").accessibilityIdentifier("single")
+                Text("100%% **bold**").accessibilityIdentifier("double")
+                Text("Use %@").accessibilityIdentifier("literal")
+                Text("Use %@ **bold**").accessibilityIdentifier("specifier")
+                Text("\(n)%").accessibilityIdentifier("interpolated")
+                Text("Save 50% **today**", bundle: .module)
+                    .environment(\.locale, Locale(identifier: "fr"))
+                    .accessibilityIdentifier("catalog")
+            }
+        }, eval: { rule in
+            try check(rule, id: "single", hasText: "Perfect! 100% bold")
+            try check(rule, id: "double", hasText: "100%% bold")
+            try check(rule, id: "literal", hasText: "Use %@")
+            try check(rule, id: "specifier", hasText: "Use %@ bold")
+            try check(rule, id: "interpolated", hasText: "42%")
+            try check(rule, id: "catalog", hasText: "Économisez 50% avec %@")
+            let text = rule.onNodeWithTag("specifier").fetchSemanticsNode().config[SemanticsProperties.Text][0]
+            XCTAssertTrue(text.spanStyles.any { $0.item.fontWeight == FontWeight.Bold })
+        })
+    }
+    #endif
+
     func testLocalizedText() throws {
         #if !SKIP
         if ({ true }()) {

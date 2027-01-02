@@ -495,8 +495,12 @@ struct _Text: View, Renderable, Equatable {
     var plainTextSeed: String {
         if let verbatim { return verbatim }
         if let attributedString { return attributedString.string }
-        if let key { return key.patternFormat }
+        if let key { return lookupPattern(key) }
         return ""
+    }
+
+    private func lookupPattern(_ key: LocalizedStringKey) -> String {
+        return key.stringInterpolation.values.isEmpty() ? key.patternFormat.replace("%%", "%") : key.patternFormat
     }
 
     @Composable private func localizedTextInfo() -> (String, MarkdownNode?, kotlin.collections.List<AnyHashable>?) {
@@ -507,11 +511,16 @@ struct _Text: View, Renderable, Equatable {
         // localize and Kotlin-ize the format string. the string is cached by the bundle, and we
         // cache the Kotlin-ized version too so that we don't have to convert it on every compose
         let locale = self.locale ?? EnvironmentValues.shared.locale
-        if let (_, locfmt, locnode) = (self.bundle ?? Bundle.main).localizedInfo(forKey: key.patternFormat, value: nil, table: self.tableName, locale: locale) {
-            return (locfmt, locnode, key.stringInterpolation.values)
-        } else {
-            return (key.patternFormat.kotlinFormatString, MarkdownNode.from(string: key.patternFormat), key.stringInterpolation.values)
+        let values = key.stringInterpolation.values
+        let (literal, format, markdown) = (self.bundle ?? Bundle.main).localizedInfo(forKey: lookupPattern(key), value: nil, table: self.tableName, locale: locale)
+        if !values.isEmpty() {
+            return (format, markdown, values)
         }
+        if markdown != nil && literal != format {
+            let escaped = literal.replace("%", "%%")
+            return (literal, MarkdownNode.from(string: escaped)?.format(values), nil)
+        }
+        return (literal, markdown, nil)
     }
 
     // SKIP INSERT: @OptIn(ExperimentalTextApi::class)
