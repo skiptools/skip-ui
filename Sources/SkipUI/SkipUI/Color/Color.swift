@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
@@ -10,6 +9,8 @@ import androidx.compose.material.ContentAlpha
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 #endif
 
@@ -17,9 +18,25 @@ import androidx.compose.ui.unit.dp
 public struct Color: ShapeStyle, Renderable, Hashable {
     #if SKIP
     public let colorImpl: @Composable () -> androidx.compose.ui.graphics.Color
+    // Compare construction inputs without resolving a color in the current theme.
+    // Custom and theme colors keep the original closure as their key.
+    private let equalityKey: Any
 
     public init(colorImpl: @Composable () -> androidx.compose.ui.graphics.Color) {
+        self.init(colorImpl: colorImpl, equalityKey: colorImpl)
+    }
+
+    private init(colorImpl: @Composable () -> androidx.compose.ui.graphics.Color, equalityKey: Any) {
         self.colorImpl = colorImpl
+        self.equalityKey = equalityKey
+    }
+
+    public static func ==(lhs: Color, rhs: Color) -> Bool {
+        return lhs.equalityKey == rhs.equalityKey
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(equalityKey)
     }
 
     @Composable public override func Render(context: ComposeContext) {
@@ -53,6 +70,7 @@ public struct Color: ShapeStyle, Renderable, Hashable {
     public init(cgColor: Any /* CGColor */) {
         #if SKIP
         colorImpl = { androidx.compose.ui.graphics.Color.White }
+        equalityKey = colorImpl
         #endif
     }
 
@@ -83,7 +101,12 @@ public struct Color: ShapeStyle, Renderable, Hashable {
     // SKIP @bridge
     public init(red: Double, green: Double, blue: Double, opacity: Double = 1.0) {
         #if SKIP
-        colorImpl = { androidx.compose.ui.graphics.Color(red: Self.clamp(red), green: Self.clamp(green), blue: Self.clamp(blue), alpha = Self.clamp(opacity)) }
+        let red = Self.clamp(red)
+        let green = Self.clamp(green)
+        let blue = Self.clamp(blue)
+        let opacity = Self.clamp(opacity)
+        colorImpl = { androidx.compose.ui.graphics.Color(red: red, green: green, blue: blue, alpha = opacity) }
+        equalityKey = listOf(red, green, blue, opacity)
         #endif
     }
 
@@ -103,9 +126,24 @@ public struct Color: ShapeStyle, Renderable, Hashable {
     // SKIP @bridge
     public init(hue: Double, saturation: Double, brightness: Double, opacity: Double = 1.0, unusedp: Any? = nil) {
         #if SKIP
-        colorImpl = { androidx.compose.ui.graphics.Color.hsv(hue: Self.clamp(hue) * 360, saturation: Self.clamp(saturation), value: Self.clamp(brightness), alpha: Self.clamp(opacity)) }
+        self.init(Self.rgb(hue: hue, saturation: saturation, brightness: brightness, opacity: opacity))
         #endif
     }
+
+    #if SKIP
+    // Apply the same formula as Compose Color.hsv in Double so the channels round
+    // to the same Floats as equivalent RGB inputs before Compose packs them into 8 bits.
+    private static func rgb(hue: Double, saturation: Double, brightness: Double, opacity: Double) -> Color.Resolved {
+        let h = max(0.0, min(1.0, hue)) * 6.0
+        let s = max(0.0, min(1.0, saturation))
+        let v = max(0.0, min(1.0, brightness))
+        func channel(_ offset: Double) -> Float {
+            let k = (offset + h).rem(6.0)
+            return Float(v - v * s * max(0.0, min(1.0, min(k, 4.0 - k))))
+        }
+        return Color.Resolved(red: channel(5.0), green: channel(3.0), blue: channel(1.0), opacity: Self.clamp(opacity))
+    }
+    #endif
 
     // SKIP @bridge
     public init(_ color: UIColor) {
@@ -125,10 +163,13 @@ public struct Color: ShapeStyle, Renderable, Hashable {
 
     public init(_ name: String, bundle: Bundle? = nil) {
         #if SKIP
-        let assetColorInfo: AssetColorInfo? = rememberCachedAsset(namedColorCache, AssetKey(name: name, bundle: bundle)) { _ in
-            assetColorInfo(name: name, bundle: bundle ?? Bundle.main)
+        let bundle = bundle ?? Bundle.main
+        let key = AssetKey(name: name, bundle: bundle)
+        let assetColorInfo: AssetColorInfo? = rememberCachedAsset(namedColorCache, key) { _ in
+            assetColorInfo(name: name, bundle: bundle)
         }
         colorImpl = { assetColorInfo?.colorImpl() ?? Color.gray.colorImpl() }
+        equalityKey = key
         #endif
     }
 
@@ -218,8 +259,11 @@ public struct Color: ShapeStyle, Renderable, Hashable {
 
     /// Use for separators, etc.
     static var separator: Color = Color(colorImpl: {
-        MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp)
+        MaterialTheme.colorScheme.onSurface.copy(alpha: Float(0.10))
     })
+
+    // SKIP @bridge
+    public static let _separator = separator
 
     /// Use for placeholder content.
     static let placeholderOpacity = 0.2
@@ -238,17 +282,11 @@ public struct Color: ShapeStyle, Renderable, Hashable {
         MaterialTheme.colorScheme.onBackground.copy(alpha: ContentAlpha.medium)
     })
     // SKIP @bridge
-    public static let _clear = Color(colorImpl: {
-        androidx.compose.ui.graphics.Color.Transparent
-    })
+    public static let _clear = Color(white: 0.0, opacity: 0.0)
     // SKIP @bridge
-    public static let _white = Color(colorImpl: {
-        androidx.compose.ui.graphics.Color.White
-    })
+    public static let _white = Color(white: 1.0)
     // SKIP @bridge
-    public static let _black = Color(colorImpl: {
-        androidx.compose.ui.graphics.Color.Black
-    })
+    public static let _black = Color(white: 0.0)
     // SKIP @bridge
     public static let _gray = Color(colorImpl: {
         ComposeColor(light: 0xFF8E8E93, dark: 0xFF8E8E93)
@@ -334,7 +372,7 @@ public struct Color: ShapeStyle, Renderable, Hashable {
         return Color(colorImpl: {
             let color = colorImpl()
             return color.copy(alpha: color.alpha * Float(opacity))
-        })
+        }, equalityKey: Pair(equalityKey, opacity))
         #else
         return self
         #endif
@@ -350,6 +388,39 @@ public struct Color: ShapeStyle, Renderable, Hashable {
             androidx.compose.ui.graphics.Color.hsv(hsv[0], min(Float(1.0), hsv[1] * Float(multiplier)), hsv[2], alpha: color.alpha)
         }
         return Color(colorImpl: colorImpl)
+        #else
+        return self
+        #endif
+    }
+
+    /// Mix this color with another when the view renders, so theme-dependent and named colors
+    /// mix with the values they resolve to in the current color scheme.
+    ///
+    /// `.perceptual` interpolates in Oklab and `.device` interpolates the sRGB components.
+    public func mix(with rhs: Color, by fraction: Double, in colorSpace: Gradient.ColorSpace = .perceptual) -> Color {
+        return mix(with: rhs, by: fraction, bridgedColorSpace: colorSpace.identifier)
+    }
+
+    // SKIP @bridge
+    public func mix(with rhs: Color, by fraction: Double, bridgedColorSpace: Int) -> Color {
+        #if SKIP
+        let amount = Self.clamp(fraction)
+        let isPerceptual = bridgedColorSpace == Gradient.ColorSpace.perceptual.identifier
+        return Color(colorImpl: {
+            let start = colorImpl()
+            let end = rhs.colorImpl()
+            if isPerceptual {
+                return lerp(start, end, amount)
+            }
+            let startRGB = start.convert(ColorSpaces.Srgb)
+            let endRGB = end.convert(ColorSpaces.Srgb)
+            return androidx.compose.ui.graphics.Color(
+                red: startRGB.red + (endRGB.red - startRGB.red) * amount,
+                green: startRGB.green + (endRGB.green - startRGB.green) * amount,
+                blue: startRGB.blue + (endRGB.blue - startRGB.blue) * amount,
+                alpha: startRGB.alpha + (endRGB.alpha - startRGB.alpha) * amount
+            )
+        }, equalityKey: listOf(equalityKey, rhs.equalityKey, amount, bridgedColorSpace))
         #else
         return self
         #endif

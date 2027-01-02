@@ -14,15 +14,21 @@ settings:
               contents:
                 - 'version("coil", "3.4.0")'
                 - 'version("androidx-nav3", "1.0.1")'
+                - 'version("androidx-navigationevent", "1.2.0")'
                 - 'version("kotlinx-serialization-json", "1.8.1")'
                 - 'version("androidx-appcompat", "1.7.1")'
                 - 'version("androidx-activity", "1.13.0")'
                 - 'version("androidx-lifecycle-process", "2.10.0")'
                 - 'version("androidx-material3-adaptive", "1.2.0")'
                 - 'version("androidx-work", "2.11.1")'
+                - 'version("androidx-graphics-path", "1.1.0")'
+                - 'version("androidx-espresso", "3.7.0")'
+                # For window-testing, which requires exactly its own version of androidx.window: match the one that Compose resolves to
+                - 'version("androidx-window", "1.5.0")'
 
                 # the version for these libraries is derived from the kotlin-bom declared is skip-model/Sources/SkipModel/Skip/skip.yml
                 - 'library("androidx-core-ktx", "androidx.core", "core-ktx").withoutVersion()'
+                - 'library("androidx-graphics-path", "androidx.graphics", "graphics-path").versionRef("androidx-graphics-path")'
                 - 'library("androidx-compose-ui", "androidx.compose.ui", "ui").withoutVersion()'
                 - 'library("androidx-compose-ui-tooling", "androidx.compose.ui", "ui-tooling").withoutVersion()'
                 - 'library("androidx-compose-animation", "androidx.compose.animation", "animation").withoutVersion()'
@@ -35,11 +41,15 @@ settings:
 
                 - 'library("androidx-navigation3-runtime", "androidx.navigation3", "navigation3-runtime").versionRef("androidx-nav3")'
                 - 'library("androidx-navigation3-ui", "androidx.navigation3", "navigation3-ui").versionRef("androidx-nav3")'
+                - 'library("androidx-navigationevent-runtime", "androidx.navigationevent", "navigationevent").versionRef("androidx-navigationevent")'
+                - 'library("androidx-navigationevent-compose", "androidx.navigationevent", "navigationevent-compose").versionRef("androidx-navigationevent")'
                 - 'library("kotlinx-serialization-json", "org.jetbrains.kotlinx", "kotlinx-serialization-json").versionRef("kotlinx-serialization-json")'
                 - 'plugin("kotlin-serialization", "org.jetbrains.kotlin.plugin.serialization").versionRef("kotlin")'
                 - 'library("androidx-activity-compose", "androidx.activity", "activity-compose").versionRef("androidx-activity")'
                 - 'library("androidx-lifecycle-process", "androidx.lifecycle", "lifecycle-process").versionRef("androidx-lifecycle-process")'
                 - 'library("androidx-compose-material3-adaptive", "androidx.compose.material3.adaptive", "adaptive").versionRef("androidx-material3-adaptive")'
+                - 'library("androidx-compose-material3-adaptive-layout", "androidx.compose.material3.adaptive", "adaptive-layout").versionRef("androidx-material3-adaptive")'
+                - 'library("androidx-compose-material3-adaptive-navigation", "androidx.compose.material3.adaptive", "adaptive-navigation").versionRef("androidx-material3-adaptive")'
                 - 'library("androidx-compose-material3-adaptive-navigation-suite", "androidx.compose.material3", "material3-adaptive-navigation-suite").versionRef("androidx-material3-adaptive")'
 
                 - 'library("androidx-work-runtime", "androidx.work", "work-runtime-ktx").versionRef("androidx-work")'
@@ -52,6 +62,8 @@ settings:
                 - 'library("androidx-compose-ui-test", "androidx.compose.ui", "ui-test").withoutVersion()'
                 - 'library("androidx-compose-ui-test-junit4", "androidx.compose.ui", "ui-test-junit4").withoutVersion()'
                 - 'library("androidx-compose-ui-test-manifest", "androidx.compose.ui", "ui-test-manifest").withoutVersion()'
+                - 'library("androidx-espresso-core", "androidx.test.espresso", "espresso-core").versionRef("androidx-espresso")'
+                - 'library("androidx-window-testing", "androidx.window", "window-testing").versionRef("androidx-window")'
 
 # the blocks to add to the build.gradle.kts
 build:
@@ -72,16 +84,22 @@ build:
       contents:
         - 'api(libs.androidx.core.ktx)'
         - 'api(libs.androidx.compose.ui)'
+        # Path iteration needs the host implementation for Robolectric.
+        - 'implementation(libs.androidx.graphics.path)'
         - 'api(libs.androidx.compose.ui.tooling)'
         - 'api(libs.androidx.compose.animation)'
         - 'api(libs.androidx.compose.material)'
         - 'api(libs.androidx.compose.material.icons.extended)'
         - 'api(libs.androidx.compose.material3)'
         - 'api(libs.androidx.compose.material3.adaptive)'
+        - 'api(libs.androidx.compose.material3.adaptive.layout)'
+        - 'api(libs.androidx.compose.material3.adaptive.navigation)'
         - 'api(libs.androidx.compose.material3.adaptive.navigation.suite)'
         - 'api(libs.androidx.compose.foundation)'
         - 'api(libs.androidx.navigation3.runtime)'
         - 'api(libs.androidx.navigation3.ui)'
+        - 'implementation(libs.androidx.navigationevent.runtime)'
+        - 'implementation(libs.androidx.navigationevent.compose)'
         - 'api(libs.kotlinx.serialization.json)'
         - 'api(libs.androidx.appcompat)'
         - 'api(libs.androidx.appcompat.resources)'
@@ -97,5 +115,9 @@ build:
         - 'androidTestImplementation(libs.androidx.compose.ui.test)'
         - 'testImplementation(libs.androidx.compose.ui.test.junit4)'
         - 'androidTestImplementation(libs.androidx.compose.ui.test.junit4)'
+        # Compose UI tests pull in Espresso 3.5, which calls a removed InputManager method on Android 17.
+        - 'androidTestImplementation(libs.androidx.espresso.core)'
         - 'testImplementation(libs.androidx.compose.ui.test.manifest)'
         - 'androidTestImplementation(libs.androidx.compose.ui.test.manifest)'
+        - 'testImplementation(libs.androidx.window.testing)'
+        - 'androidTestImplementation(libs.androidx.window.testing)'

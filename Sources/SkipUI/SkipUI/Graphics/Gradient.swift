@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
 import androidx.compose.foundation.background
@@ -71,8 +70,10 @@ public struct Gradient : ShapeStyle, Hashable {
     #endif
 
     public struct ColorSpace : Hashable {
-        public static let device = Gradient.ColorSpace()
-        public static let perceptual = Gradient.ColorSpace()
+        let identifier: Int // For bridging
+
+        public static let device = Gradient.ColorSpace(identifier: 0)
+        public static let perceptual = Gradient.ColorSpace(identifier: 1)
     }
 
     public func colorSpace(_ space: Gradient.ColorSpace) -> AnyGradient {
@@ -142,7 +143,7 @@ public struct LinearGradient : ShapeStyle, Renderable {
 
     @Composable override func asBrush(opacity: Double, animationContext: ComposeContext?) -> Brush? {
         let stops = gradient.colorStops(opacity: opacity)
-        return remember(gradient, startPoint, endPoint, opacity) {
+        return remember(stops, startPoint, endPoint) {
             LinearGradientShaderBrush(colorStops: stops, startPoint: startPoint, endPoint: endPoint)
         }
     }
@@ -210,7 +211,7 @@ public struct EllipticalGradient : ShapeStyle, Renderable {
 
     @Composable override func asBrush(opacity: Double, animationContext: ComposeContext?) -> Brush? {
         let stops = gradient.colorStops(opacity: opacity)
-        return remember(gradient, center, startFraction, endFraction, opacity) {
+        return remember(stops, center, startFraction, endFraction) {
             RadialGradientShaderBrush(colorStops: stops, center: center, startFraction: startFraction, endFraction: endFraction)
         }
     }
@@ -280,7 +281,7 @@ public struct RadialGradient : ShapeStyle, Renderable {
         let start = with(density) { startRadius.dp.toPx() }
         let end = with(density) { endRadius.dp.toPx() }
         let stops = gradient.colorStops(opacity: opacity)
-        return remember(gradient, center, start, end, opacity) {
+        return remember(stops, center, start, end) {
             RadialGradientShaderBrush(colorStops: stops, center: center, startRadius: start, endRadius: end)
         }
     }
@@ -357,7 +358,7 @@ public struct AngularGradient : ShapeStyle, Renderable {
 
     @Composable override func asBrush(opacity: Double, animationContext: ComposeContext?) -> Brush? {
         let stops = gradient.colorStops(opacity: opacity)
-        return remember(gradient, center, startAngle, endAngle, opacity) {
+        return remember(stops, center, startAngle, endAngle) {
             SweepGradientShaderBrush(colorStops: stops, center: center)
         }
     }

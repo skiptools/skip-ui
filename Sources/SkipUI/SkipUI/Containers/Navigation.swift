@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
@@ -16,11 +15,11 @@ import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,18 +27,29 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
+import androidx.compose.material3.adaptive.layout.MutableThreePaneScaffoldState
+import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
+import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldDestinationItem
+import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldRole
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth
+import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
+import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
+import androidx.compose.material3.adaptive.navigation.ThreePaneScaffoldNavigator
+import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
+import androidx.compose.material3.adaptive.occludingVerticalHingeBounds
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.KeyboardArrowLeft
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.BottomAppBarDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,32 +69,45 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
@@ -99,7 +122,9 @@ import androidx.navigation3.ui.defaultTransitionSpec
 import kotlin.reflect.full.superclasses
 import kotlinx.serialization.Serializable
 import androidx.compose.runtime.key
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 #endif
 
 // SKIP @bridge
@@ -145,28 +170,33 @@ public struct NavigationStack : View, Renderable {
     #if SKIP
     @Composable public override func Render(context: ComposeContext) {
         // Have to use rememberSaveable for e.g. a nav stack in each tab
-        let destinations = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<NavigationDestinations>, Any>) { mutableStateOf(Preference<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self))
+        let destinations = rememberSaveableState(stateSaver: context.stateSaver) { Preference<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self)
         }
         // Make this collector non-erasable so that destinations defined at e.g. the root nav stack layer don't disappear when you push
         let destinationsCollector = PreferenceCollector<NavigationDestinations>(key: NavigationDestinationsPreferenceKey.self, state: destinations, isErasable: false)
-        let destinationLayoutHints = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<NavigationDestinationLayoutHintsMap>, Any>) { mutableStateOf(Preference<NavigationDestinationLayoutHintsMap>(key: NavigationDestinationLayoutHintsPreferenceKey.self))
+        let destinationLayoutHints = rememberSaveableState(stateSaver: context.stateSaver) { Preference<NavigationDestinationLayoutHintsMap>(key: NavigationDestinationLayoutHintsPreferenceKey.self)
         }
         let destinationLayoutHintsCollector = PreferenceCollector<NavigationDestinationLayoutHintsMap>(key: NavigationDestinationLayoutHintsPreferenceKey.self, state: destinationLayoutHints, isErasable: false)
         let reducedDestinations = destinations.value.reduced
         let reducedDestinationLayoutHints = destinationLayoutHints.value.reduced
         let mergedDestinations = mergeNavigationDestinationsWithLayoutHints(reducedDestinations, layoutHints: reducedDestinationLayoutHints)
         let navBackStack = rememberNavBackStack(SkipNavigationStackRootKey.root)
-        let navigator = rememberSaveable(stateSaver: context.stateSaver as! Saver<Navigator, Any>) { mutableStateOf(Navigator(navBackStack: navBackStack, destinations: mergedDestinations, destinationKeyTransformer: destinationKeyTransformer)) }
-        navigator.value.didCompose(navBackStack: navBackStack, destinations: mergedDestinations, path: path, navigationPath: navigationPath, keyboardController: LocalSoftwareKeyboardController.current)
+        let navigator = rememberSaveableState(stateSaver: context.stateSaver) { Navigator(navBackStack: navBackStack, destinations: mergedDestinations, destinationKeyTransformer: destinationKeyTransformer) }
+        navigator.value.didCompose(navBackStack: navBackStack, destinations: mergedDestinations, path: path, navigationPath: navigationPath, keyboardController: LocalSoftwareKeyboardController.current, splitViewColumn: LocalNavigationSplitViewColumn.current)
 
+        // Read before we clear it for our content
+        let isSplitViewColumn = LocalNavigationSplitViewColumn.current != nil
         // SKIP INSERT: val providedNavigator = LocalNavigator provides navigator.value
-        CompositionLocalProvider(providedNavigator) {
+        // SKIP INSERT: val providedSplitViewColumn = LocalNavigationSplitViewColumn provides null
+        CompositionLocalProvider(providedNavigator, providedSplitViewColumn) {
             let safeArea = EnvironmentValues.shared._safeArea
             // We have to ignore the safe area around the entire NavDisplay to prevent push/pop animation issues with the system bars.
             // When we layout, only extend into safe areas that are due to system bars, not into any app chrome
             var ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
             ignoresSafeAreaEdges.formIntersection(safeArea?.absoluteSystemBarEdges ?? [])
-            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges, logTag: "NavigationStack") { _, _ in
+            let isInDialog = LocalView.current.parent is DialogWindowProvider
+            // A predictive back gesture scales a dialog, and the columns of a split view
+            IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges, preservesEdgesDuringScale: isInDialog || isSplitViewColumn, logTag: "NavigationStack") { _, _ in
                 ComposeContainer(modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
                     let decoratorList = listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>())
                     let entryProvider = entryProvider {
@@ -176,14 +206,14 @@ public struct NavigationStack : View, Renderable {
                             }
                             // These preferences are per-entry, but if we put them in RenderEntry then their initial values don't show
                             // during the navigation animation. We have to collect them here
-                            let title = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<Text>, Any>) { mutableStateOf(Preference<Text>(key: NavigationTitlePreferenceKey.self)) }
+                            let title = rememberSaveableState(stateSaver: state.stateSaver) { Preference<Text>(key: NavigationTitlePreferenceKey.self) }
                             let titleCollector = PreferenceCollector<Text>(key: NavigationTitlePreferenceKey.self, state: title)
-                            let toolbarPreferences = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<ToolbarPreferences>, Any>) { mutableStateOf(Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self)) }
+                            let toolbarPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self) }
                             let toolbarPreferencesCollector = PreferenceCollector<ToolbarPreferences>(key: ToolbarPreferenceKey.self, state: toolbarPreferences)
-                            let toolbarContentPreferences = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<ToolbarContentPreferences>, Any>) { mutableStateOf(Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self)) }
+                            let toolbarContentPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
                             let toolbarContentPreferencesCollector = PreferenceCollector<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self, state: toolbarContentPreferences)
                             let arguments = NavigationEntryArguments(isRoot: true, state: state, safeArea: safeArea, ignoresSafeAreaEdges: ignoresSafeAreaEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
-                            PreferenceValues.shared.collectPreferences([titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
+                            collectEntryPreferences(navigator.value, state: state, collectors: [titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
                                 RenderEntry(navigator: navigator, toolbarContent: toolbarContentPreferences, arguments: arguments, context: context) { context in
                                     root.Compose(context: context)
                                 }
@@ -195,18 +225,21 @@ public struct NavigationStack : View, Renderable {
                             }
                             // These preferences are per-entry, but if we put them in RenderEntry then their initial values don't show
                             // during the navigation animation. We have to collect them here
-                            let title = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<Text>, Any>) { mutableStateOf(Preference<Text>(key: NavigationTitlePreferenceKey.self)) }
+                            let title = rememberSaveableState(stateSaver: state.stateSaver) { Preference<Text>(key: NavigationTitlePreferenceKey.self) }
                             let titleCollector = PreferenceCollector<Text>(key: NavigationTitlePreferenceKey.self, state: title)
-                            let toolbarPreferences = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<ToolbarPreferences>, Any>) { mutableStateOf(Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self)) }
+                            let toolbarPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarPreferences>(key: ToolbarPreferenceKey.self) }
                             let toolbarPreferencesCollector = PreferenceCollector<ToolbarPreferences>(key: ToolbarPreferenceKey.self, state: toolbarPreferences)
-                            let toolbarContentPreferences = rememberSaveable(stateSaver: state.stateSaver as! Saver<Preference<ToolbarContentPreferences>, Any>) { mutableStateOf(Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self)) }
+                            let toolbarContentPreferences = rememberSaveableState(stateSaver: state.stateSaver) { Preference<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self) }
                             let toolbarContentPreferencesCollector = PreferenceCollector<ToolbarContentPreferences>(key: ToolbarContentPreferenceKey.self, state: toolbarContentPreferences)
+                            // Derived so that only views reading `isPresented` recompose when this entry is popped
+                            let isPresented = remember(state.id) { derivedStateOf { navigator.value.isViewPresented(id: state.id) } }
                             EnvironmentValues.shared.setValues {
                                 $0.setdismiss(DismissAction(action: { navigator.value.navigateBack() }))
+                                $0.set_isPresented(isPresented)
                                 return ComposeResult.ok
                             } in: {
                                 let arguments = NavigationEntryArguments(isRoot: false, state: state, safeArea: safeArea, ignoresSafeAreaEdges: ignoresSafeAreaEdges, title: title.value.reduced, toolbarPreferences: toolbarPreferences.value.reduced)
-                                PreferenceValues.shared.collectPreferences([titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
+                                collectEntryPreferences(navigator.value, state: state, collectors: [titleCollector, toolbarPreferencesCollector, toolbarContentPreferencesCollector, destinationsCollector, destinationLayoutHintsCollector]) {
                                     RenderEntry(navigator: navigator, toolbarContent: toolbarContentPreferences, arguments: arguments, context: context) { context in
                                         let destinationArguments = NavigationDestinationArguments(targetValue: targetValue)
                                         RenderDestination(state.destination, arguments: destinationArguments, context: context)
@@ -238,7 +271,23 @@ public struct NavigationStack : View, Renderable {
         }
     }
 
-    // SKIP INSERT: @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+    // NavDisplay composes the previous entry before a predictive pop commits. Keep its
+    // own toolbar and title live, but only let the committed top affect an enclosing tab bar.
+    // Read the stack in the contributor so a push doesn't re-evaluate the root view.
+    // SKIP DECLARE: @Composable private fun collectEntryPreferences(navigator: Navigator, state: Navigator.BackStackState, collectors: Array<PreferenceCollector<*>>, in_: @Composable () -> Unit)
+    @Composable private func collectEntryPreferences(_ navigator: Navigator, state: Navigator.BackStackState, collectors: [PreferenceCollector], in content: @Composable () -> Void) {
+        var scoped = collectors
+        if let parent = PreferenceValues.shared.collector(key: TabBarPreferenceKey.self) {
+            let tabBar = remember(parent, state.id) {
+                PreferenceCollector<Any?>(key: parent.key, state: parent.state, isEnabled: {
+                    parent.isEnabled?() != false && navigator.isViewPresented(id: state.id, asTop: true)
+                })
+            }
+            scoped.append(tabBar)
+        }
+        PreferenceValues.shared.collectPreferences(scoped, in: content)
+    }
+
     @Composable private func RenderEntry(navigator: MutableState<Navigator>, toolbarContent: MutableState<Preference<ToolbarContentPreferences>>, arguments: NavigationEntryArguments, context: ComposeContext, content: @Composable (ComposeContext) -> Void) {
         let state = arguments.state
         let context = context.content(stateSaver: state.stateSaver)
@@ -274,6 +323,7 @@ public struct NavigationStack : View, Renderable {
         let toolbarItems = ToolbarItems(content: toolbarContentReduced.content ?? [])
         let (titleMenu, topLeadingItems, topTrailingItems, bottomItems) = toolbarItems.Evaluate(context: context)
 
+        let showsTopBarAutomatically = !arguments.isRoot || navigator.value.hasSplitViewColumnBack || hasTitle || topLeadingItems.size > 0 || topTrailingItems.size > 0
         let showTopBar: Bool
         switch topBarPreferences?.visibility ?? Visibility.automatic {
         case .hidden:
@@ -281,19 +331,42 @@ public struct NavigationStack : View, Renderable {
         case .visible:
             showTopBar = true
         case .automatic:
-            showTopBar = !arguments.isRoot || hasTitle || topLeadingItems.size > 0 || topTrailingItems.size > 0
+            showTopBar = showsTopBarAutomatically
         }
+        // In the Box layout, a bar hidden after it has shown floats: it stays composed and slides away over the content,
+        // so that hiding and showing it never resizes scrolling content. A bar hidden from the start is never composed.
+        // Content's toolbar preferences usually reach us a frame after we first compose, so the bar only counts as shown
+        // once it has stayed visible for two frames: a hidden preference arriving sooner cancels this effect, and the bar
+        // leaves as it did before floating. This is a heuristic, not a guarantee: a hidden preference arriving later, say
+        // from state set after a delay or a load, shows the bar and then slides it away
+        let topBarHasShown = remember { mutableStateOf(false) }
+        LaunchedEffect(showTopBar) {
+            if showTopBar && !topBarHasShown.value {
+                withFrameNanos { _ in }
+                withFrameNanos { _ in }
+                topBarHasShown.value = true
+            }
+        }
+        let isTopBarFloatingHidden = EnvironmentValues.shared._layoutImplementationVersion >= 2 && topBarPreferences?.visibility == Visibility.hidden && showsTopBarAutomatically && topBarHasShown.value
         let searchFieldPadding = 16.dp
         let density = LocalDensity.current
         let searchFieldHeightPx = with(density) { searchFieldHeight.dp.toPx() + searchFieldPadding.toPx() }
         let searchFieldOffsetPx = rememberSaveable(stateSaver: context.stateSaver as! Saver<Float, Any>) { mutableStateOf(Float(0.0)) }
         let searchFieldScrollConnection = remember { SearchFieldScrollConnection(heightPx: searchFieldHeightPx, offsetPx: searchFieldOffsetPx) }
 
-        let searchableStatePreference = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<SearchableState?>, Any>) { mutableStateOf(Preference<SearchableState?>(key: SearchableStatePreferenceKey.self)) }
+        let searchableStatePreference = rememberSaveableState(stateSaver: context.stateSaver) { Preference<SearchableState?>(key: SearchableStatePreferenceKey.self) }
         let searchableStateCollector = PreferenceCollector<SearchableState?>(key: SearchableStatePreferenceKey.self, state: searchableStatePreference)
 
-        let scrollToTop = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<ScrollToTopAction>, Any>) { mutableStateOf(Preference<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self)) }
+        let scrollToTop = rememberSaveableState(stateSaver: context.stateSaver) { Preference<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self) }
         let scrollToTopCollector = PreferenceCollector<ScrollToTopAction>(key: ScrollToTopPreferenceKey.self, state: scrollToTop)
+
+        // Scroll containers with edge effects extend beneath our bars and draw the effects there. Bars without
+        // a background of their own then drop their default one, so that the effects show through
+        let scrollEdgeEffectBars = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self) }
+        let scrollEdgeEffectBarsCollector = PreferenceCollector<Edge.Set>(key: ScrollEdgeEffectBarsPreferenceKey.self, state: scrollEdgeEffectBars)
+        let scrollEdgeEffectBarBounds = remember { ScrollEdgeEffectBarBounds() }
+        let topBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.top) && topBarPreferences?.background == nil && topBarPreferences?.backgroundVisibility != Visibility.visible
+        let bottomBarShowsScrollEdgeEffect = scrollEdgeEffectBars.value.reduced.contains(Edge.Set.bottom) && bottomBarPreferences?.background == nil && bottomBarPreferences?.backgroundVisibility != Visibility.visible
 
         let initialScrollBehavior = isInlineTitleDisplayMode ? TopAppBarDefaults.pinnedScrollBehavior() : TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
         // Determine the final scrollBehavior early by checking if the environment value would modify it
@@ -312,24 +385,31 @@ public struct NavigationStack : View, Renderable {
             navigationIconButtonStyle = Material3TopAppBarNavigationIconButtonStyle.iconButton
             navigationIconButtonColors = nil
         }
-        var modifier = Modifier.nestedScroll(searchFieldScrollConnection)
+        // The search field connection consumes scrolling until the field tucks under the bar, so only attach it with a
+        // field to tuck: otherwise it swallows the start of every upward scroll after the content returns to the top
+        let hasSearchField = arguments.isRoot && (EnvironmentValues.shared._searchableState ?? searchableStatePreference.value.reduced) != nil
+        var modifier: Modifier = hasSearchField ? Modifier.nestedScroll(searchFieldScrollConnection) : Modifier
         SideEffect {
             if isInitialRootPreferencePass.value {
                 isInitialRootPreferencePass.value = false
             }
         }
-        let showsTopBar = showTopBar || reservesInitialRootTopBar
+        // A floating bar hidden at runtime stays composed and keeps its place in the layout: only its slide hides it
+        let showsTopBar = showTopBar || reservesInitialRootTopBar || isTopBarFloatingHidden
         if showsTopBar {
             modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
         }
         modifier = modifier.then(context.modifier)
 
-        let shouldReserveInitialTopBarSpace = showTopBar || reservesInitialRootTopBar
+        let shouldReserveInitialTopBarSpace = showsTopBar
         let estimatedCollapsedTopBarHeight = 64.dp
         let estimatedExpandedTopBarHeight = 112.dp
         let estimatedTopBarHeight = isInlineTitleDisplayMode ? estimatedCollapsedTopBarHeight : estimatedExpandedTopBarHeight
         let safeAreaTopPx = arguments.safeArea?.safeBoundsPx.top ?? Float(0.0)
         let hasAbsoluteTopSystemBar = arguments.safeArea?.absoluteSystemBarEdges.contains(.top) == true
+        // Material consumes the moving sheet offset from the status bar inset during entry.
+        // Keep inline content at its resting distance from the top of a full-screen cover.
+        let usesFixedInlineInset = isInlineTitleDisplayMode && hasAbsoluteTopSystemBar && LocalView.current.parent is DialogWindowProvider
         let estimatedTopBarBottomPx = shouldReserveInitialTopBarSpace ? with(density) { safeAreaTopPx + estimatedTopBarHeight.toPx() } : Float(0.0)
         let estimatedTopBarBottomInPresentationPx = max(Float(0.0), estimatedTopBarBottomPx - presentationTopPx)
         let topBarBottomPx = remember { mutableStateOf(estimatedTopBarBottomInPresentationPx) }
@@ -351,13 +431,15 @@ public struct NavigationStack : View, Renderable {
         let hasCurrentTopBarMeasurement = measuredTopBarIsInline.value == isInlineTitleDisplayMode && (isPresentedAsSheet || safeAreaMatchesMeasuredTopBar) && topBarBottomPx.value > Float(0.0)
         let effectiveTopBarBottomPx = shouldReserveInitialTopBarSpace ? presentationTopPx + (hasCurrentTopBarMeasurement ? topBarBottomPx.value : estimatedTopBarBottomInPresentationPx) : Float(0.0)
         let isSystemBackground = topBarPreferences?.isSystemBackground == true
+        let floatingTopBar = rememberFloatingBar(isHidden: isTopBarFloatingHidden, animation: Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation, label: "NavigationTopBarSlide")
         let topBar: @Composable () -> Void = {
             let animation: Animation = Animation.current(isAnimating: false) ?? topBarPreferences?.visibilityAnimation ?? Animation.linear(duration: 0)
             let animationSpec: AnimationSpec<Any> = animation.asAnimationSpec()
             let moveEdgeTop = MoveTransition(edge: .top)
             let topBarEnter = moveEdgeTop.asEnterTransition(spec: animationSpec)
             let topBarExit = moveEdgeTop.asExitTransition(spec: animationSpec)
-            AnimatedVisibility(visible: showsTopBar, modifier: Modifier.fillMaxWidth(), enter: topBarEnter, exit: topBarExit, label: "NavigationTopBar") {
+            // A floating bar hidden at runtime stays visible here and slides away instead, without resizing the content
+            AnimatedVisibility(visible: showsTopBar, modifier: Modifier.fillMaxWidth().slidingAway(floatingTopBar).hiddenBarSemantics(isHidden: isTopBarFloatingHidden), enter: topBarEnter, exit: topBarExit, label: "NavigationTopBar") {
                 DisposableEffect(true) {
                     onDispose {
                         topBarBottomPx.value = Float(0.0)
@@ -365,7 +447,10 @@ public struct NavigationStack : View, Renderable {
                         measuredTopBarPresentationTopPx.value = nil
                     }
                 }
-                let isOverlapped = scrollBehavior.state.overlappedFraction > 0
+                // Derived, so that the bar recomposes when content starts or stops scrolling beneath it, not on every
+                // scrolled pixel. Keyed on the remembered state, because the default scroll behaviors are new on each composition
+                let topBarState = scrollBehavior.state
+                let isOverlapped = remember(topBarState) { derivedStateOf { topBarState.overlappedFraction > Float(0.0) } }.value
                 let materialColorScheme: androidx.compose.material3.ColorScheme
                 if isOverlapped, let customColorScheme = topBarPreferences?.colorScheme?.asMaterialTheme() {
                     materialColorScheme = customColorScheme
@@ -380,7 +465,7 @@ public struct NavigationStack : View, Renderable {
                     // properly interpolate between the title text colors
                     let topBarHasColorScheme = topBarPreferences?.colorScheme != nil
                     let isSystemBackground = topBarPreferences?.isSystemBackground == true || reservesInitialRootTopBar
-                    if topBarPreferences?.backgroundVisibility == Visibility.hidden {
+                    if topBarPreferences?.backgroundVisibility == Visibility.hidden || topBarShowsScrollEdgeEffect {
                         topBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                         unscrolledTopBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                         topBarBackgroundForBrush = nil
@@ -408,20 +493,26 @@ public struct NavigationStack : View, Renderable {
                         return ComposeResult.ok
                     } in: {
                         let interactionSource = remember { MutableInteractionSource() }
+                        // A tap on the bar scrolls to the top. A pointer input, not `clickable`, which would give
+                        // TalkBack a control the size of the whole bar with no name.
                         var topBarModifier = Modifier.zIndex(Float(1.1))
-                            .clickable(interactionSource: interactionSource, indication: nil, onClick: {
-                                scrollToTop.value.reduced.action()
-                            })
+                            .pointerInput(scrollToTop) {
+                                detectTapGestures(onTap: { _ in
+                                    scrollToTop.value.reduced.action()
+                                })
+                            }
                             .onGloballyPositioned { coordinates in
                                 let heightPx = Float(coordinates.size.height)
                                 if heightPx > Float(0.0) {
                                     // Toolbar item content can measure taller in some locales. Keep the content inset
                                     // tied to the standard app bar height so navigation transitions stay stable.
-                                    topBarBottomPx.value = min(heightPx, estimatedTopBarBottomInPresentationPx)
+                                    topBarBottomPx.value = usesFixedInlineInset ? estimatedTopBarBottomInPresentationPx : min(heightPx, estimatedTopBarBottomInPresentationPx)
                                     measuredTopBarIsInline.value = isInlineTitleDisplayMode
                                 }
                                 measuredTopBarSafeAreaTopPx.value = safeAreaTopPx
                                 measuredTopBarPresentationTopPx.value = presentationTopPx
+                                // The bar slides off the screen entirely when hidden
+                                floatingTopBar.heightPx.value = heightPx
                             }
                         if !topBarHasColorScheme || isOverlapped, let topBarBackgroundForBrush {
                             let opacity = topBarHasColorScheme ? 1.0 : isInlineTitleDisplayMode ? min(1.0, Double(scrollBehavior.state.overlappedFraction * 5)) : Double(scrollBehavior.state.collapsedFraction)
@@ -451,17 +542,16 @@ public struct NavigationStack : View, Renderable {
                             }
                         }
                         let topBarNavigationIcon: @Composable () -> Void = {
-                            let hasBackButton = !arguments.isRoot && arguments.toolbarPreferences.backButtonHidden != true
+                            let hasBackButton = (!arguments.isRoot || navigator.value.hasSplitViewColumnBack) && arguments.toolbarPreferences.backButtonHidden != true
                             if hasBackButton || topLeadingItems.size > 0 {
                                 let toolbarItemContext = context.content(modifier: Modifier.padding(start: 12.dp, end: 12.dp))
                                 Row(verticalAlignment: androidx.compose.ui.Alignment.CenterVertically) {
                                     if hasBackButton {
                                         let isRTL = EnvironmentValues.shared.layoutDirection == LayoutDirection.rightToLeft
                                         let backIcon: @Composable () -> Void = {
-                                            let backLocale = Locale(androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
                                             Icon(
                                                 imageVector: (isRTL ? Icons.Filled.ArrowForward : Icons.Filled.ArrowBack),
-                                                contentDescription: NavigationAccessibilityLabel.backButton(locale: backLocale),
+                                                contentDescription: stringResource(androidx.appcompat.R.string.abc_action_bar_up_description),
                                                 tint: tint.colorImpl()
                                             )
                                         }
@@ -551,7 +641,7 @@ public struct NavigationStack : View, Renderable {
                 let unscrolledBottomBarBackgroundColor: androidx.compose.ui.graphics.Color
                 let bottomBarBackgroundForBrush: ShapeStyle?
                 let bottomBarHasColorScheme = bottomBarPreferences?.colorScheme != nil
-                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden {
+                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden || bottomBarShowsScrollEdgeEffect {
                     bottomBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                     unscrolledBottomBarBackgroundColor = androidx.compose.ui.graphics.Color.Transparent
                     bottomBarBackgroundForBrush = nil
@@ -589,7 +679,7 @@ public struct NavigationStack : View, Renderable {
                         }
                     }
                     // Pull the bottom bar below the keyboard
-                    let bottomPadding = with(density) { min(bottomBarHeightPx.value, Float(WindowInsets.ime.getBottom(density))).toDp() }
+                    let bottomPadding = with(density) { min(bottomBarHeightPx.value, Float(windowKeyboardInsets().getBottom(density))).toDp() }
                     PaddingLayout(padding: EdgeInsets(top: 0.0, leading: 0.0, bottom: Double(-bottomPadding.value), trailing: 0.0), context: context.content()) { context in
                         let containerColor = showScrolledBackground ? bottomBarBackgroundColor : unscrolledBottomBarBackgroundColor
                         let usesBottomSystemBarInset = EnvironmentValues.shared._isEdgeToEdge == true && arguments.safeArea?.absoluteSystemBarEdges.contains(.bottom) == true
@@ -624,10 +714,10 @@ public struct NavigationStack : View, Renderable {
                     .insetting(.top, to: effectiveTopBarBottomPx)
                     .insetting(.bottom, to: bottomBarTopPx.value)
                 // Inset manually for any edge where our container ignored the safe area, but we aren't showing a bar
-                let topPadding = effectiveTopBarBottomPx <= Float(0.0) && arguments.ignoresSafeAreaEdges.contains(.top) ? WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() : 0.dp
+                let topPadding = effectiveTopBarBottomPx <= Float(0.0) && arguments.ignoresSafeAreaEdges.contains(.top) ? windowSafeDrawingInsets().asPaddingValues().calculateTopPadding() : 0.dp
                 var bottomPadding = 0.dp
                 if bottomBarTopPx.value <= Float(0.0) && arguments.ignoresSafeAreaEdges.contains(.bottom) {
-                    bottomPadding = max(0.dp, WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() - WindowInsets.ime.asPaddingValues().calculateBottomPadding())
+                    bottomPadding = with(density) { remainingBottomInsetPx(density: density).toDp() }
                 }
                 let contentModifier = Modifier.fillMaxWidth().weight(Float(1.0)).padding(top: topPadding, bottom: bottomPadding)
 
@@ -672,22 +762,14 @@ public struct NavigationStack : View, Renderable {
         } else {
             // New Box layout (version >= 2)
             Box(modifier: modifier.background(Color.background.colorImpl()).fillMaxSize()) {
-                // Calculate safe area for content by insetting by topBar and bottomBar heights
-                var contentSafeArea: SafeArea?
-                if let safeArea = arguments.safeArea {
-                    let clampedTopBarBottomPxValue: Float = max(effectiveTopBarBottomPx, safeArea.safeBoundsPx.top)
-                    contentSafeArea = safeArea
-                        .insetting(.top, to: clampedTopBarBottomPxValue)
-                        .insetting(.bottom, to: bottomBarTopPx.value)
-                }
-
                 // Top bar aligned to top
-                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.TopCenter)) {
+                // Track where the bars are, so that scroll edge effects follow them as they move
+                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.TopCenter).onGloballyPositioned { scrollEdgeEffectBarBounds.topBarBottomPx.value = $0.boundsInRoot().bottom }) {
                     topBar()
                 }
 
                 // Bottom bar aligned to bottom
-                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.BottomCenter)) {
+                Box(modifier: Modifier.zIndex(Float(1.1)).align(androidx.compose.ui.Alignment.BottomCenter).onGloballyPositioned { scrollEdgeEffectBarBounds.bottomBarTopPx.value = $0.boundsInRoot().top }) {
                     bottomBar()
                 }
 
@@ -698,7 +780,7 @@ public struct NavigationStack : View, Renderable {
                 // arguments.ignoresSafeAreaEdges contains it, so content does not overlap the status bar or home
                 // indicator.
                 var contentModifier = Modifier.fillMaxSize()
-                let safeTopDp = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+                let safeTopDp = windowSafeDrawingInsets().asPaddingValues().calculateTopPadding()
                 let topBarBottomDp: Dp
                 if showsTopBar {
                     if isInlineTitleDisplayMode {
@@ -713,11 +795,35 @@ public struct NavigationStack : View, Renderable {
                     topBarBottomDp = 0.dp
                 }
 
-                let topPadding = arguments.ignoresSafeAreaEdges.contains(.top) ? max(topBarBottomDp, safeTopDp) : topBarBottomDp
+                // Content insets itself by the bar's space, and gives it back while a floating bar slides away. When
+                // content may hide the bar, scrolling content runs beneath it instead, padding its own content by the
+                // bar's space so that hiding and showing the bar never moves it. Whole pixels, so that the padding and
+                // the safe area agree exactly
+                let hiddenTopPaddingPx = arguments.ignoresSafeAreaEdges.contains(.top) ? Float(with(density) { safeTopDp.roundToPx() }) : Float(0.0)
+                let topPaddingPx = max(Float(with(density) { topBarBottomDp.roundToPx() }), hiddenTopPaddingPx)
+                let topPadding = with(density) { topPaddingPx.toDp() }
                 let bottomPadding: Dp
 
+                var contentSafeArea: SafeArea?
+                if let safeArea = arguments.safeArea {
+                    contentSafeArea = safeArea
+                        .insetting(.top, to: max(presentationTopPx + topPaddingPx, safeArea.safeBoundsPx.top))
+                        .insetting(.bottom, to: bottomBarTopPx.value)
+                    // Only content that sets the bar's visibility can hide it, so only its scroll views run beneath a
+                    // visible bar, ready for a hide. Elsewhere scroll views keep their bounds and geometry under the bar
+                    if showsTopBar && topBarPreferences?.visibility != nil {
+                        contentSafeArea = contentSafeArea?.scrollingBeneathTop(to: max(presentationTopPx + hiddenTopPaddingPx, safeArea.safeBoundsPx.top))
+                    }
+                }
+                let contentSafeTopPx = contentSafeArea?.safeBoundsPx.top ?? Float(0.0)
+                let topBarSpacePx = topPaddingPx - hiddenTopPaddingPx
+                SideEffect {
+                    floatingTopBar.spacePx.value = topBarSpacePx
+                    floatingTopBar.safeTopPx.value = contentSafeTopPx
+                }
+
                 let topBarUnderlayColor: androidx.compose.ui.graphics.Color?
-                if topBarPreferences?.backgroundVisibility == Visibility.hidden {
+                if topBarPreferences?.backgroundVisibility == Visibility.hidden || topBarShowsScrollEdgeEffect {
                     topBarUnderlayColor = nil
                 } else if topBarPreferences?.backgroundVisibility == Visibility.visible {
                     topBarUnderlayColor = topBarPreferences?.background?.asColor(opacity: 1.0, animationContext: nil) ?? Color.systemBarBackground.colorImpl()
@@ -728,10 +834,12 @@ public struct NavigationStack : View, Renderable {
                 }
 
                 if showsTopBar && topPadding.value > Float(0.0), let topBarUnderlayColor {
+                    // Slide the underlay with the bar, behind it
                     Box(
                         modifier: Modifier
                             .zIndex(Float(1.0))
                             .align(androidx.compose.ui.Alignment.TopCenter)
+                            .slidingAway(floatingTopBar)
                             .fillMaxWidth()
                             .height(topPadding)
                             .background(topBarUnderlayColor)
@@ -741,13 +849,13 @@ public struct NavigationStack : View, Renderable {
                 if bottomBarHeightPx.value > Float(0.0) {
                     bottomPadding = with(density) { bottomBarHeightPx.value.toDp() }
                 } else if arguments.ignoresSafeAreaEdges.contains(.bottom) {
-                    bottomPadding = max(0.dp, WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() - WindowInsets.ime.asPaddingValues().calculateBottomPadding())
+                    bottomPadding = with(density) { remainingBottomInsetPx(density: density).toDp() }
                 } else {
                     bottomPadding = 0.dp
                 }
 
                 let bottomBarUnderlayColor: androidx.compose.ui.graphics.Color?
-                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden {
+                if bottomBarPreferences?.backgroundVisibility == Visibility.hidden || bottomBarShowsScrollEdgeEffect {
                     bottomBarUnderlayColor = nil
                 } else if bottomBarPreferences?.backgroundVisibility == Visibility.visible {
                     bottomBarUnderlayColor = bottomBarPreferences?.background?.asColor(opacity: 1.0, animationContext: nil) ?? Color.systemBarBackground.colorImpl()
@@ -767,7 +875,15 @@ public struct NavigationStack : View, Renderable {
                     ) {}
                 }
 
-                contentModifier = contentModifier.padding(top: topPadding, bottom: bottomPadding)
+                contentModifier = contentModifier.padding(bottom: bottomPadding).floatingBarTopPadding(floatingTopBar, topPx: topPaddingPx)
+                // Scroll containers with edge effects can extend beneath these bars
+                var barEdges: Edge.Set = []
+                if showsTopBar {
+                    barEdges.insert(Edge.Set.top)
+                }
+                if bottomBarHeightPx.value > Float(0.0) {
+                    barEdges.insert(Edge.Set.bottom)
+                }
                 Box(modifier: contentModifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
                     var topPadding = 0.dp
                     let searchableState: SearchableState? = arguments.isRoot ? (EnvironmentValues.shared._searchableState ?? searchableStatePreference.value.reduced) : nil
@@ -793,11 +909,16 @@ public struct NavigationStack : View, Renderable {
                         $0.set_searchableState(searchableState)
                         $0.set_isNavigationRoot(arguments.isRoot)
                         $0.set_nestedScrollConnection(scrollBehavior.nestedScrollConnection)
+                        $0.set_scrollEdgeEffectBars(barEdges)
+                        $0.set_floatingTopBar(floatingTopBar)
+                        $0.set_scrollEdgeEffectBarBounds(scrollEdgeEffectBarBounds)
+                        // Content is drawn over our own background
+                        $0.set_scrollEdgeEffectBackground(nil)
                         return ComposeResult.ok
                     } in: {
                         // Elevate the top padding modifier so that content always has the same context, allowing it to avoid recomposition
                         Box(modifier: Modifier.padding(top: topPadding)) {
-                            PreferenceValues.shared.collectPreferences([searchableStateCollector, scrollToTopCollector]) {
+                            PreferenceValues.shared.collectPreferences([searchableStateCollector, scrollToTopCollector, scrollEdgeEffectBarsCollector]) {
                                 content(context.content())
                             }
                         }
@@ -915,8 +1036,14 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
 
     private var path: Binding<[Any]>?
     private var navigationPath: Binding<NavigationPath>?
+    private var splitViewColumn: NavigationSplitViewColumnContext?
+    private let hasSplitViewColumnBackState: MutableState<Bool> = mutableStateOf(false)
 
     private var backStackState: [String: BackStackState] = [:]
+    // Shared by all entries. Navigation3 can keep an entry's saved state after we prune its BackStackState, then
+    // restore it when the same value is pushed again. A per-entry saver would be new and empty at that point, so
+    // every rememberSaveable in the entry would restore null. Keys are unique and values are held weakly by key.
+    private let stateSaver = ComposeStateSaver()
     final class BackStackState {
         let id: String
         let route: String
@@ -945,8 +1072,10 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
     }
 
     /// Call with updated state on recompose.
-    @Composable func didCompose(navBackStack: NavBackStack<NavKey>, destinations: NavigationDestinations, path: Binding<[Any]>?, navigationPath: Binding<NavigationPath>?, keyboardController: SoftwareKeyboardController?) {
+    @Composable func didCompose(navBackStack: NavBackStack<NavKey>, destinations: NavigationDestinations, path: Binding<[Any]>?, navigationPath: Binding<NavigationPath>?, keyboardController: SoftwareKeyboardController?, splitViewColumn: NavigationSplitViewColumnContext?) {
         self.navBackStack = navBackStack
+        self.splitViewColumn = splitViewColumn
+        hasSplitViewColumnBackState.value = splitViewColumn?.back != nil
         self.destinations = destinations
         self.path = path
         self.navigationPath = navigationPath
@@ -961,6 +1090,28 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
         return navBackStack.size <= 1
     }
 
+    /// Whether going back from our root shows the previous column of a split view.
+    var hasSplitViewColumnBack: Bool {
+        return hasSplitViewColumnBackState.value
+    }
+
+    /// Show a link's destination in the next column of a split view, when our root is a split view column without its own stack.
+    ///
+    /// - Returns: Whether the destination was shown.
+    func navigateInSplitView(to targetValue: Any?, destination: (any View)?) -> Bool {
+        guard isRoot, let forward = splitViewColumn?.forward else {
+            return false
+        }
+        if let destination {
+            forward(destination)
+        } else if let targetValue, let navigationDestination = self.destination(for: targetValue) {
+            forward(navigationDestination.destination(targetValue))
+        } else {
+            return false
+        }
+        return true
+    }
+
     /// Navigate to a target value specified in a `NavigationLink`.
     func navigate(to targetValue: Any) {
         if let path {
@@ -973,13 +1124,33 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
     }
 
     private func navigate(toKeyed targetValue: Any) {
-        let key: AnyHashable
+        let _ = navigate(toKeyed: targetValue, key: destinationKey(for: targetValue))
+    }
+
+    private func destinationKey(for targetValue: Any) -> AnyHashable {
         if let destinationKeyTransformer {
-            key = destinationKeyTransformer(targetValue)
+            return destinationKeyTransformer(targetValue)
         } else {
-            key = type(of: targetValue)
+            return type(of: targetValue)
         }
-        let _ = navigate(toKeyed: targetValue, key: key)
+    }
+
+    private func destination(for targetValue: Any) -> NavigationDestination? {
+        return destinationMatch(forKey: destinationKey(for: targetValue))?.1
+    }
+
+    private func destinationMatch(forKey key: AnyHashable) -> (AnyHashable, NavigationDestination)? {
+        if let destination = destinations[key] {
+            return (key, destination)
+        }
+        if let type = key as? Any.Type {
+            for supertype in type.superclasses {
+                if let match = destinationMatch(forKey: supertype) {
+                    return match
+                }
+            }
+        }
+        return nil
     }
 
     /// Navigate to a destination view.
@@ -1006,6 +1177,8 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
             navigationPath.wrappedValue.removeLast()
         } else if !isRoot {
             navBackStack.removeLastOrNull()
+        } else {
+            splitViewColumn?.back?()
         }
     }
 
@@ -1034,7 +1207,7 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
         guard navBackStack.size >= 1, navBackStack.firstOrNull() is SkipNavigationStackRootKey else {
             return nil
         }
-        let rootState = BackStackState(id: rootId, route: Self.rootRoute)
+        let rootState = BackStackState(id: rootId, route: Self.rootRoute, stateSaver: stateSaver)
         backStackState[rootId] = rootState
         return rootState
     }
@@ -1163,22 +1336,12 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
     }
 
     private func navigate(toKeyed targetValue: Any, key: AnyHashable?) -> Bool {
-        guard let key else {
-            return false
-        }
-        guard let destination = destinations[key] else {
-            if let type = key as? Any.Type {
-                for supertype in type.superclasses {
-                    if navigate(toKeyed: targetValue, key: supertype) {
-                        return true
-                    }
-                }
-            }
+        guard let key, let match = destinationMatch(forKey: key) else {
             return false
         }
 
-        let route = route(for: key, value: targetValue)
-        navigate(route: route, destination: destination.destination, layoutHints: destination.layoutHints, targetValue: targetValue)
+        let route = route(for: match.0, value: targetValue)
+        navigate(route: route, destination: match.1.destination, layoutHints: match.1.layoutHints, targetValue: targetValue)
         return true
     }
 
@@ -1203,7 +1366,7 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
         let entryId = stableEntryId(forKey: pushKey)
         var state = backStackState[entryId]
         if state == nil {
-            state = BackStackState(id: entryId, route: route, destination: destination, targetValue: targetValue, layoutHints: layoutHints)
+            state = BackStackState(id: entryId, route: route, destination: destination, targetValue: targetValue, layoutHints: layoutHints, stateSaver: stateSaver)
             backStackState[entryId] = state
         }
         if let binding {
@@ -1233,27 +1396,25 @@ private func mergeNavigationDestinationsWithLayoutHints(_ destinations: Navigati
 struct NavigationDestinationItemWrapper<D: Hashable>: View {
     @Environment(\.dismiss) var dismiss
     let item: Binding<D?>
+    let lastItem: MutableState<D>
     let isBeingDismissedByNavigator: MutableState<Bool>
     let navigationId: MutableState<String?>
     let destination: (D) -> any View
     
     var body: some View {
-        Group {
-            if let itemValue = item.wrappedValue {
-                destination(itemValue)
-            } else {
-                EmptyView()
-            }
-        }
-        .onChange(of: item.wrappedValue, initial: true) { oldValue, newValue in
-            if newValue == nil {
-                if !isBeingDismissedByNavigator.value {
-                    dismiss()
+        // Clearing the binding starts the pop. Keep rendering this presentation's item through exit.
+        destination(item.wrappedValue ?? lastItem.value)
+            .onChange(of: item.wrappedValue, initial: true) { _, newValue in
+                if let newValue {
+                    lastItem.value = newValue
+                } else {
+                    if !isBeingDismissedByNavigator.value {
+                        dismiss()
+                    }
+                    navigationId.value = nil
                 }
-                navigationId.value = nil
+                isBeingDismissedByNavigator.value = false
             }
-            isBeingDismissedByNavigator.value = false
-        }
     }
 }
 
@@ -1269,7 +1430,10 @@ public struct NavigationSplitViewStyle: RawRepresentable, Equatable {
 
     public static var automatic = NavigationSplitViewStyle(rawValue: 0)
     public static var balanced = NavigationSplitViewStyle(rawValue: 1)
-    public static var prominentDetail = NavigationSplitViewStyle(rawValue: 2)
+    @available(*, unavailable)
+    public static var prominentDetail: NavigationSplitViewStyle {
+        fatalError()
+    }
 }
 
 public struct NavigationBarItem : Hashable {
@@ -1280,6 +1444,7 @@ public struct NavigationBarItem : Hashable {
     }
 }
 
+// SKIP NOWARN
 extension View {
     // SKIP @bridge
     public func navigationBarBackButtonHidden(_ hidesBackButton: Bool = true) -> any View {
@@ -1386,7 +1551,7 @@ extension View {
                             }
                         }
                     )
-                    let destinationView = NavigationDestinationItemWrapper(item: item, isBeingDismissedByNavigator: isBeingDismissedByNavigator, navigationId: id, destination: destination)
+                    let destinationView = NavigationDestinationItemWrapper(item: item, lastItem: mutableStateOf(itemValue), isBeingDismissedByNavigator: isBeingDismissedByNavigator, navigationId: id, destination: destination)
                     let newId = navigator.navigateToView(destinationView, binding: binding)
                     id.value = newId
                 }
@@ -1417,17 +1582,20 @@ extension View {
         return self
     }
 
-    @available(*, unavailable)
-    public func navigationSplitViewColumnWidth(_ width: CGFloat) -> some View {
+    // SKIP @bridge
+    public func navigationSplitViewColumnWidth(_ width: CGFloat) -> any View {
+        #if SKIP
+        return preference(key: NavigationSplitViewColumnWidthPreferenceKey.self, value: width)
+        #else
         return self
+        #endif
     }
 
-    @available(*, unavailable)
-    public func navigationSplitViewColumnWidth(min: CGFloat? = nil, ideal: CGFloat, max: CGFloat? = nil) -> some View {
-        return self
+    public func navigationSplitViewColumnWidth(min: CGFloat? = nil, ideal: CGFloat, max: CGFloat? = nil) -> any View {
+        return navigationSplitViewColumnWidth(ideal)
     }
 
-    @available(*, unavailable)
+    /// Columns sit side by side at their preferred widths, as with `.balanced`, so `.automatic` and `.balanced` are no-ops.
     public func navigationSplitViewStyle(_ style: NavigationSplitViewStyle) -> some View {
         return self
     }
@@ -1579,7 +1747,6 @@ public enum Material3TopAppBarNavigationIconButtonStyle {
     case filledIconButton
 }
 
-// SKIP INSERT: @OptIn(ExperimentalMaterial3Api::class)
 public struct Material3TopAppBarOptions {
     public var title: @Composable () -> Void
     public var modifier: Modifier = Modifier
@@ -1838,8 +2005,7 @@ public struct NavigationLink : View, Renderable {
     }
 
     @Composable override func shouldRenderListItem(context: ComposeContext) -> (Bool, (() -> Void)?) {
-        let buttonStyle = EnvironmentValues.shared._buttonStyle
-        guard buttonStyle == nil || buttonStyle == .automatic || buttonStyle == .plain else {
+        guard Button.isListItemStyle(EnvironmentValues.shared._buttonStyle) else {
             return (false, nil)
         }
         let action: (() -> Void)? = value != nil || destination != nil ? navigationAction() : nil
@@ -1882,6 +2048,9 @@ public struct NavigationLink : View, Renderable {
             }
             NavigationLink.lastNavigationTime = now
 
+            if navigator?.navigateInSplitView(to: value, destination: destination) == true {
+                return
+            }
             if let value {
                 navigator?.navigate(to: value)
             } else if let destination {
@@ -1950,6 +2119,333 @@ public struct NavigationPath: Equatable {
     }
 }
 
+// SKIP @bridge
+public struct NavigationSplitView : View, Renderable {
+    let sidebar: ComposeBuilder
+    let content: ComposeBuilder?
+    let detail: ComposeBuilder
+    let columnVisibility: Binding<NavigationSplitViewVisibility>?
+    let preferredCompactColumn: Binding<NavigationSplitViewColumn>?
+
+    public init(columnVisibility: Binding<NavigationSplitViewVisibility>? = nil, preferredCompactColumn: Binding<NavigationSplitViewColumn>? = nil, @ViewBuilder sidebar: () -> any View, @ViewBuilder content: () -> any View, @ViewBuilder detail: () -> any View) {
+        self.sidebar = ComposeBuilder.from(sidebar)
+        self.content = ComposeBuilder.from(content)
+        self.detail = ComposeBuilder.from(detail)
+        self.columnVisibility = columnVisibility
+        self.preferredCompactColumn = preferredCompactColumn
+    }
+
+    public init(columnVisibility: Binding<NavigationSplitViewVisibility>? = nil, preferredCompactColumn: Binding<NavigationSplitViewColumn>? = nil, @ViewBuilder sidebar: () -> any View, @ViewBuilder detail: () -> any View) {
+        self.sidebar = ComposeBuilder.from(sidebar)
+        self.content = nil
+        self.detail = ComposeBuilder.from(detail)
+        self.columnVisibility = columnVisibility
+        self.preferredCompactColumn = preferredCompactColumn
+    }
+
+    // SKIP @bridge
+    public init(getColumnVisibility: (() -> Int)?, setColumnVisibility: ((Int) -> Void)?, getPreferredCompactColumn: (() -> Int)?, setPreferredCompactColumn: ((Int) -> Void)?, bridgedSidebar: any View, bridgedContent: (any View)?, bridgedDetail: any View) {
+        self.sidebar = ComposeBuilder.from { bridgedSidebar }
+        if let bridgedContent {
+            self.content = ComposeBuilder.from { bridgedContent }
+        } else {
+            self.content = nil
+        }
+        self.detail = ComposeBuilder.from { bridgedDetail }
+        if let getColumnVisibility, let setColumnVisibility {
+            self.columnVisibility = Binding(get: { NavigationSplitViewVisibility(rawValue: getColumnVisibility()) }, set: { setColumnVisibility($0.rawValue) })
+        } else {
+            self.columnVisibility = nil
+        }
+        if let getPreferredCompactColumn, let setPreferredCompactColumn {
+            self.preferredCompactColumn = Binding(get: { NavigationSplitViewColumn(rawValue: getPreferredCompactColumn()) }, set: { setPreferredCompactColumn($0.rawValue) })
+        } else {
+            self.preferredCompactColumn = nil
+        }
+    }
+
+    #if SKIP
+    // SKIP INSERT: @OptIn(ExperimentalMaterial3AdaptiveApi::class)
+    @Composable override func Render(context: ComposeContext) {
+        // Columns map onto the list-detail scaffold's panes: sidebar → list, content → detail, detail → extra
+        let columns: kotlin.collections.List<ComposeBuilder>
+        let roles: kotlin.collections.List<ThreePaneScaffoldRole>
+        if let content {
+            columns = listOf(sidebar, content, detail)
+            roles = listOf(ListDetailPaneScaffoldRole.List, ListDetailPaneScaffoldRole.Detail, ListDetailPaneScaffoldRole.Extra)
+        } else {
+            columns = listOf(sidebar, detail)
+            roles = listOf(ListDetailPaneScaffoldRole.List, ListDetailPaneScaffoldRole.Detail)
+        }
+        let lastIndex = columns.size - 1
+
+        // Show columns side by side when the horizontal size class is regular, as on iOS. Large widths (1200dp+) allow all
+        // three columns, as on an iPad in landscape. The default hinge policy keeps side-by-side columns from straddling a fold.
+        // The size class defaults to the window's, regular from the directive's two-pane 600dp; one set on the split view
+        // overrides the window, as on iOS
+        let windowAdaptiveInfo = currentWindowAdaptiveInfo(supportLargeAndXLargeWidth: true)
+        let windowDirective = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(windowAdaptiveInfo)
+        let isWindowSplit = EnvironmentValues.shared.horizontalSizeClass == UserInterfaceSizeClass.regular
+        let visibility = columnVisibility?.wrappedValue ?? NavigationSplitViewVisibility.automatic
+        var partitions = isWindowSplit ? max(windowDirective.maxHorizontalPartitions, 2) : 1
+        if visibility == NavigationSplitViewVisibility.detailOnly {
+            partitions = 1
+        } else if visibility == NavigationSplitViewVisibility.doubleColumn {
+            partitions = min(partitions, 2)
+        }
+        // Columns meet at a hairline divider, as on iOS, rather than Material's gutter. A single column spans a separating
+        // fold (a foldable half open like a book), as a navigation stack does, but not a hinge that hides what's beneath it
+        let occludingBounds = windowAdaptiveInfo.windowPosture.occludingVerticalHingeBounds
+        let excludedBounds = partitions == 1 ? windowDirective.excludedBounds.filter { occludingBounds.contains($0) } : windowDirective.excludedBounds
+        let directive = windowDirective.copy(maxHorizontalPartitions: partitions, horizontalPartitionSpacerSize: 0.dp, excludedBounds: excludedBounds)
+
+        // Destination history is the column hierarchy up to the column shown when collapsed
+        let initialIndex = preferredCompactColumn?.wrappedValue.index(lastIndex: lastIndex) ?? 0
+        let initialHistory = ArrayList<ThreePaneScaffoldDestinationItem<Any>>()
+        for i in 0...initialIndex {
+            initialHistory.add(ThreePaneScaffoldDestinationItem<Any>(roles[i]))
+        }
+        let navigator = rememberListDetailPaneScaffoldNavigator<Any>(scaffoldDirective: directive, initialDestinationHistory: initialHistory)
+        let coroutineScope = rememberCoroutineScope()
+        let currentIndex = max(0, roles.indexOf(navigator.currentDestination?.pane ?? roles[0]))
+        // The navigator only animates its scaffold state when it navigates, so a window change (folding, resizing) would
+        // keep showing the old panes
+        LaunchedEffect(directive) {
+            (navigator.scaffoldState as? MutableThreePaneScaffoldState)?.animateTo(navigator.scaffoldValue)
+        }
+
+        // Keep the destination and the preferred compact column binding in sync
+        let requestedIndex = preferredCompactColumn?.wrappedValue.index(lastIndex: lastIndex)
+        LaunchedEffect(requestedIndex) {
+            if let requestedIndex, requestedIndex != currentIndex {
+                showColumn(requestedIndex, navigator: navigator, roles: roles, coroutineScope: coroutineScope)
+            }
+        }
+        LaunchedEffect(currentIndex) {
+            if let preferredCompactColumn, preferredCompactColumn.wrappedValue.index(lastIndex: lastIndex) != currentIndex {
+                preferredCompactColumn.wrappedValue = NavigationSplitViewColumn(index: currentIndex, lastIndex: lastIndex)
+            }
+        }
+        // Hiding all but the detail column has to show it
+        LaunchedEffect(visibility == NavigationSplitViewVisibility.detailOnly && isWindowSplit) {
+            if visibility == NavigationSplitViewVisibility.detailOnly && isWindowSplit {
+                showColumn(lastIndex, navigator: navigator, roles: roles, coroutineScope: coroutineScope)
+            }
+        }
+
+        // Destinations of links in a column without its own navigation stack replace the next column
+        let destinationOverrides = remember { mutableStateOf(Dictionary<Int, NavigationSplitViewDestinationOverride>()) }
+        let columnWidths = remember { listOf(mutableStateOf(Preference<CGFloat?>(key: NavigationSplitViewColumnWidthPreferenceKey.self)), mutableStateOf(Preference<CGFloat?>(key: NavigationSplitViewColumnWidthPreferenceKey.self)), mutableStateOf(Preference<CGFloat?>(key: NavigationSplitViewColumnWidthPreferenceKey.self))) }
+
+        let columnContext: @Composable (Int) -> NavigationSplitViewColumnContext = { index in
+            // A column's root gets a back button when the column before it is hidden
+            let hasBack = index > 0 && navigator.scaffoldValue[roles[index - 1]] == PaneAdaptedValue.Hidden
+            let back: (() -> Void)? = hasBack ? {
+                if visibility == NavigationSplitViewVisibility.detailOnly && isWindowSplit {
+                    columnVisibility?.wrappedValue = NavigationSplitViewVisibility.automatic
+                }
+                showColumn(index - 1, navigator: navigator, roles: roles, coroutineScope: coroutineScope)
+            } : nil
+            let forward: ((any View) -> Void)? = index < lastIndex ? { view in
+                var overrides = destinationOverrides.value
+                let id = (overrides[index + 1]?.id ?? 0) + 1
+                overrides[index + 1] = NavigationSplitViewDestinationOverride(id: id, view: view)
+                var later = index + 2
+                while later <= lastIndex {
+                    overrides[later] = nil
+                    later += 1
+                }
+                destinationOverrides.value = overrides
+                showColumn(index + 1, navigator: navigator, roles: roles, coroutineScope: coroutineScope)
+            } : nil
+            return remember(index, hasBack, visibility, isWindowSplit) { NavigationSplitViewColumnContext(back: back, forward: forward) }
+        }
+        let columnInsets = remember { mutableStateOf(IntRect.Zero) }
+        // A hidden pane leaves the composition and the scaffold restores its saved state when it returns. Restore through
+        // the saver that saved it, not the context's, which can be new and empty by then (`View.Compose()` makes one per
+        // call), so every rememberSaveable would restore null. Saved like the navigator, to outlive e.g. a tab switch
+        let stateSaver = rememberSaveableState(stateSaver: context.stateSaver) { ComposeStateSaver() }.value
+        let density = LocalDensity.current
+        let renderColumn: @Composable (Int) -> Void = { index in
+            let insets = columnInsets.value
+            // The scaffold focuses the pane it navigates to. Take that focus ourselves rather than letting it land on the
+            // column's first focusable view, which would e.g. show the keyboard for a text field
+            let insetModifier = with(density) { Modifier.padding(top: insets.top.toDp(), bottom: insets.bottom.toDp()) }.focusTarget()
+            let override = destinationOverrides.value[index]
+            let builder = override == nil ? columns[index] : ComposeBuilder.from { override!.view }
+            let widthCollector = PreferenceCollector<CGFloat?>(key: NavigationSplitViewColumnWidthPreferenceKey.self, state: columnWidths[index])
+            PreferenceValues.shared.collectPreferences([widthCollector]) {
+                key(override?.id ?? 0) {
+                    Box(modifier: insetModifier) {
+                        RenderColumn(builder, columnContext: columnContext(index), context: context.content(stateSaver: stateSaver))
+                    }
+                }
+            }
+        }
+
+        // Divide a column from the visible column before it
+        let dividerColor = Color.separator.colorImpl()
+        let dividerModifier: (Int) -> Modifier = { index in
+            guard index > 0 && navigator.scaffoldValue[roles[index - 1]] != PaneAdaptedValue.Hidden else {
+                return Modifier
+            }
+            return Modifier.drawWithContent {
+                drawContent()
+                let x = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl ? size.width - Float(1.0) : Float(0.0)
+                drawRect(color: dividerColor, topLeft: Offset(x, Float(0.0)), size: Size(Float(1.0), size.height))
+            }
+        }
+
+        // Panes clip to their bounds, so a column's stack can't extend under the bars from inside the safe area: the
+        // system bars, or app chrome such as an enclosing tab view's bar, which content that ignores the safe area goes
+        // beneath. Instead extend the panes under the bars, and inset each column back to the safe area so that its
+        // stack extends within its pane, as in a tab view
+        let safeArea = EnvironmentValues.shared._safeArea
+        let ignoresSafeAreaEdges: Edge.Set = [.top, .bottom]
+        IgnoresSafeAreaLayout(expandInto: ignoresSafeAreaEdges, checkEdges: ignoresSafeAreaEdges) { expansion, _ in
+            columnInsets.value = expansion
+            ComposeContainer(modifier: context.modifier, fillWidth: true, fillHeight: true) { modifier in
+                EnvironmentValues.shared.setValues {
+                    if let safeArea {
+                        $0.set_safeArea(safeArea)
+                    }
+                    return ComposeResult.ok
+                } in: {
+                    NavigableListDetailPaneScaffold(
+                        navigator: navigator,
+                        listPane: {
+                            let width = columnWidths[0].value.reduced
+                            AnimatedPane(modifier: (width == nil ? Modifier : Modifier.preferredWidth(width!.dp)).then(dividerModifier(0))) { renderColumn(0) }
+                        },
+                        detailPane: {
+                            let width = columnWidths[1].value.reduced
+                            AnimatedPane(modifier: (width == nil ? Modifier : Modifier.preferredWidth(width!.dp)).then(dividerModifier(1))) { renderColumn(1) }
+                        },
+                        modifier: modifier,
+                        extraPane: lastIndex < 2 ? nil : {
+                            let width = columnWidths[2].value.reduced
+                            AnimatedPane(modifier: (width == nil ? Modifier : Modifier.preferredWidth(width!.dp)).then(dividerModifier(2))) { renderColumn(2) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /// Render a column inside a navigation stack: its own, or an implicit one that sends its links to the next column.
+    @Composable private func RenderColumn(_ builder: ComposeBuilder, columnContext: NavigationSplitViewColumnContext, context: ComposeContext) {
+        // We check whether the column is a NavigationStack, so don't hide it in a scope
+        let renderables = builder.Evaluate(context: context, options: EvaluateOptions(isEagerUserViews: true).value)
+        let hasOwnStack = renderables.size == 1 && renderables[0].strip() is NavigationStack
+        // SKIP INSERT: val providedColumn = LocalNavigationSplitViewColumn provides (if (hasOwnStack) NavigationSplitViewColumnContext(back = columnContext.back, forward = null) else columnContext)
+        CompositionLocalProvider(providedColumn) {
+            if hasOwnStack {
+                renderables[0].Render(context: context)
+            } else {
+                NavigationStack(root: {
+                    ComposeBuilder(content: { context in
+                        renderables.forEach { $0.asView().Compose(context: context) }
+                        return ComposeResult.ok
+                    })
+                }).Compose(context: context)
+            }
+        }
+    }
+
+    /// Move the scaffold's destination to the given column, keeping the column hierarchy as the destination history.
+    // SKIP INSERT: @OptIn(ExperimentalMaterial3AdaptiveApi::class)
+    private func showColumn(_ index: Int, navigator: ThreePaneScaffoldNavigator<Any>, roles: kotlin.collections.List<ThreePaneScaffoldRole>, coroutineScope: CoroutineScope) {
+        coroutineScope.launch {
+            var current = max(0, roles.indexOf(navigator.currentDestination?.pane ?? roles[0]))
+            while current < index {
+                current += 1
+                navigator.navigateTo(roles[current])
+            }
+            while current > index && navigator.navigateBack(BackNavigationBehavior.PopLatest) {
+                current = max(0, roles.indexOf(navigator.currentDestination?.pane ?? roles[0]))
+            }
+        }
+    }
+    #else
+    public var body: some View {
+        stubView()
+    }
+    #endif
+}
+
+#if SKIP
+/// What a navigation stack at the root of a split view column needs from the split view.
+final class NavigationSplitViewColumnContext {
+    /// Show the previous column, when it is hidden.
+    let back: (() -> Void)?
+    /// Show a link's destination in the next column.
+    let forward: ((any View) -> Void)?
+
+    init(back: (() -> Void)?, forward: ((any View) -> Void)?) {
+        self.back = back
+        self.forward = forward
+    }
+}
+
+struct NavigationSplitViewDestinationOverride {
+    let id: Int
+    let view: any View
+}
+
+let LocalNavigationSplitViewColumn: ProvidableCompositionLocal<NavigationSplitViewColumnContext?> = compositionLocalOf { nil as NavigationSplitViewColumnContext? }
+#endif
+
+struct NavigationSplitViewColumnWidthPreferenceKey: PreferenceKey {
+    typealias Value = CGFloat?
+
+    static let defaultValue: CGFloat? = nil
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
+    }
+}
+
+/// A view that represents a column in a navigation split view.
+///
+/// A ``NavigationSplitView`` collapses into a single stack in some contexts,
+/// like on iPhone or Apple Watch. Use this type with the
+/// `preferredCompactColumn` parameter to control which column of the navigation
+/// split view appears on top of the collapsed stack.
+public struct NavigationSplitViewColumn : Hashable, Sendable {
+    public let rawValue: Int // For bridging
+
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    public static let sidebar = NavigationSplitViewColumn(rawValue: 0) // For bridging
+    public static let content = NavigationSplitViewColumn(rawValue: 1) // For bridging
+    public static let detail = NavigationSplitViewColumn(rawValue: 2) // For bridging
+
+    init(index: Int, lastIndex: Int) {
+        self.rawValue = index == 0 ? 0 : (index == lastIndex ? 2 : 1)
+    }
+
+    /// The index of this column in a split view with the given last column index.
+    func index(lastIndex: Int) -> Int {
+        return rawValue == 0 ? 0 : (rawValue == 2 ? lastIndex : min(1, lastIndex))
+    }
+}
+
+/// The visibility of the leading columns in a navigation split view.
+public struct NavigationSplitViewVisibility : Equatable, Sendable {
+    public let rawValue: Int // For bridging
+
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    public static let detailOnly = NavigationSplitViewVisibility(rawValue: 0) // For bridging
+    public static let doubleColumn = NavigationSplitViewVisibility(rawValue: 1) // For bridging
+    public static let all = NavigationSplitViewVisibility(rawValue: 2) // For bridging
+    public static let automatic = NavigationSplitViewVisibility(rawValue: 3) // For bridging
+}
+
 /*
 import struct CoreGraphics.CGFloat
 import struct Foundation.URL
@@ -1992,333 +2488,5 @@ extension NavigationLink {
 
 }
 
-/// A view that presents views in two or three columns, where selections in
-/// leading columns control presentations in subsequent columns.
-///
-/// You create a navigation split view with two or three columns, and typically
-/// use it as the root view in a ``Scene``. People choose one or more
-/// items in a leading column to display details about those items in
-/// subsequent columns.
-///
-/// To create a two-column navigation split view, use the
-/// ``init(sidebar:detail:)`` initializer:
-///
-///     @State private var employeeIds: Set<Employee.ID> = []
-///
-///     var body: some View {
-///         NavigationSplitView {
-///             List(model.employees, selection: $employeeIds) { employee in
-///                 Text(employee.name)
-///             }
-///         } detail: {
-///             EmployeeDetails(for: employeeIds)
-///         }
-///     }
-///
-/// In the above example, the navigation split view coordinates with the
-/// ``List`` in its first column, so that when people make a selection, the
-/// detail view updates accordingly. Programmatic changes that you make to the
-/// selection property also affect both the list appearance and the presented
-/// detail view.
-///
-/// To create a three-column view, use the ``init(sidebar:content:detail:)``
-/// initializer. The selection in the first column affects the second, and the
-/// selection in the second column affects the third. For example, you can show
-/// a list of departments, the list of employees in the selected department,
-/// and the details about all of the selected employees:
-///
-///     @State private var departmentId: Department.ID? // Single selection.
-///     @State private var employeeIds: Set<Employee.ID> = [] // Multiple selection.
-///
-///     var body: some View {
-///         NavigationSplitView {
-///             List(model.departments, selection: $departmentId) { department in
-///                 Text(department.name)
-///             }
-///         } content: {
-///             if let department = model.department(id: departmentId) {
-///                 List(department.employees, selection: $employeeIds) { employee in
-///                     Text(employee.name)
-///                 }
-///             } else {
-///                 Text("Select a department")
-///             }
-///         } detail: {
-///             EmployeeDetails(for: employeeIds)
-///         }
-///     }
-///
-/// You can also embed a ``NavigationStack`` in a column. Tapping or clicking a
-/// ``NavigationLink`` that appears in an earlier column sets the view that the
-/// stack displays over its root view. Activating a link in the same column
-/// adds a view to the stack. Either way, the link must present a data type
-/// for which the stack has a corresponding
-/// ``View/navigationDestination(for:destination:)`` modifier.
-///
-/// On watchOS and tvOS, and with narrow sizes like on iPhone or on iPad in
-/// Slide Over, the navigation split view collapses all of its columns
-/// into a stack, and shows the last column that displays useful information.
-/// For example, the three-column example above shows the list of departments to
-/// start, the employees in the department after someone selects a department,
-/// and the employee details when someone selects an employee. For rows in a
-/// list that have ``NavigationLink`` instances, the list draws disclosure
-/// chevrons while in the collapsed state.
-///
-/// ### Control column visibility
-///
-/// You can programmatically control the visibility of navigation split view
-/// columns by creating a ``State`` value of type
-/// ``NavigationSplitViewVisibility``. Then pass a ``Binding`` to that state to
-/// the appropriate initializer --- such as
-/// ``init(columnVisibility:sidebar:detail:)`` for two columns, or
-/// the ``init(columnVisibility:sidebar:content:detail:)`` for three columns.
-///
-/// The following code updates the first example above to always hide the
-/// first column when the view appears:
-///
-///     @State private var employeeIds: Set<Employee.ID> = []
-///     @State private var columnVisibility =
-///         NavigationSplitViewVisibility.detailOnly
-///
-///     var body: some View {
-///         NavigationSplitView(columnVisibility: $columnVisibility) {
-///             List(model.employees, selection: $employeeIds) { employee in
-///                 Text(employee.name)
-///             }
-///         } detail: {
-///             EmployeeDetails(for: employeeIds)
-///         }
-///     }
-///
-/// The split view ignores the visibility control when it collapses its columns
-/// into a stack.
-///
-/// ### Collapsed split views
-///
-/// At narrow size classes, such as on iPhone or Apple Watch, a navigation split
-/// view collapses into a single stack. Typically SkipUI automatically chooses
-/// the view to show on top of this single stack, based on the content of the
-/// split view's columns.
-///
-/// For custom navigation experiences, you can provide more information to help
-/// SkipUI choose the right column. Create a `State` value of type
-/// ``NavigationSplitViewColumn``. Then pass a `Binding` to that state to the
-/// appropriate initializer, such as
-/// ``init(preferredCompactColumn:sidebar:detail:)`` or
-/// ``init(preferredCompactColumn:sidebar:content:detail:)``.
-///
-/// The following code shows the blue detail view when run on iPhone. When the
-/// person using the app taps the back button, they'll see the yellow view. The
-/// value of `preferredPreferredCompactColumn` will change from `.detail` to
-/// `.sidebar`:
-///
-///     @State private var preferredColumn =
-///         NavigationSplitViewColumn.detail
-///
-///     var body: some View {
-///         NavigationSplitView(preferredCompactColumn: $preferredColumn) {
-///             Color.yellow
-///         } detail: {
-///             Color.blue
-///         }
-///     }
-///
-/// ### Customize a split view
-///
-/// To specify a preferred column width in a navigation split view, use the
-/// ``View/navigationSplitViewColumnWidth(_:)`` modifier. To set minimum,
-/// maximum, and ideal sizes for a column, use
-/// ``View/navigationSplitViewColumnWidth(min:ideal:max:)``. You can specify a
-/// different modifier in each column. The navigation split view does its
-/// best to accommodate the preferences that you specify, but might make
-/// adjustments based on other constraints.
-///
-/// To specify how columns in a navigation split view interact, use the
-/// ``View/navigationSplitViewStyle(_:)`` modifier with a
-/// ``NavigationSplitViewStyle`` value. For example, you can specify
-/// whether to emphasize the detail column or to give all of the columns equal
-/// prominence.
-@available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
-public struct NavigationSplitView<Sidebar, Content, Detail> : View where Sidebar : View, Content : View, Detail : View {
-
-    /// Creates a three-column navigation split view.
-    ///
-    /// - Parameters:
-    ///   - sidebar: The view to show in the leading column.
-    ///   - content: The view to show in the middle column.
-    ///   - detail: The view to show in the detail area.
-    public init(@ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content, @ViewBuilder detail: () -> Detail) { fatalError() }
-
-    /// Creates a three-column navigation split view that enables programmatic
-    /// control of leading columns' visibility.
-    ///
-    /// - Parameters:
-    ///   - columnVisibility: A ``Binding`` to state that controls the
-    ///     visibility of the leading columns.
-    ///   - sidebar: The view to show in the leading column.
-    ///   - content: The view to show in the middle column.
-    ///   - detail: The view to show in the detail area.
-    public init(columnVisibility: Binding<NavigationSplitViewVisibility>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content, @ViewBuilder detail: () -> Detail) { fatalError() }
-
-    /// Creates a two-column navigation split view.
-    ///
-    /// - Parameters:
-    ///   - sidebar: The view to show in the leading column.
-    ///   - detail: The view to show in the detail area.
-    public init(@ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) where Content == EmptyView { fatalError() }
-
-    /// Creates a two-column navigation split view that enables programmatic
-    /// control of the sidebar's visibility.
-    ///
-    /// - Parameters:
-    ///   - columnVisibility: A ``Binding`` to state that controls the
-    ///     visibility of the leading column.
-    ///   - sidebar: The view to show in the leading column.
-    ///   - detail: The view to show in the detail area.
-    public init(columnVisibility: Binding<NavigationSplitViewVisibility>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) where Content == EmptyView { fatalError() }
-
-    @MainActor public var body: some View { get { return stubView() } }
-
-//    public typealias Body = some View
-}
-
-@available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, *)
-extension NavigationSplitView {
-
-    /// Creates a three-column navigation split view that enables programmatic
-    /// control over which column appears on top when the view collapses into a
-    /// single column in narrow sizes.
-    ///
-    /// - Parameters:
-    ///   - preferredCompactColumn: A ``Binding`` to state that controls which
-    ///     column appears on top when the view collapses.
-    ///   - sidebar: The view to show in the leading column.
-    ///   - content: The view to show in the middle column.
-    ///   - detail: The view to show in the detail area.
-    public init(preferredCompactColumn: Binding<NavigationSplitViewColumn>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content, @ViewBuilder detail: () -> Detail) { fatalError() }
-
-    /// Creates a three-column navigation split view that enables programmatic
-    /// control of leading columns' visibility in regular sizes and which column
-    /// appears on top when the view collapses into a single column in narrow
-    /// sizes.
-    ///
-    /// - Parameters:
-    ///   - columnVisibility: A ``Binding`` to state that controls the
-    ///     visibility of the leading columns.
-    ///   - preferredCompactColumn: A ``Binding`` to state that controls which
-    ///     column appears on top when the view collapses.
-    ///   - sidebar: The view to show in the leading column.
-    ///   - content: The view to show in the middle column.
-    ///   - detail: The view to show in the detail area.
-    public init(columnVisibility: Binding<NavigationSplitViewVisibility>, preferredCompactColumn: Binding<NavigationSplitViewColumn>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content, @ViewBuilder detail: () -> Detail) { fatalError() }
-
-    /// Creates a two-column navigation split view that enables programmatic
-    /// control over which column appears on top when the view collapses into a
-    /// single column in narrow sizes.
-    ///
-    /// - Parameters:
-    ///   - preferredCompactColumn: A ``Binding`` to state that controls which
-    ///     column appears on top when the view collapses.
-    ///   - sidebar: The view to show in the leading column.
-    ///   - detail: The view to show in the detail area.
-    public init(preferredCompactColumn: Binding<NavigationSplitViewColumn>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) where Content == EmptyView { fatalError() }
-
-    /// Creates a two-column navigation split view that enables programmatic
-    /// control of the sidebar's visibility in regular sizes and which column
-    /// appears on top when the view collapses into a single column in narrow
-    /// sizes.
-    ///
-    /// - Parameters:
-    ///   - columnVisibility: A ``Binding`` to state that controls the
-    ///     visibility of the leading column.
-    ///   - preferredCompactColumn: A ``Binding`` to state that controls which
-    ///     column appears on top when the view collapses.
-    ///   - sidebar: The view to show in the leading column.
-    ///   - detail: The view to show in the detail area.
-    public init(columnVisibility: Binding<NavigationSplitViewVisibility>, preferredCompactColumn: Binding<NavigationSplitViewColumn>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) where Content == EmptyView { fatalError() }
-}
-
-/// A view that represents a column in a navigation split view.
-///
-/// A ``NavigationSplitView`` collapses into a single stack in some contexts,
-/// like on iPhone or Apple Watch. Use this type with the
-/// `preferredCompactColumn` parameter to control which column of the navigation
-/// split view appears on top of the collapsed stack.
-@available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, *)
-public struct NavigationSplitViewColumn : Hashable, Sendable {
-
-    public static var sidebar: NavigationSplitViewColumn { get { fatalError() } }
-
-    public static var content: NavigationSplitViewColumn { get { fatalError() } }
-
-    public static var detail: NavigationSplitViewColumn { get { fatalError() } }
-}
-
-/// The properties of a navigation split view instance.
-@available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
-public struct NavigationSplitViewStyleConfiguration {
-}
-
-/// The visibility of the leading columns in a navigation split view.
-///
-/// Use a value of this type to control the visibility of the columns of a
-/// ``NavigationSplitView``. Create a ``State`` property with a
-/// value of this type, and pass a ``Binding`` to that state to the
-/// ``NavigationSplitView/init(columnVisibility:sidebar:detail:)`` or
-/// ``NavigationSplitView/init(columnVisibility:sidebar:content:detail:)``
-/// initializer when you create the navigation split view. You can then
-/// modify the value elsewhere in your code to:
-///
-/// * Hide all but the trailing column with ``detailOnly``.
-/// * Hide the leading column of a three-column navigation split view
-///   with ``doubleColumn``.
-/// * Show all the columns with ``all``.
-/// * Rely on the automatic behavior for the current context with ``automatic``.
-///
-/// >Note: Some platforms don't respect every option. For example, macOS always
-/// displays the content column.
-@available(iOS 16.0, macOS 13.0, tvOS 16.0, watchOS 9.0, *)
-public struct NavigationSplitViewVisibility : Equatable, Codable, Sendable {
-
-    /// Hide the leading two columns of a three-column navigation split view, so
-    /// that just the detail area shows.
-    public static var detailOnly: NavigationSplitViewVisibility { get { fatalError() } }
-
-    /// Show the content column and detail area of a three-column navigation
-    /// split view, or the sidebar column and detail area of a two-column
-    /// navigation split view.
-    ///
-    /// For a two-column navigation split view, `doubleColumn` is equivalent
-    /// to `all`.
-    public static var doubleColumn: NavigationSplitViewVisibility { get { fatalError() } }
-
-    /// Show all the columns of a three-column navigation split view.
-    public static var all: NavigationSplitViewVisibility { get { fatalError() } }
-
-    /// Use the default leading column visibility for the current device.
-    ///
-    /// This computed property returns one of the three concrete cases:
-    /// ``detailOnly``, ``doubleColumn``, or ``all``.
-    public static var automatic: NavigationSplitViewVisibility { get { fatalError() } }
-
-    /// Encodes this value into the given encoder.
-    ///
-    /// If the value fails to encode anything, `encoder` will encode an empty
-    /// keyed container in its place.
-    ///
-    /// This function throws an error if any values are invalid for the given
-    /// encoder's format.
-    ///
-    /// - Parameter encoder: The encoder to write data to.
-    public func encode(to encoder: Encoder) throws { fatalError() }
-
-    /// Creates a new instance by decoding from the given decoder.
-    ///
-    /// This initializer throws an error if reading from the decoder fails, or
-    /// if the data read is corrupted or otherwise invalid.
-    ///
-    /// - Parameter decoder: The decoder to read data from.
-    public init(from decoder: Decoder) throws { fatalError() }
-}
 */
 #endif

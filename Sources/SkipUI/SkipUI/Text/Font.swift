@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
 import android.graphics.Typeface
@@ -240,10 +239,11 @@ public struct Font : Hashable {
 
     public static func custom(_ name: String, size: CGFloat, relativeTo textStyle: Font.TextStyle) -> Font {
         #if SKIP
-        let systemFont = system(textStyle)
+        // size is the absolute point size at the default Dynamic Type level. Using sp units
+        // ensures it scales proportionally with Android's font size accessibility setting,
+        // which is the closest equivalent to Dynamic Type scaling on Android.
         return Font(fontImpl: {
-            let absoluteSize = systemFont.fontImpl().fontSize.value + size
-            androidx.compose.ui.text.TextStyle(fontFamily: Self.findNamedFont(name, ctx: LocalContext.current), fontSize: absoluteSize.sp)
+            androidx.compose.ui.text.TextStyle(fontFamily: Self.findNamedFont(name, ctx: LocalContext.current), fontSize: size.sp)
         })
         #else
         fatalError()
@@ -298,10 +298,21 @@ public struct Font : Hashable {
         fatalError()
     }
 
-    @available(*, unavailable)
+    // SKIP @bridge
     public func monospacedDigit(_ isActive: Bool = true) -> Font {
+        #if SKIP
+        return Font(fontImpl: {
+            fontImpl().copy(fontFeatureSettings: isActive ? Self.tabularDigitsFeature : nil)
+        })
+        #else
         fatalError()
+        #endif
     }
+
+    #if SKIP
+    /// The OpenType feature that gives every digit the same advance width.
+    static let tabularDigitsFeature = "tnum"
+    #endif
 
     public func weight(_ weight: Font.Weight) -> Font {
         #if SKIP
