@@ -100,6 +100,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -550,7 +551,7 @@ public struct NavigationStack : View, Renderable {
                                         let backIcon: @Composable () -> Void = {
                                             Icon(
                                                 imageVector: (isRTL ? Icons.Filled.ArrowForward : Icons.Filled.ArrowBack),
-                                                contentDescription: "Back",
+                                                contentDescription: stringResource(androidx.appcompat.R.string.abc_action_bar_up_description),
                                                 tint: tint.colorImpl()
                                             )
                                         }

@@ -41,6 +41,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.window.layout.FoldingFeature.Orientation
 import androidx.window.testing.layout.FoldingFeature
 import androidx.window.testing.layout.TestWindowLayoutInfo
@@ -49,6 +50,10 @@ import androidx.window.testing.layout.WindowLayoutInfoPublisherRule
 final class NavigationSplitViewTests: SkipUITestCase {
     // SKIP INSERT: @get:org.junit.Rule val composeRule = createComposeRule()
     // SKIP INSERT: @get:org.junit.Rule val windowLayoutRule = WindowLayoutInfoPublisherRule()
+
+    private var backDescription: String {
+        return InstrumentationRegistry.getInstrumentation().targetContext.getString(androidx.appcompat.R.string.abc_action_bar_up_description)
+    }
 
     func testCompactShowsSidebarThenPushesLinkedDetail() throws {
         install(widthDp: 400, heightDp: 800, LinkedSplitView(preferredCompactColumn: nil))
@@ -59,7 +64,8 @@ final class NavigationSplitViewTests: SkipUITestCase {
         composeRule.onNodeWithText("Detail 7").assertIsDisplayed()
         composeRule.onNodeWithText("Sidebar Row").assertDoesNotExist()
 
-        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithContentDescription(backDescription, useUnmergedTree: true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(backDescription).performClick()
         composeRule.onNodeWithText("Sidebar Row").assertIsDisplayed()
     }
 
@@ -71,7 +77,7 @@ final class NavigationSplitViewTests: SkipUITestCase {
         click("Sidebar Row")
         composeRule.onNodeWithText("Detail 7").assertIsDisplayed()
         composeRule.onNodeWithText("Sidebar Row").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Back").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(backDescription).assertDoesNotExist()
     }
 
     func testPreferredCompactColumnFollowsNavigation() throws {
@@ -81,7 +87,7 @@ final class NavigationSplitViewTests: SkipUITestCase {
         composeRule.onNodeWithText("Placeholder").assertIsDisplayed()
         composeRule.onNodeWithText("Sidebar Row").assertDoesNotExist()
 
-        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithContentDescription(backDescription).performClick()
         composeRule.onNodeWithText("Sidebar Row").assertIsDisplayed()
         XCTAssertEqual(column.value, NavigationSplitViewColumn.sidebar)
 
@@ -103,12 +109,12 @@ final class NavigationSplitViewTests: SkipUITestCase {
         let binding = Binding(get: { column.value }, set: { column.value = $0 })
         install(widthDp: 400, heightDp: 800, ScopedDetailSplitView(preferredCompactColumn: binding))
         composeRule.onNodeWithText("Placeholder").assertIsDisplayed()
-        composeRule.onAllNodesWithContentDescription("Back").assertCountEquals(1)
+        composeRule.onAllNodesWithContentDescription(backDescription).assertCountEquals(1)
         // One top bar: the back button and title share it, rather than an implicit outer stack adding a second bar
-        let backBounds = composeRule.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+        let backBounds = composeRule.onNodeWithContentDescription(backDescription).fetchSemanticsNode().boundsInRoot
         let titleBounds = composeRule.onNodeWithText("Detail Title").fetchSemanticsNode().boundsInRoot
         XCTAssertTrue(titleBounds.top < backBounds.bottom && backBounds.top < titleBounds.bottom, "back \(backBounds) title \(titleBounds)")
-        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithContentDescription(backDescription).performClick()
         composeRule.onNodeWithText("Sidebar Row").assertIsDisplayed()
     }
 
@@ -119,9 +125,9 @@ final class NavigationSplitViewTests: SkipUITestCase {
         click("Content 7")
         composeRule.onNodeWithText("Detail 70").assertIsDisplayed()
 
-        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithContentDescription(backDescription).performClick()
         composeRule.onNodeWithText("Content 7").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithContentDescription(backDescription).performClick()
         composeRule.onNodeWithText("Sidebar Row").assertIsDisplayed()
     }
 
@@ -149,7 +155,7 @@ final class NavigationSplitViewTests: SkipUITestCase {
         click("Sidebar Row")
         composeRule.onNodeWithText("Detail 7").assertIsDisplayed()
         composeRule.onNodeWithText("Sidebar Row").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithContentDescription(backDescription).performClick()
         composeRule.onNodeWithText("Sidebar Row").assertIsDisplayed()
     }
 
@@ -235,9 +241,9 @@ final class NavigationSplitViewTests: SkipUITestCase {
         composeRule.runOnIdle { width.value = 400 }
         composeRule.onNodeWithText("Pushed count 1").assertIsDisplayed()
         composeRule.onNodeWithText("List count 1").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithContentDescription(backDescription).performClick()
         composeRule.onNodeWithText("Detail count 1").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.onNodeWithContentDescription(backDescription).performClick()
         assertListColumnKept()
     }
 

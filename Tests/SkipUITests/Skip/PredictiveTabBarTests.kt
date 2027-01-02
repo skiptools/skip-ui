@@ -115,7 +115,7 @@ class PredictiveTabBarTests {
         assertFalse(bar())
         send { input.backCancelled() }
         assertFalse(bar())
-        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithContentDescription(rule.activity.getString(androidx.appcompat.R.string.abc_action_bar_up_description)).performClick()
         assertTrue(bar())
     }
 
