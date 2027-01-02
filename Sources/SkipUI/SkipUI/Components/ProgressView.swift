@@ -8,10 +8,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ProgressIndicatorDefaults
+import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 #endif
 
@@ -107,28 +111,69 @@ public struct ProgressView : View, Renderable {
         }
     }
 
+    /// The completed fraction, or `nil` if indeterminate. A NaN fraction (e.g. `value: 0, total: 0`) is treated as `0`; Compose clamps infinities.
+    private var fraction: Float? {
+        guard let value, let total else {
+            return nil
+        }
+        let fraction = Float(value / total)
+        return fraction.isNaN() ? Float(0.0) : fraction
+    }
+
+    /// Compose hangs or crashes on a wavelength that is zero, negative, infinite, or so small that the wave path doesn't advance, so fall back to the default.
+    private func wavyWavelength(_ wavelength: Dp, default defaultWavelength: Dp) -> Dp {
+        return wavelength.value >= Float(1.0) && wavelength.value.isFinite() ? wavelength : defaultWavelength
+    }
+
     @Composable private func RenderLinearProgress(context: ComposeContext) {
-        let modifier = Modifier.fillWidth().then(context.modifier)
+        let fraction = self.fraction
         let color = EnvironmentValues.shared._tint?.colorImpl() ?? ProgressIndicatorDefaults.linearColor
-        if value == nil || total == nil {
-            LinearProgressIndicator(modifier: modifier, color: color)
+        let defaultWavelength = fraction == nil ? WavyProgressIndicatorDefaults.LinearIndeterminateWavelength : WavyProgressIndicatorDefaults.LinearDeterminateWavelength
+        var options = Material3ProgressIndicatorOptions(modifier: Modifier.fillWidth().then(context.modifier), color: color, gapSize: ProgressIndicatorDefaults.LinearIndicatorTrackGapSize, wavelength: defaultWavelength)
+        if let updateOptions = EnvironmentValues.shared._material3ProgressIndicator {
+            options = updateOptions(options)
+        }
+        if options.wavy {
+            let wavelength = wavyWavelength(options.wavelength, default: defaultWavelength)
+            let waveSpeed = options.waveSpeed ?? wavelength
+            if let fraction {
+                LinearWavyProgressIndicator(progress: { fraction }, modifier: options.modifier, color: options.color, gapSize: options.gapSize, amplitude: options.amplitude, wavelength: wavelength, waveSpeed: waveSpeed)
+            } else {
+                LinearWavyProgressIndicator(modifier: options.modifier, color: options.color, gapSize: options.gapSize, amplitude: options.indeterminateAmplitude, wavelength: wavelength, waveSpeed: waveSpeed)
+            }
+        } else if let fraction {
+            LinearProgressIndicator(progress: { fraction }, modifier: options.modifier, color: options.color, gapSize: options.gapSize)
         } else {
-            LinearProgressIndicator(progress: { Float(value! / total!) }, modifier: modifier, color: color)
+            LinearProgressIndicator(modifier: options.modifier, color: options.color, gapSize: options.gapSize)
         }
     }
 
     @Composable private func RenderCircularProgress(context: ComposeContext) {
+        let fraction = self.fraction
         let color = EnvironmentValues.shared._tint?.colorImpl() ?? ProgressIndicatorDefaults.circularColor
         // Reduce size to better match SwiftUI
-        let indicatorModifier = Modifier.size(20.dp)
+        let defaultWavelength = WavyProgressIndicatorDefaults.CircularWavelength
+        var options = Material3ProgressIndicatorOptions(modifier: Modifier.size(20.dp), color: color, gapSize: ProgressIndicatorDefaults.CircularIndicatorTrackGapSize, wavelength: defaultWavelength)
+        if let updateOptions = EnvironmentValues.shared._material3ProgressIndicator {
+            options = updateOptions(options)
+        }
         Box(modifier: context.modifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
-            if value == nil || total == nil {
-                CircularProgressIndicator(modifier: indicatorModifier, color: color)
+            if options.wavy {
+                let wavelength = wavyWavelength(options.wavelength, default: defaultWavelength)
+                let waveSpeed = options.waveSpeed ?? wavelength
+                if let fraction {
+                    CircularWavyProgressIndicator(progress: { fraction }, modifier: options.modifier, color: options.color, gapSize: options.gapSize, amplitude: options.amplitude, wavelength: wavelength, waveSpeed: waveSpeed)
+                } else {
+                    CircularWavyProgressIndicator(modifier: options.modifier, color: options.color, gapSize: options.gapSize, amplitude: options.indeterminateAmplitude, wavelength: wavelength, waveSpeed: waveSpeed)
+                }
+            } else if let fraction {
+                CircularProgressIndicator(progress: { fraction }, modifier: options.modifier, color: options.color, gapSize: options.gapSize)
             } else {
-                CircularProgressIndicator(progress: { Float(value! / total!) }, modifier: indicatorModifier, color: color)
+                CircularProgressIndicator(modifier: options.modifier, color: options.color, gapSize: options.gapSize)
             }
         }
     }
+
     #else
     public var body: some View {
         stubView()
@@ -157,11 +202,92 @@ extension View {
         #endif
     }
 
+    #if SKIP
+    /// Compose progress indicator customization.
+    public func material3ProgressIndicator(_ options: @Composable (Material3ProgressIndicatorOptions) -> Material3ProgressIndicatorOptions) -> View {
+        return environment(\._material3ProgressIndicator, options, affectsEvaluate: false)
+    }
+
+    // SKIP @bridge
+    public func bridgedMaterial3ProgressIndicator(_ options: @escaping (Material3ProgressIndicatorOptions) -> Material3ProgressIndicatorOptions) -> View {
+        return material3ProgressIndicator { options($0) }
+    }
+    #endif
+
     // SKIP @bridge
     public func progressViewStyle(bridgedStyle: Int) -> any View {
         return progressViewStyle(ProgressViewStyle(rawValue: bridgedStyle))
     }
 }
+
+#if SKIP
+/// Options for the Material 3 progress indicator that renders a `ProgressView`.
+///
+/// When `wavy` is `true`, the `ProgressView` renders with `LinearWavyProgressIndicator` or `CircularWavyProgressIndicator`, and the `amplitude`, `indeterminateAmplitude`, `wavelength`, and `waveSpeed` options apply.
+// SKIP @bridge
+public struct Material3ProgressIndicatorOptions {
+    /// Whether to use a Material 3 Expressive wavy progress indicator.
+    // SKIP @bridge
+    public var wavy = false
+    /// The modifier for the indicator. For circular progress views, this defaults to a 20dp size to match SwiftUI, and the view's own modifiers apply to a surrounding container.
+    public var modifier: Modifier = Modifier
+    public var color: androidx.compose.ui.graphics.Color
+    /// The gap between the active indicator and its track, for both standard and wavy indicators.
+    public var gapSize: Dp
+    /// The wave amplitude of a determinate wavy indicator for a given progress fraction.
+    // SKIP @bridge
+    public var amplitude: (Float) -> Float = WavyProgressIndicatorDefaults.indicatorAmplitude
+    /// The wave amplitude of an indeterminate wavy indicator.
+    // SKIP @bridge
+    public var indeterminateAmplitude: Float = Float(1.0)
+    /// The wavelength of a wavy indicator. Values below 1dp or non-finite values use the default.
+    public var wavelength: Dp
+    /// The speed of a wavy indicator's wave, or `nil` to move one `wavelength` per second.
+    public var waveSpeed: Dp? = nil
+
+    public func copy(
+        wavy: Bool = self.wavy,
+        modifier: Modifier = self.modifier,
+        color: androidx.compose.ui.graphics.Color = self.color,
+        gapSize: Dp = self.gapSize,
+        amplitude: (Float) -> Float = self.amplitude,
+        indeterminateAmplitude: Float = self.indeterminateAmplitude,
+        wavelength: Dp = self.wavelength,
+        waveSpeed: Dp? = self.waveSpeed
+    ) -> Material3ProgressIndicatorOptions {
+        return Material3ProgressIndicatorOptions(wavy: wavy, modifier: modifier, color: color, gapSize: gapSize, amplitude: amplitude, indeterminateAmplitude: indeterminateAmplitude, wavelength: wavelength, waveSpeed: waveSpeed)
+    }
+
+    // SKIP @bridge
+    public var bridgedGapSize: Float {
+        get { gapSize.value }
+        set { gapSize = newValue.dp }
+    }
+    // SKIP @bridge
+    public var bridgedWavelength: Float {
+        get { wavelength.value }
+        set { wavelength = newValue.dp }
+    }
+    // SKIP @bridge
+    public var bridgedWaveSpeed: Float? {
+        get { waveSpeed?.value }
+        set { waveSpeed = newValue?.dp }
+    }
+
+    // Keep Compose types on this side of the bridge. A distinct name avoids ambiguous Lite calls to copy(wavy:).
+    // SKIP @bridge
+    public func bridgedCopy(wavy: Bool?, gapSize: Float?, amplitude: ((Float) -> Float)?, indeterminateAmplitude: Float?, wavelength: Float?, waveSpeed: Float?) -> Material3ProgressIndicatorOptions {
+        return copy(
+            wavy: wavy ?? self.wavy,
+            gapSize: gapSize?.dp ?? self.gapSize,
+            amplitude: amplitude ?? self.amplitude,
+            indeterminateAmplitude: indeterminateAmplitude ?? self.indeterminateAmplitude,
+            wavelength: wavelength?.dp ?? self.wavelength,
+            waveSpeed: waveSpeed?.dp ?? self.waveSpeed
+        )
+    }
+}
+#endif
 
 /*
 import struct Foundation.Date

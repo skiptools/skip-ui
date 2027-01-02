@@ -136,8 +136,13 @@ extension View {
     ///     against a safe area boundary, so this would cause problems. Therefore we default to `[]` and rely on ther user to specify the edges.
     public func background(_ style: any ShapeStyle, ignoresSafeAreaEdges edges: Edge.Set = []) -> any View {
         #if SKIP
+        // Scroll edge effects inside wash content toward this background
+        let view: any View = ModifiedContent(content: self, modifier: EnvironmentModifier(affectsEvaluate: false) { environment in
+            environment.set_scrollEdgeEffectBackground(style)
+            return ComposeResult.ok
+        })
         if edges.isEmpty {
-            return ModifiedContent(content: self, modifier: RenderModifier { context in
+            return ModifiedContent(content: view, modifier: RenderModifier { context in
                 if let color = style.asColor(opacity: 1.0, animationContext: context) {
                     return context.modifier.background(color)
                 } else if let brush = style.asBrush(opacity: 1.0, animationContext: context) {
@@ -147,7 +152,7 @@ extension View {
                 }
             })
         } else {
-            return background {
+            return view.background {
                 style.ignoresSafeArea(edges: edges)
             }
         }
@@ -166,7 +171,25 @@ extension View {
     }
 
     public func background(_ style: any ShapeStyle, in shape: any Shape, fillStyle: FillStyle = FillStyle()) -> any View {
-        return background(content: { shape.fill(style) })
+        #if SKIP
+        if shapeDrawsBeyondItsOutline(shape) {
+            return background(content: { shape.fill(style) })
+        }
+        // Drawn by the view's own node, as the rectangular background is: a filled shape laid
+        // out behind the view costs a layout and two containers per background.
+        return ModifiedContent(content: self, modifier: RenderModifier { context in
+            let composeShape = shape.asComposeShape(density: LocalDensity.current)
+            if let color = style.asColor(opacity: 1.0, animationContext: context) {
+                return context.modifier.background(color, composeShape)
+            } else if let brush = style.asBrush(opacity: 1.0, animationContext: context) ?? Color.primary.asBrush(opacity: 1.0, animationContext: nil) {
+                return context.modifier.background(brush, composeShape)
+            } else {
+                return context.modifier
+            }
+        })
+        #else
+        return self
+        #endif
     }
 
     // SKIP @bridge
@@ -542,6 +565,8 @@ extension View {
         // A non-fixed axis is left untouched so the flexible-width layout system still governs it.
         // The content is rendered without the parent's flexible layout on a fixed axis, so it does not
         // report itself as filling and the parent stack gives its free space to other children instead.
+        // Without a flexible layout, views such as a segmented picker would fill the axis on their own,
+        // so the replacement never expands.
         return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
             var context = context
             if horizontal {
@@ -552,10 +577,10 @@ extension View {
             }
             EnvironmentValues.shared.setValues {
                 if horizontal {
-                    $0.set_flexibleWidth(nil)
+                    $0.set_flexibleWidth { ideal, min, max in Modifier.applyNonExpandingFlexibleWidth(ideal: ideal, min: min, max: max) }
                 }
                 if vertical {
-                    $0.set_flexibleHeight(nil)
+                    $0.set_flexibleHeight { ideal, min, max in Modifier.applyNonExpandingFlexibleHeight(ideal: ideal, min: min, max: max) }
                 }
                 return ComposeResult.ok
             } in: {
@@ -1022,20 +1047,8 @@ extension View {
         #if SKIP
         return ModifiedContent(content: self, modifier: RenderModifier { renderable, context in
             let geometry = remember { GeometryReaderState() }
-            let storage = remember { GeometryChangeValueStorage() }
-            let density = LocalDensity.current
-            let safeArea = EnvironmentValues.shared._safeArea
-
-            if geometry.isPositioned {
-                let proxy = GeometryProxy(sizePx: geometry.sizePx, globalFramePx: geometry.globalFramePx, density: density, safeArea: safeArea)
-                let newValue = transform(proxy)
-                let oldValue = storage.previousValue as? T
-                if oldValue == nil || oldValue != newValue {
-                    let effectiveOldValue = oldValue ?? newValue
-                    storage.previousValue = newValue
-                    SideEffect { action(effectiveOldValue, newValue) }
-                }
-            }
+            UpdateGeometryReaderSafeArea(geometry)
+            ObserveGeometryChange(geometry, transform: transform, action: action)
 
             var updatedContext = context
             updatedContext.modifier = context.modifier.onGloballyPositioned {
@@ -1746,9 +1759,13 @@ final class TagModifier: RenderModifier {
             self.stateSaver = stateSaver
             var context = context
             context.stateSaver = stateSaver
+            // AnimatedContent can render the same identified child in both the outgoing
+            // and incoming layouts. Keep its state here, outside those temporary copies.
+            var contentOptions = EvaluateOptions(options)
+            contentOptions.isEagerUserViews = true
             // Use key() to reset remembered values that do not use the state saver
             return androidx.compose.runtime.key(value ?? Self.defaultIdValue) {
-                return super.Evaluate(content: content, context: context, options: options)
+                return super.Evaluate(content: content, context: context, options: contentOptions.value)
             }
         } else {
             self.stateSaver = nil
@@ -1865,12 +1882,6 @@ final class AnimatedBorderModifier: RenderModifier {
 }
 
 #if SKIP
-final class GeometryChangeValueStorage {
-    var previousValue: Any?
-}
-#endif
-
-#if SKIP
 final class AndroidVerticalOverscrollPullDownConnection: NestedScrollConnection {
     let isEnabled: () -> Bool
     let onPullPx: (Float) -> Void
@@ -1923,4 +1934,22 @@ final class AndroidVerticalOverscrollPullDownConnection: NestedScrollConnection 
 #endif
 
 #endif
+#endif
+
+#if SKIP
+/// Whether a shape draws strokes or an animated trim, which only its own rendering draws.
+func shapeDrawsBeyondItsOutline(_ shape: any Shape) -> Bool {
+    guard let modified = shape as? ModifiedShape else {
+        return false
+    }
+    if !modified.strokes.isEmpty {
+        return true
+    }
+    for modification in modified.modifications {
+        if case .trim = modification {
+            return true
+        }
+    }
+    return false
+}
 #endif

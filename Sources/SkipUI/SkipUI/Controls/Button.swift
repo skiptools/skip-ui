@@ -205,7 +205,7 @@ public struct Button : View, Renderable {
                 let placement = EnvironmentValues.shared._placement
                 let contentContext = context.content()
                 EnvironmentValues.shared.setValues {
-                    $0.set_placement(placement.union(ViewPlacement.systemTextColor).union(ViewPlacement.onPrimaryColor))
+                    $0.set_placement(placement.union(ViewPlacement.systemTextColor))
                     return ComposeResult.ok
                 } in: {
                     androidx.compose.material3.Button(onClick: options.onClick, modifier: options.modifier, enabled: options.enabled, shape: options.shape, colors: options.colors, elevation: options.elevation, border: options.border, contentPadding: options.contentPadding, interactionSource: options.interactionSource) {
@@ -289,7 +289,7 @@ public struct Button : View, Renderable {
 
         var modifier = context.modifier
         if let action, isHitTestingEnabled {
-            modifier = modifier.clickable(onClick: action, enabled: isEnabled)
+            modifier = modifier.clickable(onClick: action, enabled: isEnabled, role: androidx.compose.ui.semantics.Role.Button)
         }
         let contentContext = context.content(modifier: modifier)
 
@@ -675,7 +675,7 @@ extension View {
 
 #if SKIP
 /// A button style set in the environment, along with the style that it overrides.
-final class StackedButtonStyle {
+final class StackedButtonStyle: Equatable {
     let style: Any
     let parent: StackedButtonStyle?
     let source: ButtonStyleModifier
@@ -684,6 +684,14 @@ final class StackedButtonStyle {
         self.style = style
         self.parent = parent
         self.source = source
+    }
+
+    static func ==(lhs: StackedButtonStyle, rhs: StackedButtonStyle) -> Bool {
+        return lhs.source === rhs.source && lhs.parent == rhs.parent
+    }
+
+    override func hashCode() -> Int {
+        return System.identityHashCode(source) * 31 + (parent?.hashCode() ?? 0)
     }
 
     /// Whether this is a built-in style, which renders natively rather than through `makeBody`.

@@ -3,6 +3,7 @@
 import Foundation
 #if SKIP
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.rememberSaveable
 #endif
 
 // SKIP @bridge
@@ -91,11 +92,15 @@ public struct Section : View {
     #if SKIP
     @Composable override func Evaluate(context: ComposeContext, options: Int) -> kotlin.collections.List<Renderable> {
         let isLazy = EvaluateOptions(options).lazyItemLevel != nil
+        // Headers and footers aren't lazy items, but they're part of any content that the caller retains
+        let headerFooterOptions = EvaluateOptions(isRetainedContent: EvaluateOptions(options).isRetainedContent).value
         var renderables: kotlin.collections.MutableList<Renderable> = mutableListOf()
-        let headerRenderables = header?.Evaluate(context: context, options: 0)
+        let headerRenderables = header?.Evaluate(context: context, options: headerFooterOptions)
         if isLazy {
+            // Remembered by position in the view tree, which is how SwiftUI identifies a Section
+            let identity = rememberSaveable { UUID().uuidString }
             // Lazy containers keep collapsed rows so their indices stay stable, and hide them when rendering
-            renderables.add(LazySectionHeader(content: headerRenderables ?? listOf(), isExpanded: isExpanded))
+            renderables.add(LazySectionHeader(content: headerRenderables ?? listOf(), isExpanded: isExpanded, identity: identity))
             renderables.addAll(content.Evaluate(context: context, options: options))
         } else {
             if let headerRenderables {
@@ -105,7 +110,7 @@ public struct Section : View {
                 renderables.addAll(content.Evaluate(context: context, options: options))
             }
         }
-        let footerRenderables = footer?.Evaluate(context: context, options: 0)
+        let footerRenderables = footer?.Evaluate(context: context, options: headerFooterOptions)
         if isLazy {
             renderables.add(LazySectionFooter(content: footerRenderables ?? listOf()))
         } else if let footerRenderables {

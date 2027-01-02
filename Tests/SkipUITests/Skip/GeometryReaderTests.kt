@@ -120,7 +120,12 @@ class GeometryReaderTests {
     }
 
     @Test fun fixedProxyUsedByGeometryChangeKeepsSnapshotBehavior() {
-        val proxy = GeometryProxy(IntSize(100, 200), Rect(10f, 20f, 110f, 120f), Density(2f), area())
+        val state = GeometryReaderState()
+        state.update(IntSize(100, 200), Rect(10f, 20f, 110f, 120f))
+        state.updateSafeArea(area())
+        val proxy = state.transform(Density(2f)) { it }
+        state.update(IntSize.Zero, Rect.Zero)
+        state.updateSafeArea(null)
         assertEquals(50.0, proxy.size.width, 0.0)
         assertEquals(100.0, proxy.size.height, 0.0)
         assertEquals(5.0, proxy.frame(GlobalCoordinateSpace()).origin.x, 0.0)

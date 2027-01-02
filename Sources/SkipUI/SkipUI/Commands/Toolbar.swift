@@ -291,7 +291,9 @@ public struct ToolbarDefaultItemKind : RawRepresentable {
     }
 
     public static let sidebarToggle = ToolbarDefaultItemKind(rawValue: 1) // For bridging
+    @available(*, unavailable)
     public static let title = ToolbarDefaultItemKind(rawValue: 2) // For bridging
+    @available(*, unavailable)
     public static let search = ToolbarDefaultItemKind(rawValue: 3) // For bridging
 }
 
@@ -315,6 +317,11 @@ extension View {
         #else
         return self
         #endif
+    }
+
+    /// A no-op: SkipUI never adds a sidebar toggle, the only kind available.
+    public func toolbar(removing defaultItemKind: ToolbarDefaultItemKind?) -> any View {
+        return self
     }
 
     public func toolbar(_ visibility: Visibility) -> any View {
@@ -631,6 +638,7 @@ struct ToolbarItems {
         var titleMenu: ToolbarTitleMenu? = nil
         let leading: kotlin.collections.MutableList<Renderable> = mutableListOf()
         let trailing: kotlin.collections.MutableList<Renderable> = mutableListOf()
+        let primaryActions: kotlin.collections.MutableList<Renderable> = mutableListOf()
         let pinnedTrailing: kotlin.collections.MutableList<Renderable> = mutableListOf()
         var principal: Renderable? = nil
         let bottom: kotlin.collections.MutableList<Renderable> = mutableListOf()
@@ -648,6 +656,8 @@ struct ToolbarItems {
                         leading.add(renderable)
                     case .bottomBar:
                         bottom.add(renderable)
+                    case .primaryAction:
+                        primaryActions.add(renderable)
                     case .topBarPinnedTrailing:
                         pinnedTrailing.add(renderable)
                     default:
@@ -656,6 +666,7 @@ struct ToolbarItems {
                 }
             }
         }
+        trailing.addAll(primaryActions)
         trailing.addAll(pinnedTrailing)
         if let principal {
             leading.add(principal)

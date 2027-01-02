@@ -11,6 +11,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.test.*
 import java.util.concurrent.atomic.AtomicInteger
@@ -53,8 +54,13 @@ class SheetPresentationTests {
     @get:Rule val rule = createAndroidComposeRule<SheetTestActivity>()
     private val presented = mutableStateOf(true)
     private val detent = mutableStateOf(PresentationDetent.height(260.0))
+    private val multipleDetents = mutableStateOf(false)
+    private val dragIndicator = mutableStateOf<Visibility?>(null)
+    private val presentationFrames = mutableSetOf<Rect>()
     private var headerBounds = Rect.Zero
     private var contentBounds = Rect.Zero
+    private var scrollGeometry: ScrollGeometry? = null
+    private var bottomRow: Int? = null
     private var backgroundColor: Color? = null
     private val colorScheme = mutableStateOf<ColorScheme?>(null)
     private val mode = mutableStateOf("plain")
@@ -95,10 +101,66 @@ class SheetPresentationTests {
 
     // Presentation background must be a direct modifier so it is known before the modal opens.
     private fun configuredContent(): View {
+        if (mode.value == "list" || mode.value == "scrollView") {
+            return ComposeView { context ->
+                Box(Modifier.fillMaxSize().onGloballyPositioned { contentBounds = it.boundsInWindow() }) {
+                    val scroller = if (mode.value == "scrollView") {
+                        ScrollView(content = {
+                            ComposeView { child ->
+                                Box(child.modifier.fillMaxWidth().height(1200.dp))
+                            }
+                        })
+                    } else {
+                        skip.ui.List(data = 0..99) { skip.ui.Text("Row $it") }
+                            .listStyle(ListStyle.plain)
+                            .scrollPosition(getPosition = { ScrollPosition() }, onUserScroll = { bottomRow = it as? Int },
+                                anchorX = 0.5, anchorY = 1.0)
+                    }
+                    scroller.onScrollGeometryChange(ScrollGeometry::class, { it }, { _, geometry -> scrollGeometry = geometry })
+                        .Compose(context)
+                }
+            }.presentationDetents(skip.lib.setOf(detent.value))
+        }
         var result: View = content
+        dragIndicator.value?.let { result = result.presentationDragIndicator(it) }
+        if (mode.value == "edgeToEdge") result = result.ignoresSafeArea(edges = Edge.Set.top)
         backgroundColor?.let { result = result.presentationBackground(it) }
         colorScheme.value?.let { result = result.preferredColorScheme(it) }
         return result
+    }
+
+    @Test fun handleMatchesSystemBarInBothColorSchemes() {
+        dragIndicator.value = Visibility.visible
+        mode.value = "systemBar"
+        colorScheme.value = ColorScheme.dark
+        install()
+        for (scheme in listOf(ColorScheme.dark, ColorScheme.light)) {
+            rule.runOnIdle { colorScheme.value = scheme }
+            rule.waitForIdle()
+            Thread.sleep(80)
+            val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            val x = (headerBounds.left + headerBounds.width / 2).toInt()
+            val offset = with(rule.density) { 3.dp.toPx() }
+            val bar = image.getPixel(x, (headerBounds.top + offset).toInt())
+            val handleBackground = image.getPixel(x, (headerBounds.top - offset).toInt())
+            image.recycle()
+            assertEquals("The handle should match the system bar in $scheme", bar, handleBackground)
+        }
+    }
+
+    @Test fun topIgnoringHeaderExtendsBehindVisibleHandle() {
+        dragIndicator.value = Visibility.visible
+        mode.value = "edgeToEdge"
+        install()
+        Thread.sleep(80)
+        val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val center = (headerBounds.left + headerBounds.width / 2).toInt()
+        val y = (headerBounds.top + with(rule.density) { 9.dp.toPx() }).toInt()
+        val header = image.getPixel(center + with(rule.density) { 48.dp.toPx() }.toInt(), y)
+        val handle = image.getPixel(center, y)
+        image.recycle()
+        assertEquals(android.graphics.Color.GREEN, header)
+        assertTrue("The handle should be visible over the header", handle != header)
     }
 
     @Test fun clearPresentationBackgroundRevealsPresenter() {
@@ -115,6 +177,7 @@ class SheetPresentationTests {
     }
 
     @Test fun solidPresentationBackgroundColorsContent() {
+        dragIndicator.value = Visibility.visible
         mode.value = "background"
         backgroundColor = Color.red
         install()
@@ -123,6 +186,7 @@ class SheetPresentationTests {
         assertTrue(android.graphics.Color.red(pixel) > 200)
         assertTrue(android.graphics.Color.green(pixel) < 100)
         assertTrue(android.graphics.Color.blue(pixel) < 100)
+        assertEquals("The handle should share the sheet background", pixel, backgroundPixel(behindHandle = true))
     }
 
     @Test fun adaptiveBackgroundUsesPresentedColorScheme() {
@@ -159,9 +223,11 @@ class SheetPresentationTests {
         return result
     }
 
-    private fun backgroundPixel(): Int {
+    private fun backgroundPixel(behindHandle: Boolean = false): Int {
         val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-        val pixel = image.getPixel((contentBounds.left + contentBounds.width / 2).toInt(), (contentBounds.bottom - 30).toInt())
+        val x = contentBounds.left + contentBounds.width / 2
+        val y = if (behindHandle) contentBounds.top - with(rule.density) { 2.dp.toPx() } else contentBounds.bottom - 30
+        val pixel = image.getPixel(x.toInt(), y.toInt())
         image.recycle()
         return pixel
     }
@@ -169,12 +235,17 @@ class SheetPresentationTests {
     // Read the detent inside the sheet's content scope, not the presenting parent's scope.
     private val content = ComposeView { context ->
         ComposeView {
-            SideEffect { compositions.incrementAndGet() }
+            val frame = EnvironmentValues.shared._safeArea?.presentationBoundsPx
+            SideEffect {
+                compositions.incrementAndGet()
+                if (frame != null) presentationFrames.add(frame)
+            }
             Column(Modifier.fillMaxSize()
                 .background(if (mode.value == "background") ComposeColor.Transparent else ComposeColor.White)
                 .onGloballyPositioned { contentBounds = it.boundsInWindow() }
                 .drawWithContent { draws.incrementAndGet(); drawContent() }) {
-                Box(Modifier.fillMaxWidth().height(64.dp).background(ComposeColor.Green)
+                val headerColor = if (mode.value == "systemBar") Color.systemBarBackground.colorImpl() else ComposeColor.Green
+                Box(Modifier.fillMaxWidth().height(64.dp).background(headerColor)
                     .onGloballyPositioned { headerBounds = it.boundsInWindow() }
                     .testTag("header").clickable { clicks.incrementAndGet() }) {
                     Text("HEADER MUST STAY VISIBLE", color = ComposeColor.Black,
@@ -208,7 +279,37 @@ class SheetPresentationTests {
                             .presentationDetents(skip.lib.setOf(PresentationDetent.height(200.0)))
                     }, null)
             }
-        }.presentationDetents(skip.lib.setOf(detent.value)).Compose(context)
+        }.presentationDetents(if (multipleDetents.value) skip.lib.setOf(detent.value, PresentationDetent.large)
+            else skip.lib.setOf(detent.value)).Compose(context)
+    }
+
+    private fun assertHandleSpace(expected: Int) {
+        rule.waitForIdle()
+        val sheet = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle),
+            useUnmergedTree = true).fetchSemanticsNode()
+        val handleSpace = headerBounds.top - sheet.positionInWindow.y
+        assertEquals("Only a visible drag handle should precede the header", with(rule.density) { expected.dp.toPx() },
+            handleSpace, 2f)
+    }
+
+    @Test fun automaticHandleTracksDetentCount() {
+        install()
+        assertHandleSpace(0)
+        rule.runOnIdle { multipleDetents.value = true }
+        assertHandleSpace(18)
+        rule.runOnIdle { multipleDetents.value = false }
+        assertHandleSpace(0)
+    }
+
+    @Test fun explicitHandleVisibilityOverridesDetentCount() {
+        dragIndicator.value = Visibility.visible
+        install()
+        assertHandleSpace(18)
+        rule.runOnIdle {
+            multipleDetents.value = true
+            dragIndicator.value = Visibility.hidden
+        }
+        assertHandleSpace(0)
     }
 
     /** Inspect rendered pixels after each clock step, not just the settled semantics tree. */
@@ -261,6 +362,22 @@ class SheetPresentationTests {
         install()
         checkTransitions(listOf(PresentationDetent.medium, PresentationDetent.large,
             PresentationDetent.fraction(0.4), PresentationDetent.fraction(0.8), PresentationDetent.height(260.0)))
+    }
+
+    @Test fun fullScreenCoverKeepsStableLayoutBoundsWhileOpening() {
+        presented.value = false
+        setSheetContent(fullScreen = true)
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread { presented.value = true }
+        repeat(40) {
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+        }
+        rule.mainClock.autoAdvance = true
+        rule.runOnIdle {
+            assertEquals("The opening translation must not resize the safe area: $presentationFrames",
+                1, presentationFrames.size)
+        }
     }
 
     @Test fun fullScreenCoverKeepsHeaderVisible() {
@@ -327,6 +444,58 @@ class SheetPresentationTests {
         assertHeaderVisible("drag-reopened")
     }
 
+    @Test fun predictiveBackOverflowDoesNotChangeListGeometryOrScrollRange() {
+        mode.value = "list"
+        detent.value = PresentationDetent.height(400.0)
+        setSheetContent(false)
+        rule.waitForIdle()
+        val initial = requireNotNull(scrollGeometry)
+        val height = contentBounds.height.toDouble() / rule.density.density
+        assertEquals(height, initial.containerSize.height, 0.5)
+        assertEquals(height, initial.visibleRect.size.height, 0.5)
+        assertEquals(0.0, initial.contentInsets.bottom, 0.5)
+
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(99)
+        rule.waitForIdle()
+        val end = requireNotNull(scrollGeometry)
+        assertTrue(end.contentOffset.y > initial.contentOffset.y)
+        assertEquals(end.contentSize.height + end.contentInsets.bottom, end.contentOffset.y + height, 1.0)
+    }
+
+    @Test fun predictiveBackExtendsScrollViewWithoutChangingGeometryOrScrollRange() {
+        mode.value = "scrollView"
+        detent.value = PresentationDetent.height(400.0)
+        setSheetContent(false)
+        rule.waitForIdle()
+        val scroller = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        val height = contentBounds.height.toDouble() / rule.density.density
+        val initial = requireNotNull(scrollGeometry)
+        assertTrue(scroller.fetchSemanticsNode().size.height > contentBounds.height)
+        assertEquals(height, initial.containerSize.height, 0.5)
+        assertEquals(1200.0, initial.contentSize.height, 0.5)
+
+        scroller.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) {
+            it(0f, 1200f * rule.density.density)
+        }
+        rule.waitForIdle()
+        val end = requireNotNull(scrollGeometry)
+        assertEquals(end.contentSize.height + end.contentInsets.bottom, end.contentOffset.y + height, 1.0)
+    }
+
+    @Test fun bottomAnchorExcludesRowsRenderedBelowTheSheet() {
+        mode.value = "list"
+        detent.value = PresentationDetent.height(400.0)
+        setSheetContent(false)
+        rule.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp(durationMillis = 800) }
+        rule.waitForIdle()
+        val geometry = requireNotNull(scrollGeometry)
+        val rowHeight = geometry.contentSize.height / 100
+        val row = requireNotNull(bottomRow)
+        val bottom = geometry.contentOffset.y + geometry.containerSize.height
+        assertTrue("Row $row should intersect the bottom edge at $bottom", row * rowHeight < bottom + 0.5 &&
+            (row + 1) * rowHeight >= bottom - 0.5)
+    }
+
     @Test fun scrollAndContentGrowthDoNotClipHeader() {
         mode.value = "scroll"
         install()
@@ -341,9 +510,18 @@ class SheetPresentationTests {
     }
 
     @Test fun keyboardBackKeepsSheetThenDismissesIt() {
+        checkKeyboardBack(PresentationDetent.large)
+    }
+
+    @Test fun keyboardBackRestoresFixedHeightSheet() {
+        checkKeyboardBack(PresentationDetent.height(260.0))
+    }
+
+    private fun checkKeyboardBack(height: PresentationDetent) {
         mode.value = "input"
-        detent.value = PresentationDetent.large
+        detent.value = height
         install()
+        val initialHeight = contentBounds.height
         rule.onNodeWithTag("input").performClick().performTextInput("typed text")
         rule.waitForIdle()
         Thread.sleep(400)
@@ -354,6 +532,7 @@ class SheetPresentationTests {
         assertTrue("First Back should hide the keyboard", presented.value)
         Thread.sleep(400)
         assertHeaderVisible("keyboard-hidden")
+        assertEquals(initialHeight, contentBounds.height, 2f)
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         rule.waitForIdle()
         assertFalse(presented.value)

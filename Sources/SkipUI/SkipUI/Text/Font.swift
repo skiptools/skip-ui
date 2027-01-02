@@ -298,10 +298,21 @@ public struct Font : Hashable {
         fatalError()
     }
 
-    @available(*, unavailable)
+    // SKIP @bridge
     public func monospacedDigit(_ isActive: Bool = true) -> Font {
+        #if SKIP
+        return Font(fontImpl: {
+            fontImpl().copy(fontFeatureSettings: isActive ? Self.tabularDigitsFeature : nil)
+        })
+        #else
         fatalError()
+        #endif
     }
+
+    #if SKIP
+    /// The OpenType feature that gives every digit the same advance width.
+    static let tabularDigitsFeature = "tnum"
+    #endif
 
     public func weight(_ weight: Font.Weight) -> Font {
         #if SKIP

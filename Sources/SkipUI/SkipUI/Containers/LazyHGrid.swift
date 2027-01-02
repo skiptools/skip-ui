@@ -44,10 +44,10 @@ public struct LazyHGrid: View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        // Let any parent scroll view know about our builtin scrolling. If there is a parent scroll
-        // view that didn't already know, abort and wait for recompose to avoid fatal nested scroll error
         PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.horizontal)
-        guard !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
+        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: false)
+        // A matching ScrollView can bound this container during the first measure pass.
+        guard handoff?.scrollsHorizontal == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.horizontal) else {
             return
         }
 
@@ -67,23 +67,23 @@ public struct LazyHGrid: View, Renderable {
             let flingBehavior = scrollTargetBehavior is ViewAlignedScrollTargetBehavior ? rememberSnapFlingBehavior(gridState, SnapPosition.Start) : ScrollableDefaults.flingBehavior()
             let density = LocalDensity.current.density
             let driver = remember(gridState) { LazyScrollDriver(grid: gridState, items: itemCollector, density: density) }
-            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
+            ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
 
+            // When scrolling, the edge effects belong to this container, not to scroll containers in its items
             EnvironmentValues.shared.setValues {
                 $0.set_scrollTargetBehavior(nil)
                 $0.clearScrollContainerValues()
+                if isScrollEnabled {
+                    $0.set_scrollEdgeEffects(nil)
+                }
                 return ComposeResult.ok
             } in: {
-                // Combine contentPadding with contentMargins additively
-                var contentPadding = EnvironmentValues.shared._contentPadding.asPaddingValues()
-                if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                    contentPadding = contentPadding.adding(contentMargins)
-                }
+                let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff)
                 EnvironmentValues.shared.setValues {
                     $0.set_contentPadding(EdgeInsets())
                     return ComposeResult.ok
                 } in: {
-                LazyHorizontalGrid(state: gridState, modifier: modifier, rows: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                LazyHorizontalGrid(state: gridState, modifier: modifier.markLazyScrollContent(owner: handoff?.layout, vertical: false), rows: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                     itemCollector.value.initialize(
                         startItemIndex: 0,
                         item: { renderable, _ in
@@ -93,9 +93,9 @@ public struct LazyHGrid: View, Renderable {
                                 }
                             }
                         },
-                        indexedItems: { range, identifier, _, _, _, _, factory in
+                        indexedItems: { range, keys, _, _, _, _, factory in
                             let count = range.endExclusive - range.start
-                            let key: ((Int) -> String)? = identifier == nil ? nil : { composeBundleString(for: identifier!($0 + range.start)) }
+                            let key: ((Int) -> String)? = keys == nil ? nil : { keys!.key(at: $0) }
                             items(count: count, key: key) { index in
                                 Box(contentAlignment: boxAlignment) {
                                     let scopedContext = context.content(scope: self)
@@ -103,8 +103,8 @@ public struct LazyHGrid: View, Renderable {
                                 }
                             }
                         },
-                        objectItems: { objects, identifier, _, _, _, _, factory in
-                            let key: (Int) -> String = { composeBundleString(for: identifier(objects[$0])) }
+                        objectItems: { objects, keys, _, _, _, _, factory in
+                            let key: (Int) -> String = { keys.key(at: $0) }
                             items(count: objects.count, key: key) { index in
                                 let scopedContext = context.content(scope: self)
                                 Box(contentAlignment: boxAlignment) {
@@ -112,8 +112,8 @@ public struct LazyHGrid: View, Renderable {
                                 }
                             }
                         },
-                        objectBindingItems: { objectsBinding, identifier, _, _, _, _, _, factory in
-                            let key: (Int) -> String = { composeBundleString(for: identifier(objectsBinding.wrappedValue[$0])) }
+                        objectBindingItems: { objectsBinding, keys, _, _, _, _, _, factory in
+                            let key: (Int) -> String = { keys.key(at: $0) }
                             items(count: objectsBinding.wrappedValue.count, key: key) { index in
                                 let scopedContext = context.content(scope: self)
                                 Box(contentAlignment: boxAlignment) {
@@ -124,7 +124,7 @@ public struct LazyHGrid: View, Renderable {
                         sectionHeader: { content, _, _ in
                             for renderable in content {
                                 item(span: { GridItemSpan(maxLineSpan) }) {
-                                    Box(contentAlignment: androidx.compose.ui.Alignment.Center) {
+                                    Box(contentAlignment: Alignment(horizontal: .center, vertical: alignment).asComposeAlignment()) {
                                         renderable.Render(context: context.content(scope: self))
                                     }
                                 }
@@ -134,7 +134,7 @@ public struct LazyHGrid: View, Renderable {
                         sectionFooter: { content, _, _ in
                             for renderable in content {
                                 item(span: { GridItemSpan(maxLineSpan) }) {
-                                    Box(contentAlignment: androidx.compose.ui.Alignment.Center) {
+                                    Box(contentAlignment: Alignment(horizontal: .center, vertical: alignment).asComposeAlignment()) {
                                         renderable.Render(context: context.content(scope: self))
                                     }
                                 }

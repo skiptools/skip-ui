@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -50,10 +51,10 @@ public struct LazyVGrid: View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        // Let any parent scroll view know about our builtin scrolling. If there is a parent scroll
-        // view that didn't already know, abort and wait for recompose to avoid fatal nested scroll error
         PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.vertical)
-        guard !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.vertical) else {
+        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: true)
+        // A matching ScrollView can bound this container during the first measure pass.
+        guard handoff?.scrollsVertical == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.vertical) else {
             return
         }
 
@@ -78,7 +79,12 @@ public struct LazyVGrid: View, Renderable {
                 PreferenceValues.shared.contribute(context: context, key: ToolbarPreferenceKey.self, value: ToolbarPreferences(scrollableState: gridState, for: [ToolbarPlacement.bottomBar]))
                 PreferenceValues.shared.contribute(context: context, key: TabBarPreferenceKey.self, value: ToolbarBarPreferences(scrollableState: gridState))
             }
-            IgnoresSafeAreaLayout(expandInto: [], checkEdges: [.bottom], modifier: modifier, logTag: "LazyVGrid") { _, _ in
+            // When scrolling with edge effects, extend beneath the bars of our navigation stack
+            let scrollEdgeEffects = isScrollEnabled ? EnvironmentValues.shared._scrollEdgeEffects : nil
+            let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
+            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), modifier: modifier, logTag: "LazyVGrid") { safeAreaExpansion, safeAreaEdges in
+                let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 // Integrate with our scroll-to-top and ScrollViewReader
                 PreferenceValues.shared.contribute(context: context, key: ScrollToTopPreferenceKey.self, value: ScrollToTopAction(key: gridState) {
                     coroutineScope.launch {
@@ -87,23 +93,28 @@ public struct LazyVGrid: View, Renderable {
                 })
                 let density = LocalDensity.current.density
                 let driver = remember(gridState) { LazyScrollDriver(grid: gridState, items: itemCollector, density: density) }
-                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, context: context)
+                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
 
+                // When scrolling, the edge effects belong to this container, not to scroll containers in its items
                 EnvironmentValues.shared.setValues {
                     $0.set_scrollTargetBehavior(nil)
                     $0.clearScrollContainerValues()
+                    if isScrollEnabled {
+                        $0.set_scrollEdgeEffects(nil)
+                    }
                     return ComposeResult.ok
                 } in: {
-                    // Combine contentPadding with contentMargins additively
-                    var contentPadding = EnvironmentValues.shared._contentPadding.asPaddingValues()
-                    if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                        contentPadding = contentPadding.adding(contentMargins)
-                    }
+                    // Compute static padding before applying the measurement-time handoff.
+                    let layoutDensity = LocalDensity.current
+                    let barPadding: PaddingValues? = safeAreaExpansion.top > 0 || safeAreaExpansion.bottom > 0
+                        ? PaddingValues(top: with(layoutDensity) { safeAreaExpansion.top.toDp() }, bottom: with(layoutDensity) { safeAreaExpansion.bottom.toDp() })
+                        : nil
+                    let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff, barPadding: barPadding)
                     EnvironmentValues.shared.setValues {
                         $0.set_contentPadding(EdgeInsets())
                         return ComposeResult.ok
                     } in: {
-                    LazyVerticalGrid(state: gridState, modifier: Modifier.fillMaxWidth(), columns: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                    LazyVerticalGrid(state: gridState, modifier: Modifier.fillMaxWidth().markLazyScrollContent(owner: handoff?.layout, vertical: true).scrollEdgeEffects(scrollEdgeEffects, state: gridState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()), columns: gridCells, horizontalArrangement: horizontalArrangement, verticalArrangement: verticalArrangement, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                         itemCollector.value.initialize(
                             startItemIndex: isSearchable ? 1 : 0,
                             item: { renderable, _ in
@@ -113,9 +124,9 @@ public struct LazyVGrid: View, Renderable {
                                     }
                                 }
                             },
-                            indexedItems: { range, identifier, _, _, _, _, factory in
+                            indexedItems: { range, keys, _, _, _, _, factory in
                                 let count = range.endExclusive - range.start
-                                let key: ((Int) -> String)? = identifier == nil ? nil : { composeBundleString(for: identifier!($0 + range.start)) }
+                                let key: ((Int) -> String)? = keys == nil ? nil : { keys!.key(at: $0) }
                                 items(count: count, key: key) { index in
                                     Box(contentAlignment: boxAlignment) {
                                         let scopedContext = context.content(scope: self)
@@ -123,8 +134,8 @@ public struct LazyVGrid: View, Renderable {
                                     }
                                 }
                             },
-                            objectItems: { objects, identifier, _, _, _, _, factory in
-                                let key: (Int) -> String = { composeBundleString(for: identifier(objects[$0])) }
+                            objectItems: { objects, keys, _, _, _, _, factory in
+                                let key: (Int) -> String = { keys.key(at: $0) }
                                 items(count: objects.count, key: key) { index in
                                     Box(contentAlignment: boxAlignment) {
                                         let scopedContext = context.content(scope: self)
@@ -132,8 +143,8 @@ public struct LazyVGrid: View, Renderable {
                                     }
                                 }
                             },
-                            objectBindingItems: { objectsBinding, identifier, _, _, _, _, _, factory in
-                                let key: (Int) -> String = { composeBundleString(for: identifier(objectsBinding.wrappedValue[$0])) }
+                            objectBindingItems: { objectsBinding, keys, _, _, _, _, _, factory in
+                                let key: (Int) -> String = { keys.key(at: $0) }
                                 items(count: objectsBinding.wrappedValue.count, key: key) { index in
                                     Box(contentAlignment: boxAlignment) {
                                         let scopedContext = context.content(scope: self)
@@ -144,7 +155,7 @@ public struct LazyVGrid: View, Renderable {
                             sectionHeader: { content, _, _ in
                                 for renderable in content {
                                     item(span: { GridItemSpan(maxLineSpan) }) {
-                                        Box(contentAlignment: androidx.compose.ui.Alignment.Center) {
+                                        Box(contentAlignment: Alignment(horizontal: alignment, vertical: .center).asComposeAlignment()) {
                                             renderable.Render(context: context.content(scope: self))
                                         }
                                     }
@@ -154,7 +165,7 @@ public struct LazyVGrid: View, Renderable {
                             sectionFooter: { content, _, _ in
                                 for renderable in content {
                                     item(span: { GridItemSpan(maxLineSpan) }) {
-                                        Box(contentAlignment: androidx.compose.ui.Alignment.Center) {
+                                        Box(contentAlignment: Alignment(horizontal: alignment, vertical: .center).asComposeAlignment()) {
                                             renderable.Render(context: context.content(scope: self))
                                         }
                                     }

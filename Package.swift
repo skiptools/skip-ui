@@ -9,7 +9,7 @@ let package = Package(
     ],
     dependencies: [ 
         .package(url: "https://github.com/skiptools/skip.git", from: "1.9.6"),
-        .package(url: "https://github.com/skiptools/skip-model.git", from: "1.7.7"),
+        .package(url: "https://github.com/skiptools/skip-model.git", from: "1.9.1"),
         .package(url: "https://github.com/skiptools/skip-foundation.git", from: "1.4.9"),
     ],
     targets: [

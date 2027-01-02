@@ -58,14 +58,14 @@ public final class EnvironmentValues {
     /// Retrieve an environment value by its `EnvironmentKey`.
     public func get(key: AnyHashable) -> Any {
         let compositionLocal = valueCompositionLocal(key: key)
-        return compositionLocal.current as! Value
+        return ReadEnvironmentValue(compositionLocal) as! Value
      }
 
     // SKIP DECLARE: @Composable fun <ObjectType> environmentObject(type: KClass<ObjectType>): ObjectType? where ObjectType: Any
     /// Retrieve an environment object by type.
     public func environmentObject<ObjectType>(type: ObjectType.Type) -> ObjectType? {
         let compositionLocal = objectCompositionLocal(type: type)
-        let value = compositionLocal.current
+        let value = ReadEnvironmentValue(compositionLocal)
         return value == Unit ? nil : value as! ObjectType
     }
 
@@ -128,7 +128,7 @@ public final class EnvironmentValues {
             return builtinValue
         }
         let compositionLocal = bridgedCompositionLocal(key: key)
-        let value = ReadBridgedEnvironmentValue(compositionLocal)
+        let value = ReadEnvironmentValue(compositionLocal)
         return value == Unit ? nil : value as! EnvironmentSupport
     }
 
@@ -241,14 +241,15 @@ final class EnvironmentObjectModifier: ModifierProtocol {
     }
 
     /// - Seealso: `EnvironmentValues.setValuesWithReturn`
-    // SKIP INSERT: @OptIn(InternalComposeApi::class)
     @Composable override func Evaluate(content: View, context: ComposeContext, options: Int) -> kotlin.collections.List<Renderable>? {
         let compositionLocal = EnvironmentValues.shared.objectCompositionLocal(type: type)
         let value = value ?? Unit
-        // SKIP INSERT: val provided = compositionLocal provides value
-        currentComposer.startProviders(listOf(provided).toTypedArray())
-        let renderables = ModifiedContent.Evaluate(content: content, context: context, options: options)
-        currentComposer.endProviders()
+        // Track the provider like any returning environment value, so a reader in this scope doesn't subscribe to an
+        // object that the body may allocate anew on each evaluation
+        // SKIP INSERT: val provided = kotlin.arrayOf(compositionLocal provides value)
+        let renderables = WithReturningEnvironmentValues(provided, content: {
+            return ModifiedContent.Evaluate(content: content, context: context, options: options)
+        })
         if renderables.size == 1 && renderables[0] === content {
             return nil
         }
@@ -269,7 +270,7 @@ final class EnvironmentObjectModifier: ModifierProtocol {
 extension EnvironmentValues {
     @Composable private func builtinValue(key: AnyHashable, defaultValue: () -> Any?) -> Any? {
         let compositionLocal = compositionLocal(key: key, defaultValue: defaultValue)
-        let current = compositionLocal.current
+        let current = ReadEnvironmentValue(compositionLocal)
         return current == Unit ? nil : current
     }
 
@@ -381,7 +382,9 @@ extension EnvironmentValues {
         case "isSearching":
             return false
         case "horizontalSizeClass":
-            return false
+            let rawValue = value?.builtinValue as? Int
+            sethorizontalSizeClass(rawValue == nil ? nil : UserInterfaceSizeClass(rawValue: rawValue!))
+            return true
         case "layoutDirection":
             let rawValue = value?.builtinValue as? Int
             let layoutDirection: LayoutDirection = rawValue == nil ? .leftToRight : LayoutDirection(rawValue: rawValue!) ?? .leftToRight
@@ -420,7 +423,9 @@ extension EnvironmentValues {
             }
             return true
         case "verticalSizeClass":
-            return false
+            let rawValue = value?.builtinValue as? Int
+            setverticalSizeClass(rawValue == nil ? nil : UserInterfaceSizeClass(rawValue: rawValue!))
+            return true
         default:
             return false
         }
@@ -456,8 +461,10 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "font", value: newValue, defaultValue: { nil }) }
     }
 
+    /// The window's unless set. As on iOS, a set value also decides whether a `NavigationSplitView` collapses.
     public var horizontalSizeClass: UserInterfaceSizeClass? {
-        UserInterfaceSizeClass.fromWindowWidthSizeClass(currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass)
+        get { builtinValue(key: "horizontalSizeClass", defaultValue: { nil }) as! UserInterfaceSizeClass? ?? UserInterfaceSizeClass.fromWindowWidthSizeClass(currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass) }
+        set { setBuiltinValue(key: "horizontalSizeClass", value: newValue, defaultValue: { nil }) }
     }
 
     public var isEnabled: Bool {
@@ -478,7 +485,7 @@ extension EnvironmentValues {
     }
 
     public var layoutDirection: LayoutDirection {
-        get { LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl ? LayoutDirection.rightToLeft : LayoutDirection.leftToRight }
+        get { ReadEnvironmentValue(LocalLayoutDirection) == androidx.compose.ui.unit.LayoutDirection.Rtl ? LayoutDirection.rightToLeft : LayoutDirection.leftToRight }
         set { lastSetValues[LocalLayoutDirection as! ProvidableCompositionLocal<Any>] = newValue == LayoutDirection.rightToLeft ? androidx.compose.ui.unit.LayoutDirection.Rtl : androidx.compose.ui.unit.LayoutDirection.Ltr }
     }
 
@@ -488,11 +495,11 @@ extension EnvironmentValues {
     }
     
     public var locale: Locale {
-        get { Locale(LocalConfiguration.current.locales[0]) }
+        get { Locale(ReadEnvironmentValue(LocalConfiguration).locales[0]) }
         set {
             let action: @Composable () -> Void = {
-                // Requires a @Composable context to copy LocalConfiguration.current
-                let configuration = Configuration(LocalConfiguration.current)
+                // Requires a @Composable context to copy the current configuration
+                let configuration = Configuration(ReadEnvironmentValue(LocalConfiguration))
                 configuration.setLocale(newValue.kotlin())
                 lastSetValues[LocalConfiguration as! ProvidableCompositionLocal<Any>] = configuration
             }
@@ -550,8 +557,10 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "truncationMode", value: newValue, defaultValue: { nil }) }
     }
 
+    /// The window's unless set.
     public var verticalSizeClass: UserInterfaceSizeClass? {
-        UserInterfaceSizeClass.fromWindowHeightSizeClass(currentWindowAdaptiveInfo().windowSizeClass.windowHeightSizeClass)
+        get { builtinValue(key: "verticalSizeClass", defaultValue: { nil }) as! UserInterfaceSizeClass? ?? UserInterfaceSizeClass.fromWindowHeightSizeClass(currentWindowAdaptiveInfo().windowSizeClass.windowHeightSizeClass) }
+        set { setBuiltinValue(key: "verticalSizeClass", value: newValue, defaultValue: { nil }) }
     }
 
     public var accessibilityEnabled: Bool {
@@ -584,7 +593,7 @@ extension EnvironmentValues {
 
     public var legibilityWeight: LegibilityWeight? {
         if Build.VERSION.SDK_INT >= Build.VERSION_CODES.S {
-            let adjustment = LocalConfiguration.current.fontWeightAdjustment
+            let adjustment = ReadEnvironmentValue(LocalConfiguration).fontWeightAdjustment
             if adjustment == Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED {
                 return nil
             }
@@ -696,6 +705,11 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_buttonStyle", value: newValue, defaultValue: { nil }) }
     }
 
+    var _toggleStyle: StackedToggleStyle? {
+        get { builtinValue(key: "_toggleStyle", defaultValue: { nil }) as! StackedToggleStyle? }
+        set { setBuiltinValue(key: "_toggleStyle", value: newValue, defaultValue: { nil }) }
+    }
+
     var _contentPadding: EdgeInsets {
         get { builtinValue(key: "_contentPadding", defaultValue: { EdgeInsets() }) as! EdgeInsets }
         set { setBuiltinValue(key: "_contentPadding", value: newValue, defaultValue: { EdgeInsets() }) }
@@ -756,6 +770,12 @@ extension EnvironmentValues {
     var _isSearching: MutableState<Bool>? {
         get { builtinValue(key: "_isSearching", defaultValue: { nil }) as! MutableState<Bool>? }
         set { setBuiltinValue(key: "_isSearching", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// Whether the list row around this content has separator guides, which it need not look for otherwise.
+    var _listRowHasSeparatorGuides: MutableState<Bool>? {
+        get { builtinValue(key: "_listRowHasSeparatorGuides", defaultValue: { nil }) as! MutableState<Bool>? }
+        set { setBuiltinValue(key: "_listRowHasSeparatorGuides", value: newValue, defaultValue: { nil }) }
     }
 
     var _listItemTextInputFocused: MutableState<Bool>? {
@@ -824,9 +844,10 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_layoutImplementationVersion", value: newValue, defaultValue: { 2 }) }
     }
 
-    var _lineLimitReservesSpace: Bool? {
-        get { builtinValue(key: "_lineLimitReservesSpace", defaultValue: { nil }) as! Bool? }
-        set { setBuiltinValue(key: "_lineLimitReservesSpace", value: newValue, defaultValue: { nil }) }
+    /// The minimum number of lines set by a range-based `lineLimit` or `lineLimit(_:reservesSpace:)`.
+    var _lineLimitMinimum: Int? {
+        get { builtinValue(key: "_lineLimitMinimum", defaultValue: { nil }) as! Int? }
+        set { setBuiltinValue(key: "_lineLimitMinimum", value: newValue, defaultValue: { nil }) }
     }
     
     var _listItemTint: Color? {
@@ -857,6 +878,11 @@ extension EnvironmentValues {
     var _material3Button: (@Composable (Material3ButtonOptions) -> Material3ButtonOptions)? {
         get { builtinValue(key: "_material3Button", defaultValue: { nil }) as! (@Composable (Material3ButtonOptions) -> Material3ButtonOptions)? }
         set { setBuiltinValue(key: "_material3Button", value: newValue, defaultValue: { nil }) }
+    }
+
+    var _material3ProgressIndicator: (@Composable (Material3ProgressIndicatorOptions) -> Material3ProgressIndicatorOptions)? {
+        get { builtinValue(key: "_material3ProgressIndicator", defaultValue: { nil }) as! (@Composable (Material3ProgressIndicatorOptions) -> Material3ProgressIndicatorOptions)? }
+        set { setBuiltinValue(key: "_material3ProgressIndicator", value: newValue, defaultValue: { nil }) }
     }
 
     var _material3ColorScheme: (@Composable (androidx.compose.material3.ColorScheme, Bool) -> androidx.compose.material3.ColorScheme)? {
@@ -946,6 +972,11 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_scrollAxes", value: newValue, defaultValue: { Axis.Set(rawValue: 0) }) }
     }
 
+    var _lazyScrollHandoff: LazyScrollHandoff? {
+        get { builtinValue(key: "_lazyScrollHandoff", defaultValue: { nil }) as! LazyScrollHandoff? }
+        set { setBuiltinValue(key: "_lazyScrollHandoff", value: newValue, defaultValue: { nil }) }
+    }
+
     var _scrollContentBackground: Visibility? {
         get { builtinValue(key: "_scrollContentBackground", defaultValue: { nil }) as! Visibility? }
         set { setBuiltinValue(key: "_scrollContentBackground", value: newValue, defaultValue: { nil }) }
@@ -956,6 +987,35 @@ extension EnvironmentValues {
         set { setBuiltinValue(key: "_scrollDisabled", value: newValue, defaultValue: { false }) }
     }
 
+    var _scrollEdgeEffects: ScrollEdgeEffects? {
+        get { builtinValue(key: "_scrollEdgeEffects", defaultValue: { nil }) as! ScrollEdgeEffects? }
+        set { setBuiltinValue(key: "_scrollEdgeEffects", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// The edges where the navigation stack has bars that scroll containers can draw their edge effects beneath.
+    var _scrollEdgeEffectBars: Edge.Set {
+        get { builtinValue(key: "_scrollEdgeEffectBars", defaultValue: { Edge.Set(rawValue: 0) }) as! Edge.Set }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBars", value: newValue, defaultValue: { Edge.Set(rawValue: 0) }) }
+    }
+
+    /// Where the navigation stack's bars are, so that scroll containers can draw their edge effects beneath them.
+    var _scrollEdgeEffectBarBounds: ScrollEdgeEffectBarBounds? {
+        get { builtinValue(key: "_scrollEdgeEffectBarBounds", defaultValue: { nil }) as! ScrollEdgeEffectBarBounds? }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBarBounds", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// The navigation stack's floating top bar, whose slide layouts reaching beneath it undo to stay in place.
+    var _floatingTopBar: FloatingBar? {
+        get { builtinValue(key: "_floatingTopBar", defaultValue: { nil }) as! FloatingBar? }
+        set { setBuiltinValue(key: "_floatingTopBar", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// The nearest background style, which scroll edge effects wash content toward.
+    var _scrollEdgeEffectBackground: ShapeStyle? {
+        get { builtinValue(key: "_scrollEdgeEffectBackground", defaultValue: { nil }) as! ShapeStyle? }
+        set { setBuiltinValue(key: "_scrollEdgeEffectBackground", value: newValue, defaultValue: { nil }) }
+    }
+
     var _scrollIndicatorVisibility: ScrollIndicatorVisibility {
         get { builtinValue(key: "_scrollIndicatorVisibility", defaultValue: { ScrollIndicatorVisibility.automatic }) as! ScrollIndicatorVisibility }
         set { setBuiltinValue(key: "_scrollIndicatorVisibility", value: newValue, defaultValue: { ScrollIndicatorVisibility.automatic }) }
@@ -964,6 +1024,18 @@ extension EnvironmentValues {
     var _scrollTargetBehavior: ScrollTargetBehavior? {
         get { builtinValue(key: "_scrollTargetBehavior", defaultValue: { nil }) as! ScrollTargetBehavior? }
         set { setBuiltinValue(key: "_scrollTargetBehavior", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// Called by the nearest scroll container as its geometry changes.
+    var _onScrollGeometryChange: ((ScrollGeometry) -> Void)? {
+        get { builtinValue(key: "_onScrollGeometryChange", defaultValue: { nil }) as! ((ScrollGeometry) -> Void)? }
+        set { setBuiltinValue(key: "_onScrollGeometryChange", value: newValue, defaultValue: { nil }) }
+    }
+
+    /// Called by the nearest scroll container as its scroll phase changes.
+    var _onScrollPhaseChange: ((ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void)? {
+        get { builtinValue(key: "_onScrollPhaseChange", defaultValue: { nil }) as! ((ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void)? }
+        set { setBuiltinValue(key: "_onScrollPhaseChange", value: newValue, defaultValue: { nil }) }
     }
 
     var _scrollPosition: Binding<ScrollPosition>? {
