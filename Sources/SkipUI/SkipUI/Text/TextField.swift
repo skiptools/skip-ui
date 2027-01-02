@@ -1,22 +1,37 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardActionScope
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material.ContentAlpha
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -26,14 +41,20 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
 #endif
 
 // SKIP @bridge
@@ -44,6 +65,13 @@ public struct TextField : View, Renderable {
     let prompt: Text?
     let isSecure: Bool
     let axis: Axis
+    /// Whether `text` is a value rendered by a format (`TextField(value:format:)`). Such a binding
+    /// reads back the formatted value rather than what was typed ("7." reads "7", an emptied
+    /// field reads the last value), so while the field has focus it keeps the typed text and
+    /// follows the binding only when the value changes from outside the field. When focus leaves
+    /// the field, including on submit, it shows the binding's formatted value and, as SwiftUI
+    /// does, writes that text back, so a format that drops precision leaves the value it shows.
+    let formatsValue: Bool
 
     public init(text: Binding<String>, selection: Binding<TextSelection?>? = nil, prompt: Text? = nil, isSecure: Bool = false, axis: Axis = Axis.horizontal, @ViewBuilder label: () -> any View) {
         self.text = text
@@ -52,16 +80,23 @@ public struct TextField : View, Renderable {
         self.prompt = prompt
         self.isSecure = isSecure
         self.axis = axis
+        self.formatsValue = false
     }
 
     // SKIP @bridge
     public init(getText: @escaping () -> String, setText: @escaping (String) -> Void, getSelection: @escaping () -> TextSelection?, setSelection: @escaping (TextSelection?) -> Void, prompt: Text?, isSecure: Bool, bridgedAxis: Int, bridgedLabel: any View) {
+        self.init(getText: getText, setText: setText, getSelection: getSelection, setSelection: setSelection, prompt: prompt, isSecure: isSecure, formatsValue: false, bridgedAxis: bridgedAxis, bridgedLabel: bridgedLabel)
+    }
+
+    // SKIP @bridge
+    public init(getText: @escaping () -> String, setText: @escaping (String) -> Void, getSelection: @escaping () -> TextSelection?, setSelection: @escaping (TextSelection?) -> Void, prompt: Text?, isSecure: Bool, formatsValue: Bool, bridgedAxis: Int, bridgedLabel: any View) {
         self.text = Binding(get: getText, set: setText)
         self.selection = Binding(get: getSelection, set: setSelection)
         self.label = ComposeBuilder.from { bridgedLabel }
         self.prompt = prompt
         self.isSecure = isSecure
         self.axis = Axis(rawValue: bridgedAxis) ?? Axis.horizontal
+        self.formatsValue = formatsValue
     }
 
     public init(_ title: String, text: Binding<String>, selection: Binding<TextSelection?>? = nil, prompt: Text? = nil, axis: Axis = Axis.horizontal) {
@@ -92,13 +127,26 @@ public struct TextField : View, Renderable {
         let currentSelection = selection?.wrappedValue?.asComposeTextRange()
         let defaultTextFieldValue = TextFieldValue(text: currentText, selection: TextRange(currentText.count))
         let textFieldValue = remember { mutableStateOf(defaultTextFieldValue) }
+        // For a field that formats a value (see `formatsValue`): whether it has focus, and the
+        // binding's text as read back after the field's own last edit.
+        let isEditing = remember { mutableStateOf(false) }
+        let editedBindingText = remember { mutableStateOf<String?>(nil) }
         var currentTextFieldValue = textFieldValue.value
         
         // If the text has been updated externally, use the default value for the current text,
         // which also places the cursor at the end. This mimics SwiftUI behavior for external modifications,
         // such as when applying formatting to the user input.
-        if currentTextFieldValue.text != currentText {
+        let keepsTypedText = formatsValue && isEditing.value && editedBindingText.value == currentText
+        let isExternalChange = currentTextFieldValue.text != currentText && !keepsTypedText
+        if isExternalChange {
             currentTextFieldValue = defaultTextFieldValue
+            if formatsValue {
+                SideEffect {
+                    // The field now shows the binding, so no earlier edit can keep its text.
+                    textFieldValue.value = defaultTextFieldValue
+                    editedBindingText.value = nil
+                }
+            }
         }
         
         // If the selection has been updated externally, update just the selection value.
@@ -125,6 +173,17 @@ public struct TextField : View, Renderable {
                 listItemTextInputFocused.value = $0.hasFocus
             }
         }
+        if formatsValue {
+            // Submitting clears focus too (see `KeyboardActions` and the Enter handler below).
+            baseModifier = baseModifier.onFocusChanged {
+                if isEditing.value && !$0.hasFocus {
+                    // "1.2" with no fraction digits reads "1", and the value becomes 1.
+                    let shownText = text.wrappedValue
+                    text.wrappedValue = shownText
+                }
+                isEditing.value = $0.hasFocus
+            }
+        }
         if !isVertical {
             baseModifier = baseModifier.onPreviewKeyEvent { keyEvent in
                 if keyEvent.type == KeyEventType.KeyDown &&
@@ -138,35 +197,140 @@ public struct TextField : View, Renderable {
                 return false
             }
         }
-        // `lineLimit` caps a vertical field's growth; `reservesSpace` makes it start at that height.
-        let lineLimit = EnvironmentValues.shared.lineLimit
-        let maxLines = isVertical ? (lineLimit ?? Int.max) : 1
-        let minLines = isVertical && EnvironmentValues.shared._lineLimitReservesSpace == true ? (lineLimit ?? 1) : 1
+        // A vertical field grows with its text from the `lineLimit` minimum (a range's lower bound, or the limit
+        // itself with `reservesSpace`) up to its maximum.
+        let maxLines = isVertical ? max(1, EnvironmentValues.shared.lineLimit ?? Int.max) : 1
+        let minLines = isVertical ? min(max(1, EnvironmentValues.shared._lineLimitMinimum ?? 1), maxLines) : 1
+        let placeholderLayout = remember { mutableStateOf(nil as TextLayoutResult?) }
+        let emptyCursorX = remember { mutableStateOf(Float(0.0)) }
         var options = Material3TextFieldOptions(value: currentTextFieldValue, onValueChange: { value in
             text.wrappedValue = value.text
+            if formatsValue {
+                editedBindingText.value = text.wrappedValue
+            }
             selection?.wrappedValue = TextSelection(range: value.selection.start..<value.selection.end)
             textFieldValue.value = value
         }, placeholder: {
-            Self.Placeholder(prompt: prompt ?? label, context: contentContext)
+            Self.Placeholder(prompt: prompt ?? label, context: contentContext, onTextLayout: {
+                placeholderLayout.value = $0
+            })
         }, modifier: baseModifier, textStyle: alignedTextStyle, enabled: EnvironmentValues.shared.isEnabled, singleLine: !isVertical, visualTransformation: visualTransformation, keyboardOptions: keyboardOptions, keyboardActions: keyboardActions, maxLines: maxLines, minLines: minLines, shape: OutlinedTextFieldDefaults.shape, colors: colors)
         if let updateOptions = EnvironmentValues.shared._material3TextField {
             options = updateOptions(options)
         }
-        if let tfContentPadding = EnvironmentValues.shared._textFieldContentPadding {
+        // A plain field has no padding around its text, as in SwiftUI.
+        let isPlain = EnvironmentValues.shared._textFieldStyle == TextFieldStyle.plain
+        let tfContentPadding = EnvironmentValues.shared._textFieldContentPadding ?? (isPlain ? EdgeInsets() : nil)
+        if tfContentPadding != nil || (options.singleLine && options.label == nil && !isSecure) {
+            let contentPadding = tfContentPadding?.asPaddingValues() ?? OutlinedTextFieldDefaults.contentPadding()
+            let fieldModifier = tfContentPadding == nil ? options.modifier.defaultMinSize(minWidth: OutlinedTextFieldDefaults.MinWidth, minHeight: OutlinedTextFieldDefaults.MinHeight) : options.modifier
             let interactionSource = options.interactionSource ?? remember { MutableInteractionSource() }
-            let cursorColor = (EnvironmentValues.shared._tint ?? Color.primary).colorImpl()
+            let isFocused = interactionSource.collectIsFocusedAsState()
+            let showTruncatedText = !isFocused.value && options.singleLine && !options.value.text.isEmpty && !isSecure && options.visualTransformation == VisualTransformation.None
+            LaunchedEffect(showTruncatedText, options.value.text) {
+                if showTruncatedText && selection == nil {
+                    textFieldValue.value = options.value.copy(selection: TextRange(0))
+                }
+            }
+            let cursorColor = (EnvironmentValues.shared._tint ?? Color.accentColor).colorImpl()
             // Unlike `OutlinedTextField`, `BasicTextField` colors its text solely from the text style, so
             // fold in the foreground color that `styleInfo` hands back separately from the style itself.
             let entryColor = Self.textColor(styleInfo: styleInfo, enabled: options.enabled)
             let entryTextStyle = entryColor == androidx.compose.ui.graphics.Color.Unspecified ? options.textStyle : options.textStyle.copy(color: entryColor)
-            BasicTextField(value: options.value, onValueChange: options.onValueChange, modifier: options.modifier, enabled: options.enabled, readOnly: options.readOnly, textStyle: entryTextStyle, keyboardOptions: options.keyboardOptions, keyboardActions: options.keyboardActions, singleLine: options.singleLine, maxLines: options.maxLines, minLines: options.minLines, visualTransformation: options.visualTransformation, interactionSource: interactionSource, cursorBrush: SolidColor(cursorColor), decorationBox: { innerTextField in
-                OutlinedTextFieldDefaults.DecorationBox(value: options.value.text, visualTransformation: options.visualTransformation, innerTextField: innerTextField, placeholder: options.placeholder, label: options.label, leadingIcon: options.leadingIcon, trailingIcon: options.trailingIcon, prefix: options.prefix, suffix: options.suffix, supportingText: options.supportingText, singleLine: options.singleLine, enabled: options.enabled, isError: options.isError, interactionSource: interactionSource, colors: options.colors, contentPadding: tfContentPadding.asPaddingValues(), container: {
+            let density = LocalDensity.current
+            var cursorOffset = 0.dp
+            if options.singleLine && options.value.text.isEmpty && !isSecure && options.visualTransformation == VisualTransformation.None,
+                let layout = placeholderLayout.value {
+                let gap = layout.getParagraphDirection(0) == ResolvedTextDirection.Rtl ? 2.dp : -2.dp
+                cursorOffset = with(density) { (layout.getCursorRect(0).left - emptyCursorX.value).toDp() } + gap
+            }
+            let decorationBox: @Composable (@Composable () -> Void) -> Void = { innerTextField in
+                OutlinedTextFieldDefaults.DecorationBox(value: options.value.text, visualTransformation: options.visualTransformation, innerTextField: {
+                    Box {
+                        Box(modifier: Modifier.fillMaxWidth().absoluteOffset(x: cursorOffset).alpha(showTruncatedText ? Float(0.0) : Float(1.0)), propagateMinConstraints: true) {
+                            innerTextField()
+                        }
+                        if showTruncatedText {
+                            androidx.compose.material3.Text(text: options.value.text, modifier: Modifier.fillMaxWidth().clearAndSetSemantics {}, style: entryTextStyle, maxLines: 1, softWrap: false, overflow: TextOverflow.Ellipsis)
+                        }
+                    }
+                }, placeholder: options.placeholder, label: options.label, leadingIcon: options.leadingIcon, trailingIcon: options.trailingIcon, prefix: options.prefix, suffix: options.suffix, supportingText: options.supportingText, singleLine: options.singleLine, enabled: options.enabled, isError: options.isError, interactionSource: interactionSource, colors: options.colors, contentPadding: contentPadding, container: {
                     OutlinedTextFieldDefaults.Container(enabled: options.enabled, isError: options.isError, interactionSource: interactionSource, colors: options.colors, shape: options.shape)
                 })
-            })
+            }
+            if options.singleLine && !isSecure && options.visualTransformation == VisualTransformation.None {
+                Self.RenderSingleLineField(options: options, modifier: fieldModifier, textStyle: entryTextStyle, interactionSource: interactionSource, cursorColor: cursorColor, decorationBox: decorationBox, onTextLayout: {
+                    if options.value.text.isEmpty {
+                        emptyCursorX.value = $0.getCursorRect(0).left
+                    }
+                })
+            } else {
+                BasicTextField(value: options.value, onValueChange: options.onValueChange, modifier: fieldModifier, enabled: options.enabled, readOnly: options.readOnly, textStyle: entryTextStyle, keyboardOptions: options.keyboardOptions, keyboardActions: options.keyboardActions, singleLine: options.singleLine, maxLines: options.maxLines, minLines: options.minLines, visualTransformation: options.visualTransformation, interactionSource: interactionSource, cursorBrush: SolidColor(cursorColor), onTextLayout: {
+                    if options.value.text.isEmpty {
+                        emptyCursorX.value = $0.getCursorRect(0).left
+                    }
+                }, decorationBox: decorationBox)
+            }
         } else {
             OutlinedTextField(value: options.value, onValueChange: options.onValueChange, modifier: options.modifier, enabled: options.enabled, readOnly: options.readOnly, textStyle: options.textStyle, label: options.label, placeholder: options.placeholder, leadingIcon: options.leadingIcon, trailingIcon: options.trailingIcon, prefix: options.prefix, suffix: options.suffix, supportingText: options.supportingText, isError: options.isError, visualTransformation: options.visualTransformation, keyboardOptions: options.keyboardOptions, keyboardActions: options.keyboardActions, singleLine: options.singleLine, maxLines: options.maxLines, minLines: options.minLines, interactionSource: options.interactionSource, shape: options.shape, colors: options.colors)
         }
+    }
+
+    @Composable private static func RenderSingleLineField(options: Material3TextFieldOptions, modifier: Modifier, textStyle: TextStyle, interactionSource: MutableInteractionSource, cursorColor: androidx.compose.ui.graphics.Color, decorationBox: @Composable (@Composable () -> Void) -> Void, onTextLayout: (TextLayoutResult) -> Void) {
+        // Use the state-based editor for cursor and selection-handle auto-scrolling.
+        let state = remember { TextFieldState(initialText: options.value.text, initialSelection: options.value.selection) }
+        let scrollState = rememberScrollState()
+        let isFocused = interactionSource.collectIsFocusedAsState()
+        LaunchedEffect(isFocused.value, options.value.text) {
+            if !isFocused.value {
+                scrollState.scrollTo(0)
+            }
+        }
+        let lastValue = remember { mutableStateOf(options.value) }
+        let onValueChange = rememberUpdatedState(options.onValueChange)
+        SideEffect {
+            if options.value != lastValue.value {
+                state.edit {
+                    if state.text.toString() != options.value.text {
+                        replace(0, length, options.value.text)
+                    }
+                    selection = options.value.selection
+                }
+                lastValue.value = options.value
+            }
+        }
+        LaunchedEffect(state) {
+            snapshotFlow { TextFieldValue(text: state.text.toString(), selection: state.selection, composition: state.composition) }.collect { value in
+                if value != lastValue.value {
+                    lastValue.value = value
+                    onValueChange.value(value)
+                }
+            }
+        }
+        let onKeyboardAction = KeyboardActionHandler { performDefaultAction in
+            var action = options.keyboardActions.onDone
+            switch options.keyboardOptions.imeAction {
+            case ImeAction.Default, ImeAction.Done: break
+            case ImeAction.Go: action = options.keyboardActions.onGo
+            case ImeAction.Next: action = options.keyboardActions.onNext
+            case ImeAction.Previous: action = options.keyboardActions.onPrevious
+            case ImeAction.Search: action = options.keyboardActions.onSearch
+            case ImeAction.Send: action = options.keyboardActions.onSend
+            default: action = nil
+            }
+            if let action {
+                action(TextFieldKeyboardActionScope(performDefaultAction: performDefaultAction))
+            } else {
+                performDefaultAction()
+            }
+        }
+        BasicTextField(state: state, modifier: modifier, enabled: options.enabled, readOnly: options.readOnly, textStyle: textStyle, keyboardOptions: options.keyboardOptions, onKeyboardAction: onKeyboardAction, lineLimits: TextFieldLineLimits.SingleLine, scrollState: scrollState, interactionSource: interactionSource, cursorBrush: SolidColor(cursorColor), onTextLayout: { getResult in
+            if let result = getResult() {
+                onTextLayout(result)
+            }
+        }, decorator: TextFieldDecorator { innerTextField in
+            decorationBox(innerTextField)
+        })
     }
 
     @Composable static func textColor(styleInfo: TextStyleInfo, enabled: Bool) -> androidx.compose.ui.graphics.Color {
@@ -192,21 +356,28 @@ public struct TextField : View, Renderable {
             let borderColor = (outline ?? Color.primary.opacity(0.3)).colorImpl()
             if let tint = EnvironmentValues.shared._tint {
                 let tintColor = tint.colorImpl()
-                return OutlinedTextFieldDefaults.colors(focusedTextColor: textColor, unfocusedTextColor: textColor, disabledTextColor: disabledTextColor, cursorColor: tintColor, focusedBorderColor: tintColor, unfocusedBorderColor: borderColor, disabledBorderColor: Color.separator.colorImpl())
+                return OutlinedTextFieldDefaults.colors(focusedTextColor: textColor, unfocusedTextColor: textColor, disabledTextColor: disabledTextColor, cursorColor: tintColor, focusedBorderColor: borderColor, unfocusedBorderColor: borderColor, disabledBorderColor: Color.separator.colorImpl())
             } else {
-                return OutlinedTextFieldDefaults.colors(focusedTextColor: textColor, unfocusedTextColor: textColor, disabledTextColor: disabledTextColor, unfocusedBorderColor: borderColor, disabledBorderColor: Color.separator.colorImpl())
+                return OutlinedTextFieldDefaults.colors(focusedTextColor: textColor, unfocusedTextColor: textColor, disabledTextColor: disabledTextColor, focusedBorderColor: borderColor, unfocusedBorderColor: borderColor, disabledBorderColor: Color.separator.colorImpl())
             }
         }
     }
 
-    @Composable static func Placeholder(prompt: View?, context: ComposeContext) {
+    @Composable static func Placeholder(prompt: View?, context: ComposeContext, onTextLayout: ((TextLayoutResult) -> Void)? = nil) {
         guard let prompt else {
             return
         }
         
         EnvironmentValues.shared.setValues {
-            $0.set_material3Text { options in options.copy(modifier: options.modifier.fillMaxWidth()) }
+            $0.set_material3Text { options in
+                options.copy(modifier: options.modifier.fillMaxWidth(), onTextLayout: { result in
+                    options.onTextLayout?(result)
+                    onTextLayout?(result)
+                })
+            }
             $0.set_foregroundStyle(Color(colorImpl: { Color.primary.colorImpl().copy(alpha: ContentAlpha.disabled) }))
+            // The field's own minLines already reserves the lines; the prompt mustn't reserve them again.
+            $0.set_lineLimitMinimum(nil)
             return ComposeResult.ok
         } in: {
             prompt.Compose(context: context)
@@ -466,6 +637,18 @@ struct OnSubmitState {
 }
 
 #if SKIP
+private final class TextFieldKeyboardActionScope: KeyboardActionScope {
+    private let performDefaultAction: () -> Void
+
+    init(performDefaultAction: @escaping () -> Void) {
+        self.performDefaultAction = performDefaultAction
+    }
+
+    override func defaultKeyboardAction(imeAction: ImeAction) {
+        performDefaultAction()
+    }
+}
+
 /// Create keyboard actions that execute the given submit state.
 func KeyboardActions(submitState: OnSubmitState?, clearFocusWith: FocusManager? = nil) -> KeyboardActions {
     return KeyboardActions(onDone: {

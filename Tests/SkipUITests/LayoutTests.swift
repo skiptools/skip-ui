@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 import XCTest
 import OSLog
@@ -50,6 +49,95 @@ final class LayoutTests: XCSnapshotTestCase {
                 Color.white.frame(width: 4.0, height: 4.0)
             }
         }), """
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . .         . . . .
+        . . . .         . . . .
+        . . . .         . . . .
+        . . . .         . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        """)
+    }
+
+    func testHorizontalViewThatFitsUsesIdealWidthOfAspectRatioCandidate() throws {
+        let result = try render(view: ViewThatFits(in: .horizontal) {
+            Color(red: 1.0, green: 0.0, blue: 0.0)
+                .frame(width: 120.0, height: 60.0)
+                .aspectRatio(2.0, contentMode: .fit)
+            Color(red: 0.0, green: 0.0, blue: 1.0)
+                .frame(width: 20.0, height: 20.0)
+        }.frame(width: 100.0, height: 40.0))
+
+        XCTAssertTrue(result.pixmap.contains("0000FF"), "The blue fallback should be visible")
+        XCTAssertFalse(result.pixmap.contains("FF0000"), "The 120-point preferred view is too wide")
+    }
+
+    func testFixedSizeVerticalScrollViewTakesContentHeight() throws {
+        XCTAssertEqual(try pixmap(content: ZStack {
+            Color.black.frame(width: 12.0, height: 12.0)
+            ScrollView {
+                Color.white.frame(width: 4.0, height: 4.0)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 12.0, height: 12.0)), """
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . .         . . . .
+        . . . .         . . . .
+        . . . .         . . . .
+        . . . .         . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        """)
+    }
+
+    func testFixedSizeVerticalScrollViewInStackLeavesFreeHeightToSpacer() throws {
+        XCTAssertEqual(try pixmap(content: ZStack {
+            Color.black.frame(width: 12.0, height: 12.0)
+            VStack(spacing: 0.0) {
+                ScrollView {
+                    Color.white.frame(width: 4.0, height: 4.0)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Color.white.frame(width: 8.0, height: 2.0)
+                Spacer(minLength: 0.0)
+            }
+        }
+        .frame(width: 12.0, height: 12.0)), """
+        . . . .         . . . .
+        . . . .         . . . .
+        . . . .         . . . .
+        . . . .         . . . .
+        . .                 . .
+        . .                 . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        . . . . . . . . . . . .
+        """)
+    }
+
+    func testFixedSizeHorizontalScrollViewTakesContentWidth() throws {
+        XCTAssertEqual(try pixmap(content: ZStack {
+            Color.black.frame(width: 12.0, height: 12.0)
+            ScrollView(.horizontal) {
+                Color.white.frame(width: 4.0, height: 4.0)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .frame(width: 12.0, height: 12.0)), """
         . . . . . . . . . . . .
         . . . . . . . . . . . .
         . . . . . . . . . . . .
@@ -366,9 +454,32 @@ final class LayoutTests: XCSnapshotTestCase {
             throw XCTSkip("fails on Android")
         }
 
-        XCTAssertEqual(try render(compact: 2, view: ZStack {
+        let view = ZStack {
             Text("T").foregroundColor(Color.white)
-        }.background(Color.black)).pixmap,
+        }.background(Color.black)
+
+        #if os(macOS)
+        // macOS versions vary in how brightly they render the crossbar of the T.
+        XCTAssertEqual(try pixmap(brightness: 0.25, content: view), """
+        . . . . . . . . .
+        . . . . . . . . .
+        . . . . . . . . .
+                        .
+                        .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . .     . . . .
+        . . . . . . . . .
+        . . . . . . . . .
+        . . . . . . . . .
+        """)
+        #else
+        XCTAssertEqual(try render(compact: 2, view: view).pixmap,
         plaf("""
         00 00 00 00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00 00 00 00
@@ -391,23 +502,6 @@ final class LayoutTests: XCSnapshotTestCase {
         00 00 00 00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00 00 00 00
-        """, macos: """
-        00 00 00 00 00 00 00 00 00
-        00 00 00 00 00 00 00 00 00
-        00 00 00 00 00 00 00 00 00
-        53 92 92 92 92 92 92 76 00
-        8F F6 F6 FF FF F6 F6 C9 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A8 E5 00 00 00 00
-        00 00 00 A2 E0 00 00 00 00
-        00 00 00 00 00 00 00 00 00
-        00 00 00 00 00 00 00 00 00
-        00 00 00 00 00 00 00 00 00
         """, android: """
         00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00
@@ -445,6 +539,7 @@ final class LayoutTests: XCSnapshotTestCase {
         00 00 00 00 00 00 00 00
         00 00 00 00 00 00 00 00
         """))
+        #endif
     }
 
     func testZStackSquareBottomTrailing() throws {
@@ -629,27 +724,122 @@ final class LayoutTests: XCSnapshotTestCase {
     }
 
     func testFrameMaxWidthRespectsParentBounds() throws {
-        // Skip on Android until the layout issue is fixed
-        // See: https://github.com/skiptools/skip-ui/issues/339
-        #if SKIP
-        throw XCTSkip("Android: .frame(maxWidth:) may expand beyond parent bounds")
-        #endif
-        
         // Create a black container (width: 12), put a white rectangle inside with
         // maxWidth: 20 (larger than parent), and add a red border.
         // Expected: The white rectangle should be constrained to width 12 (parent bounds).
+        // The outer frame bounds the ZStack, which would otherwise be offered the whole window on Android.
         XCTAssertEqual(try pixmap(content: ZStack {
             Color.black.frame(width: 12.0, height: 6.0)
             Color.white
                 .frame(maxWidth: 20.0, maxHeight: 4.0)
                 .border(Color.red, width: 1)
-        }), """
+        }
+        .frame(width: 12.0, height: 6.0)), """
         . . . . . . . . . . . .
         . . . . . . . . . . . .
         .                     .
         .                     .
         . . . . . . . . . . . .
         . . . . . . . . . . . .
+        """)
+    }
+
+    func testFrameMaxHeightRespectsParentBounds() throws {
+        // The white rectangle's parent is 6x12, inside a 6x16 black container that shows any overflow.
+        XCTAssertEqual(try pixmap(content: ZStack {
+            Color.black.frame(width: 6.0, height: 16.0)
+            Color.white
+                .frame(maxWidth: 4.0, maxHeight: 20.0)
+                .border(Color.red, width: 1)
+                .frame(width: 6.0, height: 12.0)
+        }
+        .frame(width: 6.0, height: 16.0)), """
+        . . . . . .
+        . . . . . .
+        . . . . . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . .     . .
+        . . . . . .
+        . . . . . .
+        . . . . . .
+        """)
+    }
+
+    func testFrameMinMaxRespectsParentBounds() throws {
+        // A min below the parent's size doesn't let max exceed it either.
+        XCTAssertEqual(try pixmap(content: ZStack {
+            Color.black.frame(width: 16.0, height: 10.0)
+            Color.white
+                .frame(minWidth: 2.0, maxWidth: 20.0, minHeight: 2.0, maxHeight: 20.0)
+                .border(Color.red, width: 1)
+                .frame(width: 12.0, height: 6.0)
+        }
+        .frame(width: 16.0, height: 10.0)), """
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . .                     . . .
+        . . .                     . . .
+        . . .                     . . .
+        . . .                     . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        """)
+    }
+
+    func testFrameMaxCentersHuggingChild() throws {
+        // The max frame's parent is 12x6. Its 4x2 child isn't stretched to it.
+        XCTAssertEqual(try pixmap(content: ZStack {
+            Color.black.frame(width: 16.0, height: 10.0)
+            HStack(spacing: 0.0) {
+                Color.white.frame(width: 4.0, height: 2.0)
+            }
+            .background(Color.white)
+            .frame(maxWidth: 20.0, maxHeight: 20.0)
+            .frame(width: 12.0, height: 6.0)
+        }
+        .frame(width: 16.0, height: 10.0)), """
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . .         . . . . . .
+        . . . . . .         . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . .
+        """)
+    }
+
+    func testFrameMinExceedingParentBoundsIsCentered() throws {
+        // The white rectangle's parent is 12x2: its min size wins, and it overflows equally on each side.
+        XCTAssertEqual(try pixmap(content: ZStack {
+            Color.black.frame(width: 24.0, height: 10.0)
+            Color.white
+                .frame(minWidth: 20.0, maxWidth: 30.0, minHeight: 6.0, maxHeight: 12.0)
+                .frame(width: 12.0, height: 2.0)
+        }
+        .frame(width: 24.0, height: 10.0)), """
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . .                                         . .
+        . .                                         . .
+        . .                                         . .
+        . .                                         . .
+        . .                                         . .
+        . .                                         . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
         """)
     }
 

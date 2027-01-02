@@ -1,24 +1,39 @@
 // Copyright 2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 package skip.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
@@ -34,6 +49,33 @@ class RenderingRegressionTests {
 
     @Before fun resetAnimationProvenance() {
         Animation.resetRecentWithAnimationForTesting()
+    }
+
+    @Test fun gradientBrushesRefreshWhenResolvedColorsChange() {
+        val dark = mutableStateOf(false)
+        val gradient = Gradient(colors = skip.lib.arrayOf(Color.background, Color.clear))
+        val styles = listOf(
+            LinearGradient(gradient, UnitPoint.top, UnitPoint.bottom),
+            EllipticalGradient(gradient),
+            RadialGradient(gradient, UnitPoint.center, 0.0, 100.0),
+            AngularGradient(gradient, UnitPoint.center)
+        )
+        var brushes = emptyList<androidx.compose.ui.graphics.Brush>()
+        rule.setContent {
+            MaterialTheme(colorScheme = if (dark.value) darkColorScheme() else lightColorScheme()) {
+                val current = styles.map { requireNotNull(it.asBrush(opacity = 1.0, animationContext = null)) }
+                SideEffect { brushes = current }
+            }
+        }
+        for (isDark in listOf(true, false)) {
+            val previous = rule.runOnIdle { brushes }
+            rule.runOnIdle { dark.value = isDark }
+            rule.runOnIdle {
+                styles.indices.forEach { index ->
+                    assertNotSame(styles[index].javaClass.simpleName, previous[index], brushes[index])
+                }
+            }
+        }
     }
 
     /** Returning evaluation must not subscribe the provider's restart scope to its own value. */
@@ -286,6 +328,21 @@ class RenderingRegressionTests {
         rule.onNodeWithTag("boundary").assertHeightIsEqualTo(20.dp)
     }
 
+    @Test fun boundaryPassesMinimumConstraintsToContent() {
+        rule.setContent {
+            val parent = rememberCompositionContext()
+            Box(Modifier.size(200.dp), propagateMinConstraints = true) {
+                AndroidView(factory = { context ->
+                    AndroidCompositionBoundaryComposeView(context, parent) {
+                        Box(Modifier.testTag("constrained-child"))
+                    }
+                })
+            }
+        }
+        rule.onNodeWithTag("constrained-child").assertWidthIsEqualTo(200.dp)
+        rule.onNodeWithTag("constrained-child").assertHeightIsEqualTo(200.dp)
+    }
+
     @Test fun nestedForEachRetainsInnerRowStateInZStack() {
         assertNestedRowsRetainState { content -> ZStack(content = content) }
     }
@@ -296,6 +353,156 @@ class RenderingRegressionTests {
 
     @Test fun nestedForEachRetainsInnerRowStateInVStack() {
         assertNestedRowsRetainState { content -> VStack(content = content) }
+    }
+
+    /** A flexible container re-running as its content expands must not invalidate unchanged readers of its flexible blocks. */
+    @Test fun flexibleContainerExpansionDoesNotInvalidateFlexibleReaders() {
+        val expandWidth = mutableStateOf(false)
+        val expandHeight = mutableStateOf(false)
+        var containerPasses = 0
+        var readerPasses = 0
+        val onReaderCompose: () -> Unit = { readerPasses++ }
+        rule.setContent {
+            Box(Modifier.size(200.dp)) {
+                ComposeFlexibleContainer { modifier ->
+                    SideEffect { containerPasses++ }
+                    Box(modifier.testTag("flexible-container")) {
+                        ReadFlexibleBlocks(onReaderCompose)
+                        ExpandFlexibly(expandWidth, expandHeight)
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag("flexible-container").assertWidthIsEqualTo(10.dp)
+        var initialContainerPasses = 0
+        rule.runOnIdle {
+            assertEquals(1, readerPasses)
+            initialContainerPasses = containerPasses
+            expandWidth.value = true
+        }
+        rule.onNodeWithTag("flexible-container").assertWidthIsEqualTo(200.dp)
+        rule.onNodeWithTag("flexible-container").assertHeightIsEqualTo(10.dp)
+        rule.runOnIdle {
+            assertTrue("The container must re-run to expand", containerPasses > initialContainerPasses)
+            assertEquals("Width expansion must not invalidate a non-expanding reader", 1, readerPasses)
+            initialContainerPasses = containerPasses
+            expandHeight.value = true
+        }
+        rule.onNodeWithTag("flexible-container").assertHeightIsEqualTo(200.dp)
+        rule.runOnIdle {
+            assertTrue("The container must re-run to expand", containerPasses > initialContainerPasses)
+            assertEquals("Height expansion must not invalidate a non-expanding reader", 1, readerPasses)
+        }
+    }
+
+    /** Scrolling a lazy stack must compose newly visible rows only, not recompose rows that stay visible. */
+    @Test fun lazyVStackScrollDoesNotRecomposeVisibleRows() {
+        val compositions = mutableMapOf<Int, Int>()
+        rule.setContent {
+            Box(Modifier.size(100.dp, 200.dp)) {
+                ScrollView(content = {
+                    LazyVStack(spacing = 0.0, content = {
+                        ForEach(0 until 100) { index -> LazyRowCompositionProbe(index, compositions) }
+                    })
+                }).Compose()
+            }
+        }
+        rule.waitForIdle()
+        // Advance the first visible index one row at a time, as a slow drag would.
+        for (index in 1..20) {
+            rule.onNode(hasScrollToIndexAction()).performScrollToIndex(index)
+            rule.waitForIdle()
+        }
+        assertTrue("Rows must have scrolled into view", compositions.containsKey(25))
+        val recomposed = compositions.filterValues { it > 1 }
+        assertTrue("Visible rows must not recompose when the first visible index changes: $recomposed", recomposed.isEmpty())
+    }
+
+    /** The list expands under the status bar after placement. The header must absorb the offset immediately. */
+    @Test fun initialListHeaderExpansionKeepsRowsStationary() {
+        val positions = mutableListOf<Float>()
+        var evaluations = 0
+        val row = object : View, Renderable {
+            @Composable override fun Render(context: ComposeContext) {
+                Box(Modifier.size(20.dp).onGloballyPositioned { positions.add(it.positionInRoot().y) })
+            }
+        }
+        val list = List(content = {
+            ForEach(skip.lib.arrayOf(0), id = { it }) { _ ->
+                object : View {
+                    override fun body(): View {
+                        evaluations++
+                        return row
+                    }
+                }
+            }
+        })
+        rule.setContent {
+            // Match PresentationRoot with both system bars and a list filling the safe area.
+            val bottom = with(LocalDensity.current) { 300.dp.roundToPx().toFloat() }
+            val area = SafeArea(Rect(0f, 0f, 600f, bottom + 20f), Rect(0f, 48f, 600f, bottom), Edge.Set.vertical)
+            EnvironmentValues.shared.setValues({
+                it.set_safeArea(area)
+                it.set_floatingTopBar(null)
+                ComposeResult.ok
+            }) {
+                Box(Modifier.size(200.dp, 300.dp).padding(top = with(LocalDensity.current) { 48.toDp() })) {
+                    list.Compose()
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertTrue("Row positions during header expansion: $positions", positions.size >= 2 && positions.max() - positions.min() <= 1f)
+        assertTrue("Expected one displayed row and at most one ForEach probe, got $evaluations", evaluations in 1..2)
+    }
+
+    @Test fun gainingWindowFocusWithoutKeyboardDoesNotRecomposeListRows() {
+        val focused = mutableStateOf(false)
+        val compositions = mutableMapOf<Int, Int>()
+        rule.setContent {
+            val original = LocalWindowInfo.current
+            val window = remember {
+                object : WindowInfo by original {
+                    override val isWindowFocused get() = focused.value
+                }
+            }
+            CompositionLocalProvider(LocalWindowInfo provides window) {
+                List(data = 0 until 1, id = { it }) { index ->
+                    LazyRowCompositionProbe(index, compositions)
+                }.Compose()
+            }
+        }
+        rule.runOnIdle { focused.value = true }
+        rule.waitForIdle()
+        assertEquals(mapOf(0 to 1), compositions)
+    }
+
+    @Test fun initialListPlacementDoesNotRecomposeVisibleRows() {
+        val compositions = mutableMapOf<Int, Int>()
+        rule.setContent {
+            Box(Modifier.size(200.dp, 300.dp)) {
+                List(data = 0 until 100, id = { it }) { index ->
+                    LazyRowCompositionProbe(index, compositions)
+                }.Compose()
+            }
+        }
+        rule.waitForIdle()
+        assertTrue("Expected several visible rows", compositions.size >= 3)
+        assertTrue("First placement recomposed rows: $compositions", compositions.values.all { it == 1 })
+    }
+
+    /** Laying out row content before the row is placed crashes Compose ("LayoutNode N not found in RectList"). */
+    @Test fun listDoesNotLayOutRowContentBeforePlacingIt() {
+        var placementsForAlignment = 0
+        rule.setContent {
+            Box(Modifier.size(200.dp)) {
+                List(content = {
+                    ForEach(0 until 3) { _ -> ListRowPlacementProbe { placementsForAlignment++ } }
+                }).Compose()
+            }
+        }
+        rule.waitForIdle()
+        assertEquals("Row content must only be laid out when the row is placed", 0, placementsForAlignment)
     }
 
     private fun assertNestedRowsRetainState(stack: (() -> View) -> View) {
@@ -338,6 +545,22 @@ private fun CountUnrelatedComposition(onCompose: () -> Unit) {
     SideEffect(onCompose)
 }
 
+/** A skippable view whose layout reads its container's flexible blocks without expanding. */
+@Composable
+private fun ReadFlexibleBlocks(onCompose: () -> Unit) {
+    Box(Modifier.size(10.dp).flexibleWidth().flexibleHeight())
+    SideEffect(onCompose)
+}
+
+/** Expands along each axis on request, which re-runs the enclosing flexible container. */
+@Composable
+private fun ExpandFlexibly(width: State<Boolean>, height: State<Boolean>) {
+    var modifier: Modifier = Modifier
+    if (width.value) modifier = modifier.flexibleWidth(max = Float.flexibleFill)
+    if (height.value) modifier = modifier.flexibleHeight(max = Float.flexibleFill)
+    Box(modifier)
+}
+
 /** Read an inherited key from a returning provider in a distinct, independently restartable scope. */
 @Composable
 private fun ReadInheritedReturningEnvironment(onValue: (Any?) -> Unit) {
@@ -371,5 +594,29 @@ private class RenderingIdentityProbe(
         val token = remember { Any() }
         SideEffect { tokens[id] = token }
         Box(Modifier.size(20.dp))
+    }
+}
+
+/** A non-skippable row, like a transpiled SwiftUI view, that counts its committed compositions. */
+private class LazyRowCompositionProbe(
+    val index: Int,
+    val compositions: MutableMap<Int, Int>
+): View, Renderable {
+    @Composable override fun Render(context: ComposeContext) {
+        SideEffect { compositions[index] = (compositions[index] ?: 0) + 1 }
+        Box(Modifier.size(20.dp))
+    }
+}
+
+/** Counts placements done only to compute alignment lines, which Compose signals with null coordinates. */
+private class ListRowPlacementProbe(val onPlacementForAlignment: () -> Unit): View, Renderable {
+    @Composable override fun Render(context: ComposeContext) {
+        Layout(modifier = context.modifier, content = { Box(Modifier.size(20.dp)) }) { measurables, constraints ->
+            val placeable = measurables[0].measure(constraints)
+            layout(placeable.width, placeable.height) {
+                if (coordinates == null) onPlacementForAlignment()
+                placeable.place(0, 0)
+            }
+        }
     }
 }

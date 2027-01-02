@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
@@ -7,7 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.awaitDragOrCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +20,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -710,10 +710,13 @@ final class GestureModifier: RenderModifier {
         let layoutCoordinates = remember { mutableStateOf<LayoutCoordinates?>(nil) }
         ret = ret.onGloballyPositioned { layoutCoordinates.value = $0 }
 
-        let tapGestures = rememberUpdatedState(allGestures.filter { $0.isTapGesture })
-        let doubleTapGestures = rememberUpdatedState(allGestures.filter { $0.isDoubleTapGesture })
-        let longPressGestures = rememberUpdatedState(allGestures.filter { $0.isLongPressGesture })
-        if tapGestures.value.size > 0 || doubleTapGestures.value.size > 0 || longPressGestures.value.size > 0 {
+        let tapList = allGestures.filter { $0.isTapGesture }
+        let doubleTapList = allGestures.filter { $0.isDoubleTapGesture }
+        let longPressList = allGestures.filter { $0.isLongPressGesture }
+        let tapGestures = rememberUpdatedState(tapList)
+        let doubleTapGestures = rememberUpdatedState(doubleTapList)
+        let longPressGestures = rememberUpdatedState(longPressList)
+        if tapList.size > 0 || doubleTapList.size > 0 || longPressList.size > 0 {
             ret = ret.pointerInput(true) {
                 let onDoubleTap: ((Offset) -> Void)?
                 if doubleTapGestures.value.size > 0 {
@@ -751,12 +754,13 @@ final class GestureModifier: RenderModifier {
             }
         }
 
-        let dragGestures = rememberUpdatedState(normalGestures.filter { $0.isDragGesture })
-        if dragGestures.value.size > 0 {
+        let dragList = normalGestures.filter { $0.isDragGesture }
+        let dragGestures = rememberUpdatedState(dragList)
+        if dragList.size > 0 {
             let dragOffsetX = remember { mutableStateOf(Float(0.0)) }
             let dragOffsetY = remember { mutableStateOf(Float(0.0)) }
             let dragPositionPx = remember { mutableStateOf(Offset(x: Float(0.0), y: Float(0.0))) }
-            let noMinimumDistance = dragGestures.value.any { $0.minimumDistance <= 0.0 }
+            let noMinimumDistance = dragList.any { $0.minimumDistance <= 0.0 }
             let scrollAxes = EnvironmentValues.shared._scrollAxes
             ret = ret.pointerInput(scrollAxes) {
                 let onDrag: (PointerInputChange, Offset) -> Void = { change, offsetPx in
@@ -778,7 +782,14 @@ final class GestureModifier: RenderModifier {
                         dragGesture.onDragChange(location: location, translation: translation)
                     }
                 }
-                let onDragEnd: () -> Void = {
+                let onDragEnd: (PointerInputChange?) -> Void = { change in
+                    if let change {
+                        // A release can carry movement that was never delivered in a move event.
+                        let delta = change.positionChangeIgnoreConsumed()
+                        dragOffsetX.value += (with(density) { delta.x.toDp() }).value
+                        dragOffsetY.value += (with(density) { delta.y.toDp() }).value
+                        dragPositionPx.value = change.position
+                    }
                     let translation = CGSize(width: CGFloat(dragOffsetX.value), height: CGFloat(dragOffsetY.value))
                     dragOffsetX.value = Float(0.0)
                     dragOffsetY.value = Float(0.0)
@@ -793,16 +804,17 @@ final class GestureModifier: RenderModifier {
                         dragGesture.onDragEnd(location: location, translation: translation)
                     }
                 }
-                detectDragGesturesWithScrollAxes(onDrag: onDrag, onDragEnd: onDragEnd, onDragCancel: onDragEnd, shouldAwaitTouchSlop: { !noMinimumDistance }, scrollAxes: scrollAxes)
+                detectDragGesturesWithScrollAxes(onDrag: onDrag, onDragEnd: onDragEnd, onDragCancel: { onDragEnd(nil) }, shouldAwaitTouchSlop: { !noMinimumDistance }, scrollAxes: scrollAxes)
             }
         }
 
-        let simultaneousDragGestures = rememberUpdatedState(simultaneousGestures.filter { $0.isDragGesture })
-        if simultaneousDragGestures.value.size > 0 {
+        let simultaneousDragList = simultaneousGestures.filter { $0.isDragGesture }
+        let simultaneousDragGestures = rememberUpdatedState(simultaneousDragList)
+        if simultaneousDragList.size > 0 {
             let dragOffsetX = remember { mutableStateOf(Float(0.0)) }
             let dragOffsetY = remember { mutableStateOf(Float(0.0)) }
             let dragPositionPx = remember { mutableStateOf(Offset(x: Float(0.0), y: Float(0.0))) }
-            let noMinimumDistance = simultaneousDragGestures.value.any { $0.minimumDistance <= 0.0 }
+            let noMinimumDistance = simultaneousDragList.any { $0.minimumDistance <= 0.0 }
             ret = ret.pointerInput(true) {
                 let onDrag: (PointerInputChange, Offset) -> Void = { change, offsetPx in
                     let offsetX = with(density) { offsetPx.x.toDp() }
@@ -823,7 +835,14 @@ final class GestureModifier: RenderModifier {
                         dragGesture.onDragChange(location: location, translation: translation)
                     }
                 }
-                let onDragEnd: () -> Void = {
+                let onDragEnd: (PointerInputChange?) -> Void = { change in
+                    if let change {
+                        // A release can carry movement that was never delivered in a move event.
+                        let delta = change.positionChangeIgnoreConsumed()
+                        dragOffsetX.value += (with(density) { delta.x.toDp() }).value
+                        dragOffsetY.value += (with(density) { delta.y.toDp() }).value
+                        dragPositionPx.value = change.position
+                    }
                     let translation = CGSize(width: CGFloat(dragOffsetX.value), height: CGFloat(dragOffsetY.value))
                     dragOffsetX.value = Float(0.0)
                     dragOffsetY.value = Float(0.0)
@@ -838,13 +857,15 @@ final class GestureModifier: RenderModifier {
                         dragGesture.onDragEnd(location: location, translation: translation)
                     }
                 }
-                detectSimultaneousDragGestures(onDrag: onDrag, onDragEnd: onDragEnd, onDragCancel: onDragEnd, shouldAwaitTouchSlop: { !noMinimumDistance })
+                detectSimultaneousDragGestures(onDrag: onDrag, onDragEnd: onDragEnd, onDragCancel: { onDragEnd(nil) }, shouldAwaitTouchSlop: { !noMinimumDistance })
             }
         }
 
-        let magnifyGestures = rememberUpdatedState(allGestures.filter { $0.isMagnifyGesture })
-        let rotateGestures = rememberUpdatedState(allGestures.filter { $0.isRotateGesture })
-        if magnifyGestures.value.size > 0 || rotateGestures.value.size > 0 {
+        let magnifyList = allGestures.filter { $0.isMagnifyGesture }
+        let rotateList = allGestures.filter { $0.isRotateGesture }
+        let magnifyGestures = rememberUpdatedState(magnifyList)
+        let rotateGestures = rememberUpdatedState(rotateList)
+        if magnifyList.size > 0 || rotateList.size > 0 {
             let magnification = remember { mutableStateOf(Float(1.0)) }
             let rotation = remember { mutableStateOf(Float(0.0)) }
             let panOffsetX = remember { mutableStateOf(Float(0.0)) }
@@ -918,8 +939,8 @@ final class GestureModifier: RenderModifier {
 }
 
 // This is an adaptation of the internal Compose function here: https://cs.android.com/androidx/platform/frameworks/support/+/androidx-main:compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/gestures/DragGestureDetector.kt
-// SKIP DECLARE: suspend fun PointerInputScope.detectDragGesturesWithScrollAxes(onDrag: (PointerInputChange, Offset) -> Unit, onDragEnd: () -> Unit, onDragCancel: () -> Unit, shouldAwaitTouchSlop: () -> Boolean, scrollAxes: Axis.Set)
-func detectDragGesturesWithScrollAxes(onDragEnd: () -> Void, onDragCancel: () -> Void, onDrag: (PointerInputChange, Offset) -> Void, shouldAwaitTouchSlop: () -> Bool, scrollAxes: Axis.Set) {
+// SKIP DECLARE: suspend fun PointerInputScope.detectDragGesturesWithScrollAxes(onDrag: (PointerInputChange, Offset) -> Unit, onDragEnd: (PointerInputChange?) -> Unit, onDragCancel: () -> Unit, shouldAwaitTouchSlop: () -> Boolean, scrollAxes: Axis.Set)
+func detectDragGesturesWithScrollAxes(onDragEnd: (PointerInputChange?) -> Void, onDragCancel: () -> Void, onDrag: (PointerInputChange, Offset) -> Void, shouldAwaitTouchSlop: () -> Bool, scrollAxes: Axis.Set) {
     var overSlop: Offset
     awaitEachGesture {
         let initialDown = awaitFirstDown(requireUnconsumed: false, pass: PointerEventPass.Initial)
@@ -953,14 +974,20 @@ func detectDragGesturesWithScrollAxes(onDragEnd: () -> Void, onDragCancel: () ->
 
         if let drag {
             onDrag(drag, overSlop)
-            let didCompleteDrag = drag(pointerId: drag.id, onDrag: {
-                onDrag($0, $0.positionChange())
-                $0.consume()
-            })
-            if didCompleteDrag {
-                onDragEnd()
-            } else {
-                onDragCancel()
+            var pointerId = drag.id
+            while true {
+                let change = awaitDragOrCancellation(pointerId)
+                if change == nil {
+                    onDragCancel()
+                    break
+                }
+                if change!.changedToUpIgnoreConsumed() {
+                    onDragEnd(change)
+                    break
+                }
+                onDrag(change!, change!.positionChange())
+                change!.consume()
+                pointerId = change!.id
             }
         }
     }
@@ -968,8 +995,8 @@ func detectDragGesturesWithScrollAxes(onDragEnd: () -> Void, onDragCancel: () ->
 
 // A pure Swift async function is emitted through Async.run, which moves the detector to Dispatchers.Default.
 // Compose pointer input needs this body to stay in the pointerInput coroutine, so declare the direct suspend receiver.
-// SKIP DECLARE: suspend fun PointerInputScope.detectSimultaneousDragGestures(onDrag: (PointerInputChange, Offset) -> Unit, onDragEnd: () -> Unit, onDragCancel: () -> Unit, shouldAwaitTouchSlop: () -> Boolean)
-func detectSimultaneousDragGestures(onDrag: (PointerInputChange, Offset) -> Void, onDragEnd: () -> Void, onDragCancel: () -> Void, shouldAwaitTouchSlop: () -> Bool) {
+// SKIP DECLARE: suspend fun PointerInputScope.detectSimultaneousDragGestures(onDrag: (PointerInputChange, Offset) -> Unit, onDragEnd: (PointerInputChange?) -> Unit, onDragCancel: () -> Unit, shouldAwaitTouchSlop: () -> Boolean)
+func detectSimultaneousDragGestures(onDrag: (PointerInputChange, Offset) -> Void, onDragEnd: (PointerInputChange?) -> Void, onDragCancel: () -> Void, shouldAwaitTouchSlop: () -> Bool) {
     awaitEachGesture {
         let down = awaitFirstDown(requireUnconsumed: false, pass: PointerEventPass.Initial)
         let awaitTouchSlop = shouldAwaitTouchSlop()
@@ -985,7 +1012,7 @@ func detectSimultaneousDragGestures(onDrag: (PointerInputChange, Offset) -> Void
             let change = event.changes.firstOrNull { $0.id == down.id }
             if change == nil {
                 if accepted {
-                    onDragEnd()
+                    onDragEnd(nil)
                 } else {
                     onDragCancel()
                 }
@@ -994,7 +1021,7 @@ func detectSimultaneousDragGestures(onDrag: (PointerInputChange, Offset) -> Void
 
             if change!.changedToUpIgnoreConsumed() {
                 if accepted {
-                    onDragEnd()
+                    onDragEnd(change)
                 } else {
                     onDragCancel()
                 }
