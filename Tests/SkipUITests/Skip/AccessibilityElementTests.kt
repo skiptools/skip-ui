@@ -19,6 +19,18 @@ import org.junit.Test
 class AccessibilityElementTests {
     @get:org.junit.Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun labeledToggleHasOneSwitchAction() {
+        val checked = androidx.compose.runtime.mutableStateOf(false)
+        show(Toggle(LocalizedStringKey("Reminders"), isOn = Binding({ checked.value }, { checked.value = it })))
+        val toggle = rule.onNodeWithText("Reminders")
+        toggle.assertIsOff().assertHasClickAction()
+        assertEquals(androidx.compose.ui.semantics.Role.Switch, toggle.fetchSemanticsNode().config[SemanticsProperties.Role])
+        rule.onAllNodes(isToggleable(), useUnmergedTree = true).assertCountEquals(1)
+        rule.onNodeWithText("Reminders", useUnmergedTree = true).performTouchInput { click() }
+        toggle.assertIsOn()
+        toggle.performClick().assertIsOff()
+    }
+
     @Test fun combineMergesChildText() {
         show(accessibilityElementFixture(children = AccessibilityChildBehavior.combine))
         val element = element(merged = true)

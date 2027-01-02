@@ -5,12 +5,14 @@ import Foundation
 #if SKIP
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.ContentAlpha
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 #endif
 
 // SKIP @bridge
@@ -94,13 +96,13 @@ public struct Toggle : View, Renderable {
         } else {
             let contentContext = context.content()
             ComposeContainer(modifier: context.modifier, fillWidth: true) { modifier in
-                Row(modifier: modifier, verticalAlignment: androidx.compose.ui.Alignment.CenterVertically) {
+                let enabled = EnvironmentValues.shared.isEnabled
+                let rowModifier = modifier.toggleable(value: isOn.wrappedValue, enabled: enabled, role: Role.Switch, onValueChange: { isOn.wrappedValue = $0 })
+                Row(modifier: rowModifier, verticalAlignment: androidx.compose.ui.Alignment.CenterVertically) {
                     Box(modifier: Modifier.weight(Float(1.0))) {
                         label.Compose(context: contentContext)
                     }
-                    PaddingLayout(padding: EdgeInsets(top: -6.0, leading: 0.0, bottom: -6.0, trailing: 0.0), context: context) { context in
-                        Switch(checked: isOn.wrappedValue, onCheckedChange: { isOn.wrappedValue = $0 }, enabled: EnvironmentValues.shared.isEnabled, colors: colors)
-                    }
+                    Switch(checked: isOn.wrappedValue, onCheckedChange: nil, enabled: enabled, colors: colors)
                 }
             }
         }
