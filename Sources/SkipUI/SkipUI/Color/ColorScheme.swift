@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
 import androidx.compose.material3.MaterialTheme
@@ -19,8 +18,12 @@ public enum ColorScheme : Int, CaseIterable, Hashable {
     #if SKIP
     /// Return the color scheme for the current material color scheme.
     @Composable public static func fromMaterialTheme(colorScheme: androidx.compose.material3.ColorScheme = MaterialTheme.colorScheme) -> ColorScheme {
-        // Material3 doesn't have a built-in light vs dark property, so use the luminance of the background
-        return colorScheme.background.luminance() > Float(0.5) ? ColorScheme.light : ColorScheme.dark
+        // Material3 doesn't have a built-in light vs dark property, so use the luminance of the background. A mid-tone
+        // background is also light when it's lighter than its content color and above 0.179, where black and white
+        // text contrast equally
+        let luminance = colorScheme.background.luminance()
+        let isLight = luminance > Float(0.5) || (luminance > Float(0.179) && luminance > colorScheme.onBackground.luminance())
+        return isLight ? ColorScheme.light : ColorScheme.dark
     }
 
     /// Return the material color scheme for this scheme.

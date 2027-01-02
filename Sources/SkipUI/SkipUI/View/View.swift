@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
 import androidx.compose.runtime.Composable
@@ -32,6 +31,7 @@ extension View {
     ///
     /// Calls to `Compose` are added by the transpiler.
     @Composable public func Compose(context: ComposeContext) -> ComposeResult {
+        RecompositionLog.compose(self)
         if let composer = context.composer {
             let composerContext: (Bool) -> ComposeContext = { retain in
                 guard !retain else {
@@ -67,9 +67,14 @@ extension View {
     @Composable public func Evaluate(context: ComposeContext, options: Int) -> kotlin.collections.List<Renderable> {
         if let renderable = self as? Renderable {
             return listOf(self)
+        } else if isAndroidAutoScoped(self, options: options) {
+            return listOf(rememberAndroidViewScope(self, options: options))
         } else {
+            RecompositionLog.body(self)
+            var bodyOptions = EvaluateOptions(options)
+            bodyOptions.isScopeBody = false
             StateTracking.pushBody()
-            let renderables = body.Evaluate(context: context, options: options)
+            let renderables = body.Evaluate(context: context, options: bodyOptions.value)
             StateTracking.popBody()
             return renderables
         }

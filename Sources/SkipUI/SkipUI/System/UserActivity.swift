@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
@@ -48,7 +47,9 @@ extension View {
                 }
             }
 
-            guard let intent = newIntent.value ?? activity.intent else {
+            // A relaunched activity's launch intent was handled in the activity's earlier life.
+            let launchIntent = activity.intent === UIApplication.shared.replayedLaunchIntent ? nil : activity.intent
+            guard let intent = newIntent.value ?? launchIntent else {
                 return ComposeResult.ok
             }
             newIntent.value = nil

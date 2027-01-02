@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
 import androidx.compose.foundation.gestures.FlingBehavior
@@ -10,20 +9,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
@@ -50,10 +46,10 @@ public struct LazyVStack : View, Renderable {
 
     #if SKIP
     @Composable override func Render(context: ComposeContext) {
-        // Let any parent scroll view know about our builtin scrolling. If there is a parent scroll
-        // view that didn't already know, abort and wait for recompose to avoid fatal nested scroll error
         PreferenceValues.shared.contribute(context: context, key: BuiltinScrollAxisSetPreferenceKey.self, value: Axis.Set.vertical)
-        guard !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.vertical) else {
+        let handoff = EnvironmentValues.shared.lazyScrollHandoff(vertical: true)
+        // A matching ScrollView can bound this container during the first measure pass.
+        guard handoff?.scrollsVertical == true || !EnvironmentValues.shared._scrollAxes.contains(Axis.Set.vertical) else {
             return
         }
 
@@ -76,55 +72,42 @@ public struct LazyVStack : View, Renderable {
                 PreferenceValues.shared.contribute(context: context, key: ToolbarPreferenceKey.self, value: ToolbarPreferences(scrollableState: listState, for: [ToolbarPlacement.bottomBar]))
                 PreferenceValues.shared.contribute(context: context, key: TabBarPreferenceKey.self, value: ToolbarBarPreferences(scrollableState: listState))
             }
-            IgnoresSafeAreaLayout(expandInto: [], checkEdges: [.bottom], modifier: modifier, logTag: "LazyVStack") { _, _ in
+            // When scrolling with edge effects, extend beneath the bars of our navigation stack
+            let scrollEdgeEffects = isScrollEnabled ? EnvironmentValues.shared._scrollEdgeEffects : nil
+            let scrollEdgeEffectBars = scrollEdgeEffectBarEdges(scrollEdgeEffects)
+            IgnoresSafeAreaLayout(expandInto: scrollEdgeEffectBars, checkEdges: scrollEdgeEffectCheckEdges(scrollEdgeEffects, bars: scrollEdgeEffectBars), modifier: modifier, logTag: "LazyVStack") { safeAreaExpansion, safeAreaEdges in
+                let barsBeneath = scrollEdgeEffectBarsBeneath(scrollEdgeEffectBars, expansion: safeAreaExpansion)
+                contributeScrollEdgeEffectBars(context: context, effects: scrollEdgeEffects, adjacentEdges: safeAreaEdges)
                 // Integrate with our scroll-to-top and ScrollViewReader
                 PreferenceValues.shared.contribute(context: context, key: ScrollToTopPreferenceKey.self, value: ScrollToTopAction(key: listState) {
                     coroutineScope.launch {
                         listState.animateScrollToItem(0)
                     }
                 })
-                let scrollToID = ScrollToIDAction(key: listState) { id in
-                    if let itemIndex = itemCollector.value.index(for: id) {
-                        coroutineScope.launch {
-                            if Animation.isInWithAnimation {
-                                listState.animateScrollToItem(itemIndex)
-                            } else {
-                                listState.scrollToItem(itemIndex)
-                            }
-                        }
-                    }
-                }
-                PreferenceValues.shared.contribute(context: context, key: ScrollToIDPreferenceKey.self, value: scrollToID)
+                let density = LocalDensity.current.density
+                let driver = remember(listState) { LazyScrollDriver(list: listState, items: itemCollector, density: density) }
+                ScrollDriverEffects(driver, position: EnvironmentValues.shared._scrollPosition, onGeometryChange: EnvironmentValues.shared._onScrollGeometryChange, onPhaseChange: EnvironmentValues.shared._onScrollPhaseChange, context: context)
 
-                // Observe scroll position changes and contribute them via preferences
-                let scrollPositionState = remember { mutableStateOf<ScrollPositionState?>(nil) }
-                let currentItemCollector = rememberUpdatedState(itemCollector.value)
-                LaunchedEffect(listState) {
-                    snapshotFlow { listState.firstVisibleItemIndex }
-                    .distinctUntilChanged()
-                    .collect { index in
-                        let id = currentItemCollector.value.id(for: index)
-                        scrollPositionState.value = ScrollPositionState(id: id)
-                    }
-                }
-                if let scrollPosition = scrollPositionState.value {
-                    PreferenceValues.shared.contribute(context: context, key: ScrollPositionPreferenceKey.self, value: scrollPosition)
-                }
-
+                // When scrolling, the edge effects belong to this container, not to scroll containers in its items
                 EnvironmentValues.shared.setValues {
                     $0.set_scrollTargetBehavior(nil)
+                    $0.clearScrollContainerValues()
+                    if isScrollEnabled {
+                        $0.set_scrollEdgeEffects(nil)
+                    }
                     return ComposeResult.ok
                 } in: {
-                    // Combine contentPadding with contentMargins additively
-                    var contentPadding = EnvironmentValues.shared._contentPadding.asPaddingValues()
-                    if let contentMargins = EnvironmentValues.shared._contentMargins?.asComposePaddingValues(for: .automatic) {
-                        contentPadding = contentPadding.adding(contentMargins)
-                    }
+                    // Compute static padding before applying the measurement-time handoff.
+                    let layoutDensity = LocalDensity.current
+                    let barPadding: PaddingValues? = safeAreaExpansion.top > 0 || safeAreaExpansion.bottom > 0
+                        ? PaddingValues(top: with(layoutDensity) { safeAreaExpansion.top.toDp() }, bottom: with(layoutDensity) { safeAreaExpansion.bottom.toDp() })
+                        : nil
+                    let contentPadding = EnvironmentValues.shared.lazyContentPadding(handoff: handoff, barPadding: barPadding)
                     EnvironmentValues.shared.setValues {
                         $0.set_contentPadding(EdgeInsets())
                         return ComposeResult.ok
                     } in: {
-                    LazyColumn(state: listState, modifier: Modifier.fillMaxWidth(), verticalArrangement: columnArrangement, horizontalAlignment: columnAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
+                    LazyColumn(state: listState, modifier: Modifier.fillMaxWidth().markLazyScrollContent(owner: handoff?.layout, vertical: true).scrollEdgeEffects(scrollEdgeEffects, state: listState, bars: barsBeneath, washColor: scrollEdgeEffectWashColor(), backdrop: scrollEdgeEffectBackdrop()), verticalArrangement: columnArrangement, horizontalAlignment: columnAlignment, contentPadding: contentPadding, userScrollEnabled: isScrollEnabled, flingBehavior: flingBehavior) {
                         itemCollector.value.initialize(
                             startItemIndex: isSearchable ? 1 : 0,
                             item: { renderable, _ in
@@ -132,29 +115,29 @@ public struct LazyVStack : View, Renderable {
                                     renderable.Render(context: context.content(scope: self))
                                 }
                             },
-                            indexedItems: { range, identifier, _, _, _, _, factory in
+                            indexedItems: { range, keys, _, _, _, _, factory in
                                 let count = range.endExclusive - range.start
-                                let key: ((Int) -> String)? = identifier == nil ? nil : { composeBundleString(for: identifier!($0 + range.start)) }
+                                let key: ((Int) -> String)? = keys == nil ? nil : { keys!.key(at: $0) }
                                 items(count: count, key: key) { index in
                                     let scopedContext = context.content(scope: self)
                                     factory(index + range.start, scopedContext).Render(context: scopedContext)
                                 }
                             },
-                            objectItems: { objects, identifier, _, _, _, _, factory in
-                                let key: (Int) -> String = { composeBundleString(for: identifier(objects[$0])) }
+                            objectItems: { objects, keys, _, _, _, _, factory in
+                                let key: (Int) -> String = { keys.key(at: $0) }
                                 items(count: objects.count, key: key) { index in
                                     let scopedContext = context.content(scope: self)
                                     factory(objects[index], scopedContext).Render(context: scopedContext)
                                 }
                             },
-                            objectBindingItems: { objectsBinding, identifier, _, _, _, _, _, factory in
-                                let key: (Int) -> String = { composeBundleString(for: identifier(objectsBinding.wrappedValue[$0])) }
+                            objectBindingItems: { objectsBinding, keys, _, _, _, _, _, factory in
+                                let key: (Int) -> String = { keys.key(at: $0) }
                                 items(count: objectsBinding.wrappedValue.count, key: key) { index in
                                     let scopedContext = context.content(scope: self)
                                     factory(objectsBinding, index, scopedContext).Render(context: scopedContext)
                                 }
                             },
-                            sectionHeader: { content, _ in
+                            sectionHeader: { content, _, _ in
                                 for renderable in content {
                                     item {
                                         renderable.Render(context: context.content(scope: self))

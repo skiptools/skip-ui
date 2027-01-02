@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 #if SKIP
 import androidx.compose.ui.geometry.CornerRadius
@@ -7,7 +6,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.PathHitTester
 import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.PathSegment.Type.Move
+import androidx.compose.ui.graphics.PathSegment.Type.Line
+import androidx.compose.ui.graphics.PathSegment.Type.Quadratic
+import androidx.compose.ui.graphics.PathSegment.Type.Cubic
+import androidx.compose.ui.graphics.PathSegment.Type.Close
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -128,7 +134,44 @@ public struct Path : Shape, Equatable {
     }
 
     public func contains(_ p: CGPoint, eoFill: Bool = false) -> Bool {
+        #if SKIP
+        // Materialize closing edges, including implicit ones, so the hit tester sees
+        // every contour segment. Keep the stored path and its drawing fill type intact.
+        let hitPath = androidx.compose.ui.graphics.Path()
+        var contourStart: Offset? = nil
+        func closeContour() {
+            if let start = contourStart {
+                hitPath.lineTo(start.x, start.y)
+                hitPath.close()
+            }
+        }
+        let iterator = path.iterator()
+        while iterator.hasNext() {
+            let segment = iterator.next()
+            let points = segment.points
+            switch segment.type {
+            case Move:
+                closeContour()
+                contourStart = Offset(x: points[0], y: points[1])
+                hitPath.moveTo(points[0], points[1])
+            case Line:
+                hitPath.lineTo(points[2], points[3])
+            case Quadratic:
+                hitPath.quadraticBezierTo(points[2], points[3], points[4], points[5])
+            case Cubic:
+                hitPath.cubicTo(points[2], points[3], points[4], points[5], points[6], points[7])
+            case Close:
+                closeContour()
+            default:
+                break
+            }
+        }
+        closeContour()
+        hitPath.fillType = eoFill ? PathFillType.EvenOdd : PathFillType.NonZero
+        return PathHitTester(hitPath).contains(Offset(x: Float(p.x), y: Float(p.y)))
+        #else
         return boundingRect.contains(p)
+        #endif
     }
 
     // SKIP @bridge
@@ -144,8 +187,51 @@ public struct Path : Shape, Equatable {
         case closeSubpath
     }
 
-    @available(*, unavailable)
+    /// Calls `body` with each element of the path. Curves Android stores as conics come as quadratic curves.
     public func forEach(_ body: (Path.Element) -> Void) {
+        #if SKIP
+        let iterator = path.iterator()
+        while iterator.hasNext() {
+            let segment = iterator.next()
+            let points = segment.points
+            switch segment.type {
+            case Move:
+                body(.move(to: CGPoint(x: Double(points[0]), y: Double(points[1]))))
+            case Line:
+                body(.line(to: CGPoint(x: Double(points[2]), y: Double(points[3]))))
+            case Quadratic:
+                body(.quadCurve(to: CGPoint(x: Double(points[4]), y: Double(points[5])), control: CGPoint(x: Double(points[2]), y: Double(points[3]))))
+            case Cubic:
+                body(.curve(to: CGPoint(x: Double(points[6]), y: Double(points[7])), control1: CGPoint(x: Double(points[2]), y: Double(points[3])), control2: CGPoint(x: Double(points[4]), y: Double(points[5]))))
+            case Close:
+                body(.closeSubpath)
+            default:
+                break
+            }
+        }
+        #endif
+    }
+
+    /// The elements of the path for the bridge, each as its kind (0 move, 1 line, 2 quadratic curve, 3 cubic curve,
+    /// 4 close) followed by its points' coordinates, end point last.
+    // SKIP @bridge
+    public var bridgedElements: [Double] {
+        var values: [Double] = []
+        forEach { element in
+            switch element {
+            case .move(let end):
+                values.append(contentsOf: [0.0, Double(end.x), Double(end.y)])
+            case .line(let end):
+                values.append(contentsOf: [1.0, Double(end.x), Double(end.y)])
+            case .quadCurve(let end, let control):
+                values.append(contentsOf: [2.0, Double(control.x), Double(control.y), Double(end.x), Double(end.y)])
+            case .curve(let end, let control1, let control2):
+                values.append(contentsOf: [3.0, Double(control1.x), Double(control1.y), Double(control2.x), Double(control2.y), Double(end.x), Double(end.y)])
+            case .closeSubpath:
+                values.append(4.0)
+            }
+        }
+        return values
     }
 
     @available(*, unavailable)

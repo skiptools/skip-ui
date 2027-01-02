@@ -1,29 +1,28 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
+import SkipModel
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +48,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.adaptive.navigationsuite.rememberNavigationSuiteScaffoldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -60,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -129,13 +130,21 @@ public struct TabView : View, Renderable {
         let tabRenderables = EvaluateContent(context: contentContext)
         let tags = tabRenderables.map { tabTagValue(for: $0) }
         let coroutineScope = rememberCoroutineScope()
-        let isSyncingToSelection = remember { mutableStateOf(false) }
-        let pagerState = rememberPagerState(pageCount: { tabRenderables.size })
+        let isSyncingToSelection = remember { mutableStateOf(true) }
+        let synchronizedSelection = remember { mutableStateOf<Any?>(nil) }
+        // Only the initial page needs the selection, which syncPagerStateToSelection follows. Don't observe it here, or
+        // each selection change would re-evaluate every composed page
+        let initialPage = remember {
+            let selectedTag = Snapshot.withoutReadObservation { selection?.wrappedValue }
+            return selectedTag == nil ? 0 : max(0, tags.indexOfFirst { $0 == selectedTag })
+        }
+        let pagerState = rememberPagerState(initialPage: initialPage, pageCount: { tabRenderables.size })
         let isScrollDisabled = EnvironmentValues.shared._scrollDisabled
         ComposeContainer(modifier: context.modifier, fillWidth: true) { modifier in
             Box(modifier: modifier) {
-                syncPagerStateToSelection(pagerState, tags: tags, isSyncingToSelection: isSyncingToSelection, coroutineScope: coroutineScope)
-                RenderPageViewPager(pagerState: pagerState, tabRenderables: tabRenderables, tags: tags, isSyncingToSelection: isSyncingToSelection, isScrollDisabled: isScrollDisabled, context: contentContext)
+                syncPagerStateToSelection(pagerState, tags: tags, isSyncingToSelection: isSyncingToSelection, synchronizedSelection: synchronizedSelection)
+                syncSelectionToPagerState(pagerState, tags: tags, isSyncingToSelection: isSyncingToSelection, synchronizedSelection: synchronizedSelection)
+                RenderPageViewPager(pagerState: pagerState, tabRenderables: tabRenderables, isScrollDisabled: isScrollDisabled, context: contentContext)
                 if indexDisplayMode == .always || (indexDisplayMode == .automatic && tabRenderables.size > 1) {
                     let modifier = Modifier
                         .wrapContentHeight()
@@ -148,61 +157,64 @@ public struct TabView : View, Renderable {
         }
     }
 
-    @Composable private func RenderPageViewPager(pagerState: PagerState, tabRenderables: kotlin.collections.List<Renderable>, tags: kotlin.collections.List<Any?>, isSyncingToSelection: MutableState<Bool>, isScrollDisabled: Bool, context: ComposeContext) {
+    @Composable private func RenderPageViewPager(pagerState: PagerState, tabRenderables: kotlin.collections.List<Renderable>, isScrollDisabled: Bool, context: ComposeContext) {
         HorizontalPager(state: pagerState, modifier: Modifier.fillMaxSize(), userScrollEnabled: !isScrollDisabled) { page in
             if page >= 0 && page < tabRenderables.size {
                 Box(modifier: Modifier.fillMaxSize(), contentAlignment: androidx.compose.ui.Alignment.Center) {
                     tabRenderables[page].Render(context: context)
                 }
-                // We don't get a callback when the user scrolls the pager, so use the rendering callback to sync any
-                // user-initiated navigation to the selection binding
-                syncSelectionToPagerState(pagerState, tags: tags, isSyncingToSelection: isSyncingToSelection)
             }
         }
     }
 
-    @Composable private func syncPagerStateToSelection(_ pagerState: PagerState, tags: kotlin.collections.List<Any?>, isSyncingToSelection: MutableState<Bool>, coroutineScope: CoroutineScope) {
-        guard let selectedTag = selection?.wrappedValue else {
-            return
-        }
-        let selectedPageState = rememberUpdatedState(tags.indexOfFirst { $0 == selectedTag })
-        let selectedPage = selectedPageState.value
-        guard selectedPage != -1 && selectedPage != pagerState.targetPage else {
-            return
-        }
-        // Don't attempt to sync to the selection while the user is scrolling
-        guard !pagerState.isScrollInProgress || isSyncingToSelection.value else {
-            return
-        }
-        let isWithAnimationState = rememberUpdatedState(Animation.isInWithAnimation)
-        // Track that we're syncing to the selection so that we don't try to sync the other way while waiting for
-        // the coroutine to launch, or confuse the resulting scrolling with user scrolling
-        isSyncingToSelection.value = true
-        coroutineScope.launch {
-            let selectedPage = selectedPageState.value
-            if selectedPage != -1 {
-                if pagerState.isScrollInProgress || isWithAnimationState.value {
-                    pagerState.animateScrollToPage(selectedPage)
-                } else {
-                    pagerState.scrollToPage(selectedPage)
+    @Composable private func syncPagerStateToSelection(_ pagerState: PagerState, tags: kotlin.collections.List<Any?>, isSyncingToSelection: MutableState<Bool>, synchronizedSelection: MutableState<Any?>) {
+        // Use the selection's transaction, not an unrelated global animation.
+        let selected = StateTracking.captureRead { selection?.wrappedValue }
+        let selectedPage = selected.value == nil ? -1 : tags.indexOfFirst { $0 == selected.value }
+        let transaction = selected.transaction as? Transaction
+        let animation = transaction?.disablesAnimations == true ? nil : transaction?.animation
+        let hasSynchronizedSelection = remember { mutableStateOf(false) }
+
+        // Recomposition must not restart scrolling; a changed selection cancels the old job.
+        LaunchedEffect(selectedPage) {
+            // A selection reported by the pager must not snap an ongoing swipe.
+            if hasSynchronizedSelection.value && selected.value == synchronizedSelection.value {
+                return
+            }
+            isSyncingToSelection.value = true
+            defer { isSyncingToSelection.value = false }
+            if selectedPage >= 0 {
+                // Record the request before scrolling so a newer request can cancel it,
+                // including a quick return to the previously selected page.
+                synchronizedSelection.value = selected.value
+                if selectedPage != pagerState.currentPage || pagerState.currentPageOffsetFraction != Float(0.0) {
+                    if hasSynchronizedSelection.value, let animation {
+                        pagerState.animateScrollToPage(selectedPage, animationSpec: animation.asAnimationSpec() as! AnimationSpec<Float>)
+                    } else {
+                        // Restoring the selection must never replay its old animation.
+                        pagerState.scrollToPage(selectedPage)
+                    }
                 }
-                isSyncingToSelection.value = false
+                hasSynchronizedSelection.value = true
             }
         }
     }
 
-    @Composable private func syncSelectionToPagerState(_ pagerState: PagerState, tags: kotlin.collections.List<Any?>, isSyncingToSelection: MutableState<Bool>) {
-        // Don't confuse our own programmatic scrolling with user scrolling
-        guard !isSyncingToSelection.value else {
-            return
+    @Composable private func syncSelectionToPagerState(_ pagerState: PagerState, tags: kotlin.collections.List<Any?>, isSyncingToSelection: MutableState<Bool>, synchronizedSelection: MutableState<Any?>) {
+        let page = pagerState.currentPage
+        LaunchedEffect(page, isSyncingToSelection.value) {
+            // Report swipe progress, but never overwrite a newer selection request
+            // or publish a page captured before the pager moved again.
+            guard !isSyncingToSelection.value,
+                page == pagerState.currentPage, page >= 0 && page < tags.size,
+                let targetTag = tags[page], let selection,
+                selection.wrappedValue == synchronizedSelection.value,
+                selection.wrappedValue != targetTag else {
+                return
+            }
+            synchronizedSelection.value = targetTag
+            selection.wrappedValue = targetTag
         }
-        guard pagerState.targetPage >= 0 && pagerState.targetPage < tags.size else {
-            return
-        }
-        guard let targetTag = tags[pagerState.targetPage], let selectedTag = selection?.wrappedValue, selectedTag != targetTag else {
-            return
-        }
-        selection?.wrappedValue = targetTag
     }
 
     // https://developer.android.com/develop/ui/compose/layouts/pager#add-page
@@ -255,8 +267,11 @@ public struct TabView : View, Renderable {
         // Isolate access to current route within child Composable so route nav does not force us to recompose
         navigateToCurrentRoute(tabBackStacks: tabBackStacks, selectedTabIndex: selectedTabIndex, tabRenderables: tabRenderables)
 
-        let tabBarPreferences = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<ToolbarBarPreferences>, Any>) { mutableStateOf(Preference<ToolbarBarPreferences>(key: TabBarPreferenceKey.self)) }
-        let tabBarPreferencesCollector = PreferenceCollector<ToolbarBarPreferences>(key: TabBarPreferenceKey.self, state: tabBarPreferences)
+        // Entries can be restored independently of their TabView. Rebuild the shared
+        // preference and its node IDs together from the currently composed contributors.
+        let tabBarPreferences = remember { mutableStateOf(Preference<ToolbarBarPreferences>(key: TabBarPreferenceKey.self)) }
+        // Keep the same collector so that tab content collecting into it is not invalidated
+        let tabBarPreferencesCollector = remember(tabBarPreferences) { PreferenceCollector<ToolbarBarPreferences>(key: TabBarPreferenceKey.self, state: tabBarPreferences) }
 
         let safeArea = EnvironmentValues.shared._safeArea
         /// Latest TabView-scope safe area; use inside long-lived nav entry closures so inset updates (e.g. status bar hide) propagate without relying on lexical capture of `safeArea`.
@@ -274,10 +289,6 @@ public struct TabView : View, Renderable {
         }
         let bottomBarHeightPx = remember { mutableStateOf(with(density) { defaultBottomBarHeight.toPx() }) }
         let tabNavLeadingEndPx = remember { mutableStateOf(Float(0.0)) }
-
-        // Reduce the tab bar preferences outside the bar composable. Otherwise the reduced value may change
-        // when the bottom bar recomposes
-        let reducedTabBarPreferences = tabBarPreferences.value.reduced
 
         // When we layout, extend into the safe area if it is due to system bars, not into any app chrome. We extend
         // into the top bar too so that tab content can also extend into the top area without getting cut off during
@@ -300,6 +311,9 @@ public struct TabView : View, Renderable {
                     let navigationSuiteScaffoldState = rememberNavigationSuiteScaffoldState()
                     NavigationSuiteScaffoldLayout(
                         navigationSuite: {
+                            // Read the tab bar preferences only here. Reading them in the scope that builds the tab
+                            // entries would rebuild them whenever the bar changes, e.g. when it hides or shows
+                            let reducedTabBarPreferences = tabBarPreferences.value.reduced
                             guard tabs.any({ $0 != nil }) && reducedTabBarPreferences.visibility != Visibility.hidden else {
                                 SideEffect {
                                     bottomBarTopPx.value = Float(0.0)
@@ -381,7 +395,7 @@ public struct TabView : View, Renderable {
                                 let currentRoute = String(describing: selectedTabIndex.value) // Note: forces recompose of this context on tab navigation
                                 let bottomPadding: Dp
                                 if layoutType == NavigationSuiteType.NavigationBar {
-                                    bottomPadding = with(density) { min(bottomBarHeightPx.value, Float(WindowInsets.ime.getBottom(density))).toDp() }
+                                    bottomPadding = with(density) { min(bottomBarHeightPx.value, Float(windowKeyboardInsets().getBottom(density))).toDp() }
                                 } else {
                                     bottomPadding = 0.dp
                                 }
@@ -491,10 +505,10 @@ public struct TabView : View, Renderable {
                                 return NavEntry(tabKey, content: { key in
                                     let tabIndex = (key as! SkipTabViewRouteKey).index
                                     // Inset manually where our container ignored the safe area, but we aren't showing a bar
-                                    let topPadding = ignoresSafeAreaEdges.contains(.top) ? WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() : 0.dp
+                                    let topPadding = ignoresSafeAreaEdges.contains(.top) ? windowSafeDrawingInsets().asPaddingValues().calculateTopPadding() : 0.dp
                                     var bottomPadding = 0.dp
                                     if bottomBarTopPx.value <= Float(0.0) && ignoresSafeAreaEdges.contains(.bottom) {
-                                        bottomPadding = max(0.dp, WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() - WindowInsets.ime.asPaddingValues().calculateBottomPadding())
+                                        bottomPadding = max(0.dp, windowSafeDrawingInsets().asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
                                     }
                                     let contentModifier = Modifier.fillMaxSize().padding(top: topPadding, bottom: bottomPadding)
                                     let tabViewSafeArea = tabViewSafeAreaState.value
@@ -572,11 +586,18 @@ public struct TabView : View, Renderable {
                 }
                 return ComposeResult.ok
             } in: {
-                let renderables = EvaluateContent(context: context)
-                if renderables.size > arguments.tabIndex {
-                    renderables[arguments.tabIndex].Render(context: context)
-                }
+                RenderEntryContent(tabIndex: arguments.tabIndex, context: context)
             }
+        }
+    }
+
+    @Composable private func RenderEntryContent(tabIndex: Int, context: ComposeContext) {
+        // Evaluating the content creates new views, which recompose everything beneath them. Keep it in its own
+        // function, which skips when RenderEntry recomposes because the tab bar's size or the safe area changed.
+        // The safe area is a dynamic composition local, so content that reads it still recomposes
+        let renderables = EvaluateContent(context: context)
+        if renderables.size > tabIndex {
+            renderables[tabIndex].Render(context: context)
         }
     }
 
@@ -947,7 +968,7 @@ public struct Tab : TabContent, Renderable {
                 BadgedBox(
                     badge: {
                         Badge(modifier: Modifier.offset(x: 8.dp, y: -4.dp)) {
-                            badge.foregroundStyle(Color.white).Render(context: context)
+                            badge.foregroundStyle(Color(colorImpl: { MaterialTheme.colorScheme.onError })).Render(context: context)
                         }
                     }
                 ) {

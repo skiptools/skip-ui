@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
@@ -114,7 +113,9 @@ public final class Table<ObjectType, ID> : View, Renderable where ObjectType: Id
             }
         }
 
-        let key: (Int) -> String = { composeBundleString(for: data[$0].id) }
+        let keyRepeats = remember { LazyItemKeyRepeats() }
+        let keys = LazyItemKeys(prefix: "row", identity: { data[$0].id }, repeats: keyRepeats)
+        let key: (Int) -> String = { keys.key(at: $0) }
         let isCompact = EnvironmentValues.shared.horizontalSizeClass == .compact
         LazyColumn(state: listState, modifier: modifier) {
             if headerSafeAreaHeight.value > 0 {

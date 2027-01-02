@@ -1,11 +1,14 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.popup
 import androidx.compose.ui.semantics.role
@@ -134,29 +137,38 @@ extension View {
         return self
     }
 
-    public func accessibilityHint(_ hint: Text) -> some View {
+    // SKIP @bridge
+    public func accessibilityHint(_ hint: Text, isEnabled: Bool = true) -> any View {
         #if SKIP
         return ModifiedContent(content: self, modifier: RenderModifier(role: .accessibility) {
-            let label = hint.localizedTextString()
-            return $0.modifier.semantics { onClick(label: label, action: nil ) }
+            if isEnabled {
+                let label = hint.localizedTextString()
+                return $0.modifier.semantics { onClick(label: label, action: nil ) }
+            } else {
+                return $0.modifier
+            }
         })
         #else
         return self
         #endif
     }
 
-    public func accessibilityHint(_ hintKey: LocalizedStringKey) -> some View {
-        return accessibilityHint(Text(hintKey))
+    public func accessibilityHint(_ hintKey: LocalizedStringKey, isEnabled: Bool = true) -> any View {
+        return accessibilityHint(Text(hintKey), isEnabled: isEnabled)
     }
 
-    public func accessibilityHint(_ hintResource: LocalizedStringResource) -> some View {
-        return accessibilityHint(Text(hintResource))
+    public func accessibilityHint(_ hintResource: LocalizedStringResource, isEnabled: Bool = true) -> any View {
+        return accessibilityHint(Text(hintResource), isEnabled: isEnabled)
     }
 
-    public func accessibilityHint(_ hint: String) -> some View {
+    public func accessibilityHint(_ hint: String, isEnabled: Bool = true) -> any View {
         #if SKIP
         return ModifiedContent(content: self, modifier: RenderModifier(role: .accessibility) {
-            return $0.modifier.semantics { onClick(label: hint, action: nil ) }
+            if isEnabled {
+                return $0.modifier.semantics { onClick(label: hint, action: nil ) }
+            } else {
+                return $0.modifier
+            }
         })
         #else
         return self
@@ -400,6 +412,9 @@ extension View {
             if traits.contains(.isToggle) {
                 modifier = modifier.semantics { role = androidx.compose.ui.semantics.Role.Switch }
             }
+            if traits.contains(.updatesFrequently) {
+                modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            }
             return modifier
         })
         #else
@@ -496,9 +511,28 @@ extension View {
         return self
     }
 
-    @available(*, unavailable)
-    public func accessibilityElement(children: AccessibilityChildBehavior = .ignore) -> some View {
+    public func accessibilityElement(children: AccessibilityChildBehavior = .ignore) -> any View {
+        #if SKIP
+        // Accessibility modifiers applied after this one come earlier in the Compose modifier chain, so they
+        // describe the new element: clearing semantics only removes what the content itself provides
+        return ModifiedContent(content: self, modifier: RenderModifier(role: .accessibility) {
+            switch children {
+            case .ignore:
+                return $0.modifier.clearAndSetSemantics { }
+            case .combine:
+                return $0.modifier.semantics(mergeDescendants: true) { }
+            case .contain:
+                return $0.modifier.semantics { isTraversalGroup = true }
+            }
+        })
+        #else
         return self
+        #endif
+    }
+
+    // SKIP @bridge
+    public func accessibilityElement(bridgedChildren: Int) -> any View {
+        return accessibilityElement(children: AccessibilityChildBehavior(rawValue: bridgedChildren) ?? .ignore)
     }
 
     @available(*, unavailable)
@@ -524,8 +558,10 @@ public enum AccessibilityAdjustmentDirection : Hashable {
     case decrement
 }
 
-public enum AccessibilityChildBehavior : Hashable {
-    case ignore, contain, combine
+public enum AccessibilityChildBehavior : Int, Hashable {
+    case ignore = 0 // For bridging
+    case contain = 1 // For bridging
+    case combine = 2 // For bridging
 }
 
 public struct AccessibilityCustomContentKey : Equatable {

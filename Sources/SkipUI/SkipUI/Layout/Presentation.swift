@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if !SKIP_BRIDGE
 import Foundation
 #if SKIP
@@ -13,18 +12,18 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeightIn
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialogDefaults
@@ -40,36 +39,42 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
+import androidx.compose.ui.unit.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
 #elseif canImport(CoreGraphics)
 import struct CoreGraphics.CGFloat
@@ -90,129 +95,231 @@ private let ButtonsCrossAxisSpacing: Dp = 12.dp
 private let AlertDialogMinWidth: Dp = 280.dp
 private let AlertDialogMaxWidth: Dp = 560.dp
 
+// The four inset edges can share a single snapshot state. Avoid invalidating the
+// sheet on each IME frame when only the bottom edge changes.
+@Composable func sheetTopPadding(_ insets: WindowInsets) -> Dp {
+    let density = LocalDensity.current
+    return remember(insets, density) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            with(density) { insets.getTop(density).toDp() }
+        }
+    }.value
+}
+
 // SKIP INSERT: @OptIn(ExperimentalMaterial3Api::class)
 @Composable func SheetPresentation(isPresented: Binding<Bool>, isFullScreen: Bool, context: ComposeContext, content: () -> any View, onDismiss: (() -> Void)?) {
-    let interactiveDismissDisabledPreference = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<Bool>, Any>) { mutableStateOf(Preference<Bool>(key: InteractiveDismissDisabledPreferenceKey.self)) }
+    let interactiveDismissDisabledPreference = rememberSaveableState(stateSaver: context.stateSaver) { Preference<Bool>(key: InteractiveDismissDisabledPreferenceKey.self) }
     let interactiveDismissDisabledCollector = PreferenceCollector<Bool>(key: InteractiveDismissDisabledPreferenceKey.self, state: interactiveDismissDisabledPreference)
 
     let sheetState = rememberModalBottomSheetState(skipPartiallyExpanded: true)
     let isPresentedValue = isPresented.get()
-    if isPresentedValue || sheetState.isVisible {
-        // Don't fully evaluate content until we set up the presented environment. For now we just want
-        // to get at the modifiers to look for `BackDismissDisabled`
-        let contentRenderables = ComposeBuilder.from(content).Evaluate(context: context, options: EvaluateOptions(isKeepNonModified: true).value)
-        let topInset = remember { mutableStateOf(0.dp) }
-        let topInsetPx = with(LocalDensity.current) { topInset.value.toPx() }
-        let handleHeight = isFullScreen ? 0.dp : 8.dp
-        let handleHeightPx = with(LocalDensity.current) { handleHeight.toPx() }
-        let handlePadding = isFullScreen ? 0.dp : 10.dp
-        let handlePaddingPx = with(LocalDensity.current) { handlePadding.toPx() }
-        let sheetMaxWidth = isFullScreen ? Dp.Unspecified : BottomSheetDefaults.SheetMaxWidth
-        let shape = GenericShape { size, _ in
-            let y = topInsetPx - handleHeightPx - handlePaddingPx
-            addRect(Rect(offset = Offset(x: Float(0.0), y: y), size: Size(width: size.width, height: size.height - y)))
+    let presentingKeyboardController = LocalSoftwareKeyboardController.current
+    let restoreKeyboard = remember { mutableStateOf(false) }
+    let ime = WindowInsets.ime
+    let imeDensity = LocalDensity.current
+    let windowFocused = LocalWindowInfo.current.isWindowFocused
+    let presentationVisible = isPresentedValue || sheetState.isVisible
+    LaunchedEffect(presentationVisible, windowFocused) {
+        if !presentationVisible && windowFocused && restoreKeyboard.value {
+            restoreKeyboard.value = false
+            presentingKeyboardController?.show()
         }
+    }
+    if isPresentedValue {
+        // Sample the keyboard before the sheet's window takes focus, without observing it, so that its animation frames
+        // don't re-evaluate the sheet's content
+        let keyboardVisible = Snapshot.withoutReadObservation { ime.getBottom(imeDensity) > 0 }
+        LaunchedEffect(true) {
+            // Preserve the presenting field's focus and restore its keyboard after dismissal.
+            restoreKeyboard.value = keyboardVisible
+            presentingKeyboardController?.hide()
+        }
+    }
+    if presentationVisible {
+        // Inspect back dismissal and background modifiers before creating the dialog. RenderSheetContent
+        // evaluates the builder again because SheetPresentation rebuilds these renderables when its own
+        // state changes, even when the content closure stays the same.
+        let contentRenderables = ComposeBuilder.from(content).Evaluate(context: context, options: EvaluateOptions(isKeepNonModified: true).value)
+        // Content reads `isPresented` through this state, so it flips to false while the sheet animates out
+        let isPresentedState = rememberUpdatedState(isPresentedValue)
+        // Preferences such as the detent are contributed by the presented content in a SideEffect, and the
+        // content is only rendered once the presentation has been laid out. Until then the detent falls
+        // back to `.large`, which would draw the sheet at nearly full height for several frames before
+        // it collapses to its real detent. Keep the sheet transparent until the content has rendered and
+        // contributed its preferences.
+        let isFirstPassComplete = remember { mutableStateOf(false) }
+        let sheetAlpha = (isFullScreen || isFirstPassComplete.value) ? Float(1.0) : Float(0.0)
+        // Clamp the opening animation to the resolved detent.
+        let minimumOffset = remember { mutableStateOf(0) }
+        let modalModifier = Modifier.alpha(sheetAlpha).offset {
+            let offset = sheetState.hasExpandedState ? max(0, minimumOffset.value - Int(sheetState.requireOffset())) : 0
+            return IntOffset(x: 0, y: offset)
+        }
+        let sheetMaxWidth = isFullScreen ? Dp.Unspecified : BottomSheetDefaults.SheetMaxWidth
+        let isScaled = remember { mutableStateOf(false) }
+        let cornerRadius = isFullScreen && !isScaled.value ? 0.dp : 28.dp
+        let shape = RoundedCornerShape(topStart: cornerRadius, topEnd: cornerRadius)
         let interactiveDismissDisabled = isFullScreen || interactiveDismissDisabledPreference.value.reduced
         // Implementing backDismissDisabled as a preference doesn't work because preferences require an extra composition
         // and only the first composition of `ModalBottomSheetProperties` is taken into account. So we require the
         // modifier directly on the content view
         let backDismissDisabled = isBackDismissDisabled(on: contentRenderables)
+        let presentationColor = contentRenderables.firstNotNullOfOrNull { renderable in
+            renderable.forEachModifier { ($0 as? PresentationBackgroundColorModifier)?.color }
+        }
+        // Resolve the color in the sheet's scheme and paint it once across the entire surface.
+        let resolvedBackground = remember { mutableStateOf(androidx.compose.ui.graphics.Color.Transparent) }
+        let containerColor = presentationColor != nil ? resolvedBackground.value : Color.systemBarBackground.colorImpl()
         let onDismissRequest = {
             isPresented.set(false)
         }
-        let properties = ModalBottomSheetProperties(shouldDismissOnBackPress: !backDismissDisabled)
-        ModalBottomSheet(onDismissRequest: onDismissRequest, sheetState: sheetState, sheetMaxWidth: sheetMaxWidth, sheetGesturesEnabled: !interactiveDismissDisabled, containerColor: androidx.compose.ui.graphics.Color.Unspecified, shape: shape, dragHandle: nil, contentWindowInsets: { WindowInsets(0.dp, 0.dp, 0.dp, 0.dp) }, properties: properties) {
-            
-            SyncSystemBarsWithTheme()
-            
-            let verticalSizeClass = EnvironmentValues.shared.verticalSizeClass
-            let isEdgeToEdge = EnvironmentValues.shared._isEdgeToEdge == true
-            let sheetDepth = EnvironmentValues.shared._sheetDepth
-            var systemBarEdges: Edge.Set = isFullScreen ? .all : [.top, .bottom]
+        let usesLightSystemBars = ColorScheme.fromMaterialTheme() == ColorScheme.light
+        let properties = ModalBottomSheetProperties(
+            isAppearanceLightStatusBars: usesLightSystemBars,
+            isAppearanceLightNavigationBars: usesLightSystemBars,
+            shouldDismissOnBackPress: !backDismissDisabled
+        )
+        // A dialog has its own window registry. Keep its content under the presenting view's state holder.
+        let contentState = rememberSaveableStateHolder()
+        ModalBottomSheet(onDismissRequest: onDismissRequest, modifier: modalModifier, sheetState: sheetState, sheetMaxWidth: sheetMaxWidth, sheetGesturesEnabled: !interactiveDismissDisabled, containerColor: containerColor, tonalElevation: 0.dp, shape: shape, dragHandle: nil, contentWindowInsets: { WindowInsets(0.dp, 0.dp, 0.dp, 0.dp) }, properties: properties) {
+            contentState.SaveableStateProvider(true) {
 
-            let detentPreferences = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<PresentationDetentPreferences>, Any>) { mutableStateOf(Preference<PresentationDetentPreferences>(key: PresentationDetentPreferenceKey.self)) }
-            let detentPreferencesCollector = PreferenceCollector<PresentationDetentPreferences>(key: PresentationDetentPreferences.self, state: detentPreferences)
-            let reducedDetentPreferences = detentPreferences.value.reduced
-            let dragIndicatorPreferences = rememberSaveable(stateSaver: context.stateSaver as! Saver<Preference<PresentationDragIndicatorPreferences>, Any>) { mutableStateOf(Preference<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferenceKey.self)) }
-            let dragIndicatorPreferencesCollector = PreferenceCollector<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferences.self, state: dragIndicatorPreferences)
-            let reducedDragIndicatorVisibility = dragIndicatorPreferences.value.reduced.visibility
+                let verticalSizeClass = EnvironmentValues.shared.verticalSizeClass
+                let isEdgeToEdge = EnvironmentValues.shared._isEdgeToEdge == true
+                let sheetDepth = EnvironmentValues.shared._sheetDepth
+                var systemBarEdges: Edge.Set = isFullScreen ? .all : [.top, .bottom]
 
-            if !isFullScreen && verticalSizeClass != .compact {
-                systemBarEdges.remove(.top)
-                if !isEdgeToEdge {
+                let detentPreferences = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PresentationDetentPreferences>(key: PresentationDetentPreferenceKey.self) }
+                let detentPreferencesCollector = PreferenceCollector<PresentationDetentPreferences>(key: PresentationDetentPreferences.self, state: detentPreferences)
+                let reducedDetentPreferences = detentPreferences.value.reduced
+                let dragIndicatorPreferences = rememberSaveableState(stateSaver: context.stateSaver) { Preference<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferenceKey.self) }
+                let dragIndicatorPreferencesCollector = PreferenceCollector<PresentationDragIndicatorPreferences>(key: PresentationDragIndicatorPreferences.self, state: dragIndicatorPreferences)
+                let reducedDragIndicatorPreferences = dragIndicatorPreferences.value.reduced
+
+                let usesSheetLayout = !isFullScreen && verticalSizeClass != .compact
+                let showsHandle = usesSheetLayout && reducedDragIndicatorPreferences.isVisible(hasMultipleDetents: reducedDetentPreferences.hasMultipleDetents)
+                let handleHeight = 4.dp
+                let handlePadding = 7.dp
+                let topInset: Dp
+                if usesSheetLayout {
+                    systemBarEdges.remove(.top)
+                    if !isEdgeToEdge {
+                        systemBarEdges.remove(.bottom)
+                    }
+
+                    // TODO: add custom cases
+                    // Add inset depending on the presentation detent
+                    let screenHeight = LocalConfiguration.current.screenHeightDp.dp
+                    let detent: PresentationDetent = reducedDetentPreferences.detent
+                    switch detent {
+                    case .medium:
+                        topInset = screenHeight / 2
+                    case let .height(h):
+                        // A fixed detent describes usable content height, excluding system bars.
+                        // The bottom inset is consumed by PresentationRoot or the spacer below it.
+                        let bottomBarHeight = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
+                        let topBarHeight = sheetTopPadding(windowSafeDrawingInsets())
+                        topInset = max(topBarHeight + (24 * sheetDepth).dp + 44.dp, screenHeight - h.dp - bottomBarHeight)
+                    case let .fraction(f):
+                        topInset = screenHeight * Float(1 - f)
+                    default:
+                        // We have to delay access to WindowInsets until inside the ModalBottomSheet composable to get accurate values
+                        let topBarHeight = sheetTopPadding(windowSafeDrawingInsets())
+                        // Add 44 for draggable area in case content is not draggable
+                        topInset = topBarHeight + (24 * sheetDepth).dp + 44.dp
+                    }
+                } else if !isEdgeToEdge {
+                    systemBarEdges.remove(.top)
                     systemBarEdges.remove(.bottom)
+                    topInset = sheetTopPadding(windowSafeDrawingInsets())
+                } else {
+                    topInset = 0.dp
                 }
 
-                // TODO: add custom cases
-                // Add inset depending on the presentation detent
-                let inset: Dp
-                let screenHeight = LocalConfiguration.current.screenHeightDp.dp
-                let detent: PresentationDetent = reducedDetentPreferences.detent
-                switch detent {
-                case .medium:
-                    inset = screenHeight / 2
-                case let .height(h):
-                    inset = screenHeight - h.dp
-                case let .fraction(f):
-                    inset = screenHeight * Float(1 - f)
-                default:
-                    // We have to delay access to WindowInsets until inside the ModalBottomSheet composable to get accurate values
-                    let topBarHeight = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-                    // Add 44 for draggable area in case content is not draggable
-                    inset = topBarHeight + (24 * sheetDepth).dp + 44.dp
-                }
-
-                topInset.value = inset
-                // Draw the drag handle and the presentation root content area below it
-                androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(inset - handleHeight - handlePadding))
-                Row(modifier: Modifier.fillMaxWidth(), horizontalArrangement: Arrangement.Center) {
-                    // Honor `presentationDragIndicator(.hidden)` by suppressing the capsule while
-                    // preserving its vertical footprint so the content does not shift.
-                    if reducedDragIndicatorVisibility == Visibility.hidden {
-                        androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(handleHeight))
-                    } else {
-                        Capsule().fill(Color.primary.opacity(0.4)).frame(width: 60.0, height: Double(handleHeight.value)).Compose(context: context)
+                // Predictive back scales the sheet and its content separately. Measure the actual
+                // detent instead of clipping a full-height sheet with an invisible spacer above it.
+                let handleSpace = handleHeight + handlePadding * 2
+                let gap = showsHandle ? max(0.dp, topInset - handleSpace) : topInset
+                let sheetModifier = Modifier.layout { measurable, constraints in
+                    let height = max(constraints.minHeight, constraints.maxHeight - gap.roundToPx())
+                    minimumOffset.value = constraints.maxHeight - height
+                    let placeable = measurable.measure(constraints.copy(minHeight: height, maxHeight: height))
+                    return layout(width: placeable.width, height: placeable.height) {
+                        placeable.place(x: 0, y: 0)
                     }
                 }
-                androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(handlePadding))
-            } else if !isEdgeToEdge {
-                systemBarEdges.remove(.top)
-                systemBarEdges.remove(.bottom)
-                let inset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-                topInset.value = inset
-                // Push the presentation root content area below the top bar
-                androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(inset))
-            } else {
-                topInset.value = 0.dp
-            }
-
-            let clipShape = RoundedCornerShape(topStart: isFullScreen ? 0.dp : overlayPresentationCornerRadius.dp, topEnd: isFullScreen ? 0.dp : overlayPresentationCornerRadius.dp)
-            let contentModifier = Modifier.weight(Float(1.0)).clip(clipShape)
-            Box(modifier: interactiveDismissDisabled ? contentModifier.nestedScroll(DisableScrollToDismissConnection()) : contentModifier) {
-                // Place outside of PresentationRoot recomposes
-                let stateSaver = remember { ComposeStateSaver() }
-                let presentationContext = context.content(stateSaver: stateSaver)
-                // Place inside of ModalBottomSheet, which renders content async
-                PresentationRoot(context: presentationContext, absoluteSystemBarEdges: systemBarEdges) { context in
-                    EnvironmentValues.shared.setValues {
-                        if !isFullScreen {
-                            $0.set_sheetDepth(sheetDepth + 1)
+                let columnModifier = isFullScreen ? sheetModifier.onGloballyPositioned { coordinates in
+                    let origin = coordinates.localToWindow(Offset.Zero)
+                    let end = coordinates.localToWindow(Offset(x: Float(coordinates.size.width), y: Float(0.0)))
+                    isScaled.value = end.x - origin.x < Float(coordinates.size.width) - Float(1.0)
+                } : sheetModifier
+                Column(modifier: columnModifier) {
+                    let contentModifier = Modifier.weight(Float(1.0))
+                    Box(modifier: interactiveDismissDisabled ? contentModifier.nestedScroll(DisableScrollToDismissConnection()) : contentModifier) {
+                        // Place outside of PresentationRoot recomposes
+                        let stateSaver = remember { ComposeStateSaver() }
+                        let presentationContext = context.content(stateSaver: stateSaver)
+                        // Place inside of ModalBottomSheet, which renders content async
+                        let rootBackground = showsHandle ? Color.systemBarBackground : Color.background
+                        PresentationRootContent(backgroundColor: presentationColor != nil ? Color.clear : rootBackground, systemBarEdges: systemBarEdges, sheetTop: { minimumOffset.value }, context: presentationContext) { context in
+                            if let presentationColor {
+                                let color = presentationColor.colorImpl()
+                                SideEffect {
+                                    resolvedBackground.value = color
+                                }
+                            }
+                            // Reserve the handle as a safe area so edge-to-edge backgrounds can draw beneath it.
+                            let handleInset = showsHandle ? handleSpace : 0.dp
+                            let handlePixels = with(LocalDensity.current) { handleInset.roundToPx() }
+                            let safeArea = EnvironmentValues.shared._safeArea
+                            EnvironmentValues.shared.setValues {
+                                if showsHandle, let safeArea {
+                                    $0.set_safeArea(safeArea.insetting(.top, to: safeArea.safeBoundsPx.top + Float(handlePixels)))
+                                }
+                                if !isFullScreen {
+                                    $0.set_sheetDepth(sheetDepth + 1)
+                                }
+                                $0.setdismiss(DismissAction(action: { isPresented.set(false) }))
+                                $0.set_isPresented(isPresentedState)
+                                return ComposeResult.ok
+                            } in: {
+                                PreferenceValues.shared.collectPreferences([interactiveDismissDisabledCollector, detentPreferencesCollector, dragIndicatorPreferencesCollector]) {
+                                    // Material shrinks the width by up to 48dp and scales the content uniformly.
+                                    let configuration = LocalConfiguration.current
+                                    let width = isFullScreen ? configuration.screenWidthDp : min(configuration.screenWidthDp, Int(sheetMaxWidth.value))
+                                    let overflow = (48 * configuration.screenHeightDp / max(48, width - 48)).dp
+                                    // SKIP INSERT: val providedOverflow = LocalSheetOverflow provides overflow
+                                    CompositionLocalProvider(providedOverflow) {
+                                        var bodyModifier = Modifier.fillMaxSize().padding(top: handleInset)
+                                        if showsHandle && presentationColor == nil {
+                                            bodyModifier = bodyModifier.background(Color.background.colorImpl())
+                                        }
+                                        Box(modifier: bodyModifier, contentAlignment: androidx.compose.ui.Alignment.Center) {
+                                            RenderSheetContent(content, context: context)
+                                        }
+                                    }
+                                }
+                            }
+                            // PresentationRoot only renders its content once the presentation has been laid out, so
+                            // the content - and the detent preference it contributes in a SideEffect - arrives
+                            // some frames after the sheet itself. This effect is positioned after the content's
+                            // effects, so the real detent and the reveal land in the same recomposition.
+                            SideEffect {
+                                isFirstPassComplete.value = true
+                            }
                         }
-                        $0.setdismiss(DismissAction(action: { isPresented.set(false) }))
-                        return ComposeResult.ok
-                    } in: {
-                        PreferenceValues.shared.collectPreferences([interactiveDismissDisabledCollector, detentPreferencesCollector, dragIndicatorPreferencesCollector]) {
-                            for renderable in contentRenderables {
-                                renderable.Render(context: context)
+                        if showsHandle {
+                            Row(modifier: Modifier.fillMaxWidth().padding(vertical: handlePadding), horizontalArrangement: Arrangement.Center) {
+                                Capsule().fill(Color.primary.opacity(0.4)).frame(width: 60.0, height: Double(handleHeight.value)).Compose(context: context)
                             }
                         }
                     }
+                    if !isEdgeToEdge {
+                        // Move the presentation root content area above the bottom bar
+                        let inset = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - windowKeyboardInsets().asPaddingValues().calculateBottomPadding())
+                        androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(inset))
+                    }
                 }
-            }
-            if !isEdgeToEdge {
-                // Move the presentation root content area above the bottom bar
-                let inset = max(0.dp, WindowInsets.systemBars.asPaddingValues().calculateBottomPadding() - WindowInsets.ime.asPaddingValues().calculateBottomPadding())
-                androidx.compose.foundation.layout.Spacer(modifier: Modifier.height(inset))
             }
         }
     }
@@ -235,17 +342,40 @@ private let AlertDialogMaxWidth: Dp = 560.dp
     }
 }
 
-@Composable private func SyncSystemBarsWithTheme() {
-    let view = LocalView.current
-    let dark = MaterialTheme.colorScheme.background.luminance() < 0.5
-    DisposableEffect(dark) {
-        if let window = (view.parent as? DialogWindowProvider)?.window {
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
-            }
+/// Evaluate and render a sheet's content in its own function, so that it skips when the sheet recomposes for its own
+/// state, such as its first-pass reveal, detent, or the keyboard. Evaluating creates new views, which would recompose
+/// all of the content.
+@Composable private func RenderSheetContent(_ content: () -> any View, context: ComposeContext) {
+    let renderables = ComposeBuilder.from(content).Evaluate(context: context, options: EvaluateOptions(isKeepNonModified: true).value)
+    for renderable in renderables {
+        renderable.Render(context: context)
+    }
+}
+
+let LocalSheetOverflow: ProvidableCompositionLocal<Dp> = compositionLocalOf { 0.dp }
+
+@Composable func sheetOverflow(isBottomAdjacent: Bool) -> Dp {
+    let overflow = isBottomAdjacent ? LocalSheetOverflow.current : 0.dp
+    if overflow > 0.dp {
+        // Back dismisses the keyboard first. Only react to visibility, not each animation frame.
+        let ime = windowKeyboardInsets()
+        let density = LocalDensity.current
+        let keyboardVisible = remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+        if keyboardVisible.value {
+            return 0.dp
         }
-        onDispose { }
+    }
+    return overflow
+}
+
+func extendingSheetViewport(_ modifier: Modifier, overflowPixels: Int) -> Modifier {
+    // Draw beyond the viewport for predictive back without changing its reported height.
+    // Scroll containers add matching bottom padding to preserve the scroll range.
+    return modifier.layout { measurable, constraints in
+        let placeable = measurable.measure(constraints.offset(vertical: overflowPixels))
+        return layout(width: placeable.width, height: placeable.height - overflowPixels) {
+            placeable.place(x: 0, y: 0)
+        }
     }
 }
 
@@ -283,25 +413,29 @@ final class DisableScrollToDismissConnection : NestedScrollConnection {
             $0.strip() as? Text
         }.firstOrNull()
 
+        // A dialog has its own window registry. Keep its content under the presenting view's state holder.
+        let contentState = rememberSaveableStateHolder()
         ModalBottomSheet(onDismissRequest: { isPresented.set(false) }, sheetState: sheetState, containerColor: androidx.compose.ui.graphics.Color.Transparent, dragHandle: nil, contentWindowInsets: { WindowInsets(0.dp, 0.dp, 0.dp, 0.dp) }) {
-            // Add padding to always keep the sheet away from the top of the screen. It should tap to dismiss like the background
-            let interactionSource = remember { MutableInteractionSource() }
-            Box(modifier: Modifier.fillMaxWidth().height(128.dp).clickable(interactionSource: interactionSource, indication: nil, onClick: { isPresented.set(false) }))
+            contentState.SaveableStateProvider(true) {
+                // Add padding to always keep the sheet away from the top of the screen. It should tap to dismiss like the background
+                let interactionSource = remember { MutableInteractionSource() }
+                Box(modifier: Modifier.fillMaxWidth().height(128.dp).clickable(interactionSource: interactionSource, indication: nil, onClick: { isPresented.set(false) }))
 
-            let stateSaver = remember { ComposeStateSaver() }
-            let scrollState = rememberScrollState()
-            let isEdgeToEdge = EnvironmentValues.shared._isEdgeToEdge == true
-            let bottomSystemBarPadding = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-            let modifier = Modifier
-                .fillMaxWidth()
-                .padding(start: 8.dp, end: 8.dp, bottom: isEdgeToEdge ? 0.dp : bottomSystemBarPadding)
-                .clip(shape: RoundedCornerShape(topStart: overlayPresentationCornerRadius.dp, topEnd: overlayPresentationCornerRadius.dp))
-                .background(Color.overlayBackground.colorImpl())
-                .padding(bottom: isEdgeToEdge ? bottomSystemBarPadding : 0.dp)
-                .verticalScroll(scrollState)
-            let contentContext = context.content(stateSaver: stateSaver)
-            Column(modifier: modifier, horizontalAlignment: androidx.compose.ui.Alignment.CenterHorizontally) {
-                RenderConfirmationDialog(title: title, context: contentContext, isPresented: isPresented, actionRenderables: composableActions, message: messageText)
+                let stateSaver = remember { ComposeStateSaver() }
+                let scrollState = rememberScrollState()
+                let isEdgeToEdge = EnvironmentValues.shared._isEdgeToEdge == true
+                let bottomSystemBarPadding = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
+                let modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start: 8.dp, end: 8.dp, bottom: isEdgeToEdge ? 0.dp : bottomSystemBarPadding)
+                    .clip(shape: RoundedCornerShape(topStart: overlayPresentationCornerRadius.dp, topEnd: overlayPresentationCornerRadius.dp))
+                    .background(Color.overlayBackground.colorImpl())
+                    .padding(bottom: isEdgeToEdge ? bottomSystemBarPadding : 0.dp)
+                    .verticalScroll(scrollState)
+                let contentContext = context.content(stateSaver: stateSaver)
+                Column(modifier: modifier, horizontalAlignment: androidx.compose.ui.Alignment.CenterHorizontally) {
+                    RenderConfirmationDialog(title: title, context: contentContext, isPresented: isPresented, actionRenderables: composableActions, message: messageText)
+                }
             }
         }
     }
@@ -499,8 +633,12 @@ final class DisableScrollToDismissConnection : NestedScrollConnection {
     // Use native Material3-style dialog for all cases. N buttons and text fields supported.
     let cancelBtn = actionRenderables.firstOrNull { ($0.strip() as? Button)?.role == .cancel }
     // Confirm: first destructive, else first non-cancel (primary). Others go to neutralButtons.
-    let confirmRenderable = optionRenderables.firstOrNull { ($0.strip() as? Button)?.role == .destructive }
+    let primaryRenderable = optionRenderables.firstOrNull { ($0.strip() as? Button)?.role == .destructive }
         ?? optionRenderables.firstOrNull { ($0.strip() as? Button)?.role != .cancel }
+    // A lone cancel button is the dialog's only button: drawn once as confirm, keeping its action,
+    // rather than as dismiss beside a synthesized OK.
+    let confirmRenderable = primaryRenderable ?? cancelBtn
+    let dismissRenderable = primaryRenderable != nil ? cancelBtn : nil
     let neutralRenderables = optionRenderables.filter { r in
         (r.strip() as? Button)?.role != .cancel && r !== confirmRenderable
     }
@@ -512,7 +650,7 @@ final class DisableScrollToDismissConnection : NestedScrollConnection {
         else if let nav = stripped as? NavigationLink { confirmAction = nav.navigationAction() }
     }
     var dismissAction: (() -> Void)?
-    if let c = cancelBtn {
+    if let c = dismissRenderable {
         let stripped = c.strip()
         if let button = stripped as? Button { dismissAction = button.action }
         else if let link = stripped as? Link { link.ComposeAction(); dismissAction = link.content.action }
@@ -555,8 +693,8 @@ final class DisableScrollToDismissConnection : NestedScrollConnection {
                 }
             }
         },
-        dismissButton: cancelBtn != nil ? {
-            if let c = cancelBtn {
+        dismissButton: dismissRenderable != nil ? {
+            if let c = dismissRenderable {
                 androidx.compose.material3.TextButton(onClick: { isPresented.set(false); dismissAction?() }) {
                     let stripped = c.strip()
                     let button = stripped as? Button
@@ -814,9 +952,11 @@ struct PresentationDetentPreferenceKey: PreferenceKey {
 
 struct PresentationDetentPreferences: Equatable {
     let detent: PresentationDetent
+    let hasMultipleDetents: Bool
 
-    init(detent: PresentationDetent? = nil) {
+    init(detent: PresentationDetent? = nil, hasMultipleDetents: Bool = false) {
         self.detent = detent ?? PresentationDetent.large
+        self.hasMultipleDetents = hasMultipleDetents
     }
 
     func reduce(_ next: PresentationDetentPreferences) -> PresentationDetentPreferences {
@@ -824,7 +964,7 @@ struct PresentationDetentPreferences: Equatable {
     }
 
     public static func ==(lhs: PresentationDetentPreferences, rhs: PresentationDetentPreferences) -> Bool {
-        return lhs.detent == rhs.detent
+        return lhs.detent == rhs.detent && lhs.hasMultipleDetents == rhs.hasMultipleDetents
     }
 }
 
@@ -841,6 +981,17 @@ struct PresentationDragIndicatorPreferences: Equatable {
 
     init(visibility: Visibility = .automatic) {
         self.visibility = visibility
+    }
+
+    func isVisible(hasMultipleDetents: Bool) -> Bool {
+        switch visibility {
+        case .automatic:
+            return hasMultipleDetents
+        case .visible:
+            return true
+        case .hidden:
+            return false
+        }
     }
 
     func reduce(_ next: PresentationDragIndicatorPreferences) -> PresentationDragIndicatorPreferences {
@@ -1190,7 +1341,7 @@ extension View {
             return self
         }
         let selectedDetent = detents.first
-        return preference(key: PresentationDetentPreferences.self, value: PresentationDetentPreferences(detent: selectedDetent))
+        return preference(key: PresentationDetentPreferences.self, value: PresentationDetentPreferences(detent: selectedDetent, hasMultipleDetents: detents.count > 1))
         #else
         return self
         #endif
@@ -1248,6 +1399,18 @@ extension View {
     @available(*, unavailable)
     public func presentationContentInteraction(_ behavior: PresentationContentInteraction) -> some View {
         return self
+    }
+
+    /// Sets a Color-only presentation background, including clear and partially opaque colors.
+    /// Apply directly to the root view returned by the sheet or fullScreenCover content closure.
+    /// Other ShapeStyles and custom background views are unsupported.
+    // SKIP @bridge
+    public func presentationBackground(_ color: Color) -> any View {
+        #if SKIP
+        return ModifiedContent(content: self, modifier: PresentationBackgroundColorModifier(color: color))
+        #else
+        return self
+        #endif
     }
 
     @available(*, unavailable)
@@ -1323,6 +1486,16 @@ final class PresentationModifier: SideEffectModifier {
             }
             return ComposeResult.ok
         }
+    }
+}
+
+/// Carries the presentation color before the modal's first composition, avoiding an opaque first frame.
+final class PresentationBackgroundColorModifier: RenderModifier {
+    let color: Color
+
+    init(color: Color) {
+        self.color = color
+        super.init()
     }
 }
 

@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 #if SKIP
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -52,9 +51,9 @@ private func composeFlexibleMergedMax(_ current: Float?, _ proposed: Float?) -> 
 /// flexible layout so that if the container content uses them, the container itself can recompose with the appropriate
 /// expansion to match its content. Note that this generally only affects final layout when an expanding child is in a
 /// container that is itself in a container, and it has to share space with other members of the parent container.
-@Composable public func ComposeFlexibleContainer(axis: Axis? = nil, eraseAxis: Bool = false, scrollAxes: Axis.Set = [], modifier: Modifier = Modifier, fixedWidth: Bool = false, flexibleWidthIdeal: Float? = nil, flexibleWidthMin: Float? = nil, flexibleWidthMax: Float? = nil, fixedHeight: Bool = false, flexibleHeightIdeal: Float? = nil, flexibleHeightMin: Float? = nil, flexibleHeightMax: Float? = nil, then: Modifier = Modifier, content: @Composable (Modifier) -> Void) {
+@Composable public func ComposeFlexibleContainer(axis: Axis? = nil, eraseAxis: Bool = false, scrollAxes: Axis.Set = [], modifier: Modifier = Modifier, fixedWidth: Bool = false, flexibleWidthIdeal: Float? = nil, flexibleWidthMin: Float? = nil, flexibleWidthMax: Float? = nil, fixedHeight: Bool = false, flexibleHeightIdeal: Float? = nil, flexibleHeightMin: Float? = nil, flexibleHeightMax: Float? = nil, then: Modifier = Modifier, initialContentFlexibleWidthMax: Float? = nil, content: @Composable (Modifier) -> Void) {
     // Use remembered flexible values to recompose on change
-    let contentFlexibleWidthMax = remember { mutableStateOf(flexibleWidthMax) }
+    let contentFlexibleWidthMax = remember { mutableStateOf(flexibleWidthMax ?? initialContentFlexibleWidthMax) }
     let contentFlexibleHeightMax = remember { mutableStateOf(flexibleHeightMax) }
 
     // Create the correct modifier for the current values and content
@@ -100,30 +99,11 @@ private func composeFlexibleMergedMax(_ current: Float?, _ proposed: Float?) -> 
     let inheritedScrollAxes = EnvironmentValues.shared._scrollAxes
     let totalScrollAxes = inheritedScrollAxes.union(scrollAxes)
 
-    modifier = modifier.then(then)
-    EnvironmentValues.shared.setValues {
-        // Setup the initial environment before rendering the container content
-        if let axis {
-            $0.set_layoutAxis(axis)
-        } else if eraseAxis {
-            $0.set_layoutAxis(nil)
-        }
-        if totalLayoutScrollAxes != inheritedLayoutScrollAxes {
-            $0.set_layoutScrollAxes(totalLayoutScrollAxes)
-        }
-        if totalScrollAxes != inheritedScrollAxes {
-            $0.set_scrollAxes(totalScrollAxes)
-        }
-
-        // Reset the container layout because this is a new container. A directional container like 'HStack' or 'VStack' will set
-        // the correct layout before rendering in the content block below, so that its own children can distribute available space
-        $0.set_flexibleWidthModifier(nil)
-        $0.set_flexibleHeightModifier(nil)
-        $0.set_horizontalStackVerticalAlignmentKey(nil)
-
-        // Set the 'flexibleWidth' and 'flexibleHeight' blocks to trigger a side effect to update our container's expansion state, which
-        // can cause it to recompose and recalculate its own modifier. We must use `SideEffect` or the recomposition never happens
-        $0.set_flexibleWidth { ideal, min, max in
+    // Built once per container: each captures only its remembered state and reads everything else at call time. A
+    // composition local compares by identity, so a fresh closure per composition would invalidate every reader below
+    // on each re-run of this container.
+    let flexibleWidthBlock: @Composable (Float?, Float?, Float?) -> Modifier = remember(contentFlexibleWidthMax) {
+        { ideal, min, max in
             var defaultModifier: Modifier = Modifier
             if max?.isFlexibleExpanding == true {
                 if max == Float.flexibleFill {
@@ -151,7 +131,9 @@ private func composeFlexibleMergedMax(_ current: Float?, _ proposed: Float?) -> 
             return EnvironmentValues.shared._flexibleWidthModifier?(ideal, min, max)
                 ?? defaultModifier.applyNonExpandingFlexibleWidth(ideal: ideal, min: min, max: max)
         }
-        $0.set_flexibleHeight { ideal, min, max in
+    }
+    let flexibleHeightBlock: @Composable (Float?, Float?, Float?) -> Modifier = remember(contentFlexibleHeightMax) {
+        { ideal, min, max in
             var defaultModifier: Modifier = Modifier
             if max?.isFlexibleExpanding == true {
                 if max == Float.flexibleFill {
@@ -179,6 +161,32 @@ private func composeFlexibleMergedMax(_ current: Float?, _ proposed: Float?) -> 
             return EnvironmentValues.shared._flexibleHeightModifier?(ideal, min, max)
                 ?? defaultModifier.applyNonExpandingFlexibleHeight(ideal: ideal, min: min, max: max)
         }
+    }
+    modifier = modifier.then(then)
+    EnvironmentValues.shared.setValues {
+        // Setup the initial environment before rendering the container content
+        if let axis {
+            $0.set_layoutAxis(axis)
+        } else if eraseAxis {
+            $0.set_layoutAxis(nil)
+        }
+        if totalLayoutScrollAxes != inheritedLayoutScrollAxes {
+            $0.set_layoutScrollAxes(totalLayoutScrollAxes)
+        }
+        if totalScrollAxes != inheritedScrollAxes {
+            $0.set_scrollAxes(totalScrollAxes)
+        }
+
+        // Reset the container layout because this is a new container. A directional container like 'HStack' or 'VStack' will set
+        // the correct layout before rendering in the content block below, so that its own children can distribute available space
+        $0.set_flexibleWidthModifier(nil)
+        $0.set_flexibleHeightModifier(nil)
+        $0.set_horizontalStackVerticalAlignmentKey(nil)
+
+        // Set the 'flexibleWidth' and 'flexibleHeight' blocks to trigger a side effect to update our container's expansion state, which
+        // can cause it to recompose and recalculate its own modifier. We must use `SideEffect` or the recomposition never happens
+        $0.set_flexibleWidth(flexibleWidthBlock)
+        $0.set_flexibleHeight(flexibleHeightBlock)
         return ComposeResult.ok
     } in: {
         // Render the container content with the above environment setup

@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 import XCTest
 import OSLog
@@ -54,6 +53,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.NativeKeyEvent
@@ -233,7 +233,7 @@ class XCSnapshotTestCase: SkipUITestCase {
 
         let bitmapCanvas = android.graphics.Canvas(bitmap)
 
-        let paint = androidx.compose.ui.graphics.Paint().asFrameworkPaint()
+        let paint = androidx.compose.ui.graphics.Paint().nativePaint
         if let antiAlias = antiAlias {
             // doesn't seem to work
             paint.isAntiAlias = antiAlias
