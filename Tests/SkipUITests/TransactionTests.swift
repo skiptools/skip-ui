@@ -100,6 +100,22 @@ final class TransactionTests: XCTestCase {
         #endif
     }
 
+    #if SKIP
+    func testScrollToUsesOnlyTheActiveTransaction() {
+        withAnimation(.linear(duration: 1)) {
+            XCTAssertTrue(Animation.scrollToIsAnimated)
+        }
+        XCTAssertTrue(Animation.isInWithAnimation)
+        XCTAssertFalse(Animation.scrollToIsAnimated)
+
+        let transaction = Transaction(animation: .linear(duration: 1))
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            XCTAssertFalse(Animation.scrollToIsAnimated)
+        }
+    }
+    #endif
+
     func testMarkerNotSetForNilWithAnimation() throws {
         #if !SKIP
         throw XCTSkip("isInWithAnimation marker is Android-only")
